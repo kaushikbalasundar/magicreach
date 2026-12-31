@@ -3,11 +3,9 @@
 import React from "react";
 import {
   BarChart3,
-  Cpu,
   Download,
   Settings,
-  Sparkles,
-  Wand2,
+  SlidersHorizontal,
 } from "lucide-react";
 import type {
   ConfigCandidate,
@@ -36,75 +34,114 @@ export function HeaderBar({
   onDownloadUrdf,
   llmLabel,
 }: HeaderBarProps) {
-  const verdict = analysis?.metrics.verdict;
-  const coverage = analysis?.metrics.targetCoveragePct;
+  const m = analysis?.metrics;
+  const verdict = m?.verdict;
 
-  const verdictStyle =
+  const statusDot =
     verdict === "optimal"
-      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+      ? "bg-emerald-500"
       : verdict === "viable"
-      ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+      ? "bg-sky-400"
       : verdict === "marginal"
-      ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-      : "border-rose-500/40 bg-rose-500/15 text-rose-300";
+      ? "bg-amber-400"
+      : "bg-red-500";
+
+  const verdictText =
+    verdict === "optimal"
+      ? "text-emerald-400"
+      : verdict === "viable"
+      ? "text-sky-400"
+      : verdict === "marginal"
+      ? "text-amber-400"
+      : "text-red-400";
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-800/90 bg-[#090e1a]/95 px-4 backdrop-blur-md">
-      {/* Brand + Active Arm Summary */}
-      <div className="flex items-center gap-4 min-w-0">
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 via-indigo-500 to-fuchsia-500 shadow-lg shadow-sky-500/20">
-            <Wand2 className="h-4 w-4 text-white" />
-          </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm font-bold tracking-tight text-white">
-                MagicReach
-              </span>
-              <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 ring-1 ring-sky-500/30">
-                3D Studio
-              </span>
-            </div>
-            <p className="text-[10px] text-slate-400">
-              AI Robotic Workspace &amp; Reach Optimizer
-            </p>
-          </div>
+    <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#252830] bg-[#13151a] px-3 text-xs">
+      {/* Left: Brand + Active Robot Spec */}
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            className="text-zinc-100"
+            aria-hidden="true"
+          >
+            <circle cx="5" cy="19" r="2.5" stroke="currentColor" strokeWidth="2" />
+            <path d="M6.8 17.2L12.5 11.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            <circle cx="13.5" cy="10.5" r="2" stroke="currentColor" strokeWidth="2" />
+            <path d="M15.2 9.5L19.5 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            <circle cx="20" cy="5.5" r="1.5" fill="#3b82f6" />
+            <path d="M12 19A7 7 0 0 0 5 12" stroke="#3b82f6" strokeWidth="1.5" strokeDasharray="2 2" />
+          </svg>
+          <span className="font-semibold tracking-tight text-zinc-100">MagicReach</span>
         </div>
 
-        <div className="hidden h-6 w-px bg-slate-800 md:block" />
+        <span className="h-4 w-px bg-[#272b34]" />
 
-        <div className="hidden items-center gap-2.5 truncate md:flex">
+        <div className="flex items-center gap-2 truncate">
           <span
-            className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white/10"
+            className="h-2 w-2 shrink-0 rounded-full"
             style={{ backgroundColor: robot.accentColor }}
           />
-          <span className="truncate text-xs font-semibold text-slate-100">
-            {robot.name}
+          <span className="truncate font-medium text-zinc-100">{robot.name}</span>
+          <span className="hidden font-mono text-[11px] text-zinc-400 md:inline">
+            {robot.dof} DOF · {(robot.maxReachM * 1000).toFixed(0)} mm · {robot.payloadKg} kg
           </span>
-          <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-400 ring-1 ring-slate-800">
-            {robot.dof}-DOF • {(robot.maxReachM * 1000).toFixed(0)}mm • {robot.payloadKg}kg
-          </span>
-
-          {analysis && verdict && (
-            <span
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${verdictStyle}`}
-            >
-              {verdict} • {coverage}%
-            </span>
-          )}
         </div>
+
+        {/* Inline Live Telemetry Strip */}
+        {m && (
+          <>
+            <span className="hidden h-4 w-px bg-[#272b34] lg:inline-block" />
+            <div className="hidden items-center gap-4 font-mono text-[11px] tabular lg:flex">
+              <div className="flex items-center gap-1.5">
+                <span className={`h-2 w-2 rounded-full ${statusDot}`} />
+                <span className="text-zinc-400">Coverage</span>
+                <span className={`font-semibold ${verdictText}`}>
+                  {m.targetCoveragePct}%
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-zinc-400">Useful</span>
+                <span className="text-zinc-200">{m.usefulVolumeLiters} L</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-zinc-400">Dex</span>
+                <span className="text-zinc-200">
+                  {(m.meanManipulabilityNorm * 100).toFixed(0)}%
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-zinc-400">Torque</span>
+                <span
+                  className={
+                    m.maxTorqueUtilizationPct > 100
+                      ? "font-semibold text-red-400"
+                      : m.maxTorqueUtilizationPct > 75
+                      ? "text-amber-400"
+                      : "text-zinc-200"
+                  }
+                >
+                  {m.maxTorqueUtilizationPct}%
+                </span>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
-      {/* Right Actions */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Right: Functional Actions */}
+      <div className="flex items-center gap-1.5 shrink-0">
         <button
           onClick={onOpenEnvision}
-          className="flex items-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-500/15 px-3 py-1.5 text-xs font-medium text-purple-200 transition hover:bg-purple-500/25"
+          className="flex items-center gap-1.5 rounded border border-[#2d323e] bg-[#1a1d24] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-[#222630]"
         >
-          <Sparkles className="h-3.5 w-3.5 text-purple-300" />
-          <span className="hidden sm:inline">Envision Configs</span>
+          <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-400" />
+          <span>Optimize</span>
           {bestCandidate && bestCandidate.deltaCoveragePct > 2 && (
-            <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+            <span className="font-mono text-[10px] font-semibold text-emerald-400">
               +{bestCandidate.deltaCoveragePct.toFixed(0)}%
             </span>
           )}
@@ -112,29 +149,27 @@ export function HeaderBar({
 
         <button
           onClick={onOpenReport}
-          className="flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
+          className="flex items-center gap-1.5 rounded border border-[#2d323e] bg-[#1a1d24] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-[#222630]"
         >
-          <BarChart3 className="h-3.5 w-3.5 text-sky-300" />
-          <span className="hidden sm:inline">Kinematic Report</span>
+          <BarChart3 className="h-3.5 w-3.5 text-zinc-400" />
+          <span>Report</span>
         </button>
 
         <button
           onClick={onDownloadUrdf}
-          title="Export active robot as a ROS2-compatible .urdf file"
-          className="hidden items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:text-white lg:flex"
+          title="Export active robot as ROS 2 .urdf"
+          className="hidden items-center gap-1.5 rounded border border-[#2d323e] bg-[#1a1d24] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-white sm:flex"
         >
-          <Download className="h-3.5 w-3.5" />
-          .URDF
+          <Download className="h-3.5 w-3.5 text-zinc-400" />
+          <span>.URDF</span>
         </button>
 
         <button
           onClick={onOpenSettings}
-          title="Configure AI provider (Gemini, OpenAI, Anthropic, or Local Built-in)"
-          className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
+          title={`Parser: ${llmLabel} — Click to configure optional LLM key`}
+          className="flex items-center gap-1.5 rounded border border-[#2d323e] bg-[#1a1d24] px-2 py-1 text-[11px] text-zinc-400 transition hover:border-zinc-500 hover:text-zinc-200"
         >
-          <Cpu className="h-3.5 w-3.5 text-emerald-400" />
-          <span className="hidden xl:inline">{llmLabel}</span>
-          <Settings className="h-3.5 w-3.5 text-slate-400" />
+          <Settings className="h-3.5 w-3.5" />
         </button>
       </div>
     </header>

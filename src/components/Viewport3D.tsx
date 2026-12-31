@@ -403,8 +403,8 @@ export function Viewport3D({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#070b14");
-    scene.fog = new THREE.FogExp2("#070b14", 0.14);
+    scene.background = new THREE.Color("#0e1014");
+    scene.fog = new THREE.FogExp2("#0e1014", 0.11);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(
@@ -455,7 +455,7 @@ export function Viewport3D({
     scene.add(rimLight);
 
     // Subtle CAD floor grid
-    const grid = new THREE.GridHelper(4, 40, 0x334155, 0x131c31);
+    const grid = new THREE.GridHelper(4, 40, 0x2c303a, 0x191c22);
     grid.position.y = -0.001;
     scene.add(grid);
 

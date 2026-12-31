@@ -356,7 +356,7 @@ export function StudioApp() {
   const bestCandidate = candidates[0] ?? null;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#070b14]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0e1014]">
       <HeaderBar
         robot={activeRobot}
         analysis={analysis}
@@ -392,7 +392,7 @@ export function StudioApp() {
           onRunEnvision={() => runEnvision()}
         />
 
-        <main className="relative min-w-0 flex-1 bg-[#070b14]">
+        <main className="relative min-w-0 flex-1 bg-[#0e1014]">
           <Viewport3D
             robot={activeRobot}
             mount={mount}
