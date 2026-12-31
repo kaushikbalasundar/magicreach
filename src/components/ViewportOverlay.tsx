@@ -42,6 +42,7 @@ interface ViewportOverlayProps {
 
 const VIZ_OPTIONS: Array<{ id: VizMode; label: string }> = [
   { id: "useful", label: "Useful" },
+  { id: "roll", label: "EE Roll" },
   { id: "manipulability", label: "Dexterity" },
   { id: "torque", label: "Torque" },
   { id: "voxels", label: "Voxels" },
@@ -207,6 +208,28 @@ export function ViewportOverlay({
               </span>
             </>
           )}
+          {vizMode === "roll" && (
+            <>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                ≥±{Math.max(180, analysis?.task.requiredEeRollDeg ?? 270)}°
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-sky-400" /> ±180°+
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-amber-500" /> ±90–179°
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-red-500" /> &lt;±90°
+              </span>
+              {analysis && (
+                <span className="font-mono text-zinc-300">
+                  · Useful: {analysis.metrics.usefulVolumeLiters} L ({analysis.metrics.rollPassPct}% roll pass)
+                </span>
+              )}
+            </>
+          )}
           {vizMode === "manipulability" && (
             <div className="flex items-center gap-2">
               <span>Singular</span>
@@ -270,6 +293,11 @@ export function ViewportOverlay({
             <div className="mt-1 flex gap-3 text-[10px] text-zinc-400">
               <span>Iso {(lastIk.ellipsoid.isotropy * 100).toFixed(0)}%</span>
               <span>Torque {(lastIk.maxTorqueRatio * 100).toFixed(0)}%</span>
+              {typeof lastIk.achievableRollDeg === "number" && (
+                <span className="text-sky-300">
+                  Roll ±{lastIk.achievableRollDeg.toFixed(0)}°
+                </span>
+              )}
               <span className={lastIk.collisionFree ? "text-emerald-400" : "text-red-400"}>
                 {lastIk.collisionFree ? "Clear" : `Collision: ${lastIk.collidingObstacle}`}
               </span>

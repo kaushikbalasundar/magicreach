@@ -4,7 +4,6 @@ import React from "react";
 import {
   BarChart3,
   Download,
-  Settings,
   SlidersHorizontal,
 } from "lucide-react";
 import type {
@@ -19,9 +18,7 @@ interface HeaderBarProps {
   bestCandidate: ConfigCandidate | null;
   onOpenReport: () => void;
   onOpenEnvision: () => void;
-  onOpenSettings: () => void;
   onDownloadUrdf: () => void;
-  llmLabel: string;
 }
 
 export function HeaderBar({
@@ -30,9 +27,7 @@ export function HeaderBar({
   bestCandidate,
   onOpenReport,
   onOpenEnvision,
-  onOpenSettings,
   onDownloadUrdf,
-  llmLabel,
 }: HeaderBarProps) {
   const m = analysis?.metrics;
   const verdict = m?.verdict;
@@ -107,6 +102,24 @@ export function HeaderBar({
                 <span className="text-zinc-400">Useful</span>
                 <span className="text-zinc-200">{m.usefulVolumeLiters} L</span>
               </div>
+              {(analysis?.task.requiredEeRollDeg ?? 0) > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-zinc-400">
+                    Roll ±{analysis.task.requiredEeRollDeg}°
+                  </span>
+                  <span
+                    className={
+                      m.rollPassPct >= 40
+                        ? "text-emerald-400"
+                        : m.rollPassPct > 0
+                        ? "text-amber-400"
+                        : "text-red-400"
+                    }
+                  >
+                    {m.rollPassPct}%
+                  </span>
+                </div>
+              )}
               <div className="flex items-center gap-1.5">
                 <span className="text-zinc-400">Dex</span>
                 <span className="text-zinc-200">
@@ -162,14 +175,6 @@ export function HeaderBar({
         >
           <Download className="h-3.5 w-3.5 text-zinc-400" />
           <span>.URDF</span>
-        </button>
-
-        <button
-          onClick={onOpenSettings}
-          title={`Parser: ${llmLabel} — Click to configure optional LLM key`}
-          className="flex items-center gap-1.5 rounded border border-[#2d323e] bg-[#1a1d24] px-2 py-1 text-[11px] text-zinc-400 transition hover:border-zinc-500 hover:text-zinc-200"
-        >
-          <Settings className="h-3.5 w-3.5" />
         </button>
       </div>
     </header>

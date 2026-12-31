@@ -150,6 +150,12 @@ export interface TaskConstraintSpec {
   minJointMargin: number;
   /** Torque safety factor (e.g. 1.2 means stay under 83% of rated joint torque). */
   torqueSafetyFactor: number;
+  /**
+   * Required continuous end-effector roll half-range around the TCP +Z tool axis (±deg).
+   * Example: 270 requires a continuous 540° uninterrupted roll sweep [-270°, +270°]
+   * without hitting joint limits or colliding. 0 disables the roll constraint.
+   */
+  requiredEeRollDeg?: number;
 }
 
 export interface LinkPose {
@@ -199,6 +205,10 @@ export interface IKSolution {
   maxTorqueRatio: number;
   collisionFree: boolean;
   collidingObstacle?: string;
+  /** Achievable continuous symmetric roll half-range (±deg) around TCP +Z axis from this pose. */
+  achievableRollDeg?: number;
+  /** Total continuous uninterrupted roll sweep span (deg) around TCP +Z axis. */
+  rollSpanDeg?: number;
 }
 
 export interface WorkspaceSample {
@@ -210,8 +220,10 @@ export interface WorkspaceSample {
   isotropy: number;
   torqueRatio: number;
   jointMargin: number;
+  achievableRollDeg: number;
   inTargetZone: boolean;
   meetsApproach: boolean;
+  meetsRoll: boolean;
   collisionFree: boolean;
   torqueFeasible: boolean;
   dexterous: boolean;
@@ -223,6 +235,7 @@ export interface TargetGridPoint {
   reachable: boolean;
   useful: boolean;
   meetsApproach: boolean;
+  meetsRoll: boolean;
   collisionFree: boolean;
   torqueFeasible: boolean;
   dexterous: boolean;
@@ -230,6 +243,8 @@ export interface TargetGridPoint {
   manipulabilityNorm: number;
   isotropy: number;
   torqueRatio: number;
+  achievableRollDeg: number;
+  rollSpanDeg: number;
   jointAngles?: number[];
   failureReason?: string;
 }
@@ -262,6 +277,9 @@ export interface WorkspaceMetrics {
   maxTorqueUtilizationPct: number;
   collisionFreePct: number;
   approachPassPct: number;
+  rollPassPct: number;
+  meanAchievableRollDeg: number;
+  maxAchievableRollDeg: number;
   jointUtilization: JointUtilizationStat[];
   manipulabilityHistogram: Array<{ bin: string; count: number }>;
   bottlenecks: string[];
@@ -337,4 +355,5 @@ export const DEFAULT_TASK: TaskConstraintSpec = {
   minManipulability: 0.12,
   minJointMargin: 0.03,
   torqueSafetyFactor: 1.15,
+  requiredEeRollDeg: 0,
 };

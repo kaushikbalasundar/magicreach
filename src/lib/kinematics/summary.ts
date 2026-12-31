@@ -59,9 +59,11 @@ export function buildExecutiveSummary30s(
 
   // Root-cause diagnosis in 1 crisp sentence
   const primaryBottleneck = m.bottlenecks[0] || "Constraints evaluated across target grid.";
+  const reqRoll = analysis.task.requiredEeRollDeg ?? 0;
+  const rollClause = reqRoll > 0 ? `, continuous ±${reqRoll}° EE roll` : "";
   const diagnosis =
     decision === "GO"
-      ? `All key constraints (reach, ${analysis.task.approach.mode} ±${analysis.task.approach.maxTiltDeg}° approach, ${analysis.task.payloadKg} kg static torque, and obstacle clearance) are satisfied with ${(m.meanManipulabilityNorm * 100).toFixed(0)}% dexterity.`
+      ? `All key constraints (reach, ${analysis.task.approach.mode} ±${analysis.task.approach.maxTiltDeg}° approach${rollClause}, ${analysis.task.payloadKg} kg static torque, and obstacle clearance) are satisfied with ${(m.meanManipulabilityNorm * 100).toFixed(0)}% dexterity.`
       : primaryBottleneck;
 
   // Single highest-leverage recommendation
@@ -130,6 +132,19 @@ export function buildExecutiveSummary30s(
       detail: `${analysis.task.obstacles.length} scene keep-out${analysis.task.obstacles.length === 1 ? "" : "s"}`,
     },
   ];
+
+  if (reqRoll > 0) {
+    const rollGridPass = analysis.targetGrid.filter((g) => g.reachable && g.meetsRoll).length;
+    const rollPct = Math.round((rollGridPass / targetReachable) * 100);
+    const rollStatus: CheckStatus =
+      rollPct >= 88 ? "pass" : rollPct >= 50 ? "warn" : "fail";
+    checks.push({
+      label: `EE Roll (±${reqRoll}°)`,
+      value: `${rollPct}%`,
+      status: rollStatus,
+      detail: `Mean ±${m.meanAchievableRollDeg.toFixed(0)}° (peak ±${m.maxAchievableRollDeg.toFixed(0)}°)`,
+    });
+  }
 
   const icon = (s: CheckStatus) => (s === "pass" ? "PASS" : s === "warn" ? "WARN" : "FAIL");
   const plainTextBrief = [

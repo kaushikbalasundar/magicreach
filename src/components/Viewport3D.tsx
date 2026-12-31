@@ -21,7 +21,7 @@ import {
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 
-export type VizMode = "useful" | "manipulability" | "torque" | "voxels" | "target-grid";
+export type VizMode = "useful" | "roll" | "manipulability" | "torque" | "voxels" | "target-grid";
 export type SliceAxis = "none" | "xy" | "xz" | "yz";
 
 interface Viewport3DProps {
@@ -866,6 +866,19 @@ export function Viewport3D({
           : s.collisionFree && s.torqueFeasible
           ? new THREE.Color("#3b82f6")
           : new THREE.Color("#334155");
+      } else if (vizMode === "roll") {
+        const req = Math.max(180, task.requiredEeRollDeg ?? 270);
+        if (!s.collisionFree || !s.torqueFeasible || !s.meetsApproach) {
+          c = new THREE.Color("#272b34");
+        } else if (s.achievableRollDeg >= req - 1) {
+          c = new THREE.Color("#10b981");
+        } else if (s.achievableRollDeg >= 180) {
+          c = new THREE.Color("#38bdf8");
+        } else if (s.achievableRollDeg >= 90) {
+          c = new THREE.Color("#f59e0b");
+        } else {
+          c = new THREE.Color("#ef4444");
+        }
       } else if (vizMode === "manipulability") {
         c = heatColor(s.manipulabilityNorm);
       } else {
@@ -898,7 +911,7 @@ export function Viewport3D({
     const points = new THREE.Points(pGeo, pMat);
     wLayer.add(points);
     clickableTargetsRef.current = [...clickableTargetsRef.current, points];
-  }, [analysis, vizMode, sliceAxis, slicePosition, sliceThickness, robot.maxReachM]);
+  }, [analysis, vizMode, sliceAxis, slicePosition, sliceThickness, robot.maxReachM, task.requiredEeRollDeg]);
 
   return (
     <div

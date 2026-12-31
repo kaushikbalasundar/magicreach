@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  analyzeWorkspace,
   checkChainCollisions,
   computeApproachErrorDeg,
+  computeContinuousEeRollSpan,
   computeForwardKinematics,
   DEFAULT_MOUNT,
+  DEFAULT_TASK,
   getApproachAxis,
   solveInverseKinematics,
   vec3Dist,
@@ -287,5 +290,46 @@ describe("Obstacle AABB Collision Checking", () => {
     });
     expect(ik.collisionFree).toBe(false);
     expect(ik.collidingObstacle).toBe("Workbench Surface");
+  });
+});
+
+describe("Continuous End-Effector Roll Sweep (±270°)", () => {
+  it("achieves ≥ ±270° (540°+) continuous roll on 7-DOF KUKA LBR Med 7 when wrist is aligned", () => {
+    const kuka = getRobotById("kuka-lbr-med-7")!;
+    const qStraight = [0, 0.9, 0, 1.1, 0, 0.0, 0];
+    const roll = computeContinuousEeRollSpan(kuka, qStraight, {
+      mount: DEFAULT_MOUNT,
+      obstacles: [],
+      maxTotalSpanDeg: 720,
+    });
+    expect(roll.achievableRollDeg).toBeGreaterThanOrEqual(270);
+    expect(roll.totalSpanDeg).toBeGreaterThanOrEqual(540);
+  });
+
+  it("returns 0° independent tool roll for 4-DOF OpenManipulator-X", () => {
+    const omx = getRobotById("openmanipulator-x")!;
+    const roll = computeContinuousEeRollSpan(omx, omx.homeAngles, {
+      mount: DEFAULT_MOUNT,
+      obstacles: [],
+    });
+    expect(roll.achievableRollDeg).toBe(0);
+    expect(roll.totalSpanDeg).toBe(0);
+  });
+
+  it("filters useful workspace volume and reports rollPassPct when requiredEeRollDeg = 270", () => {
+    const kuka = getRobotById("kuka-lbr-med-7")!;
+    const taskRoll = {
+      ...DEFAULT_TASK,
+      approach: { mode: "any" as const, axis: [0, 0, -1] as Vec3, maxTiltDeg: 35 },
+      obstacles: [],
+      payloadKg: 1.5,
+      requiredEeRollDeg: 270,
+    };
+    const res = analyzeWorkspace(kuka, DEFAULT_MOUNT, taskRoll, { sampleCount: 300 });
+    expect(res.metrics.maxAchievableRollDeg).toBeGreaterThanOrEqual(270);
+    expect(res.metrics.rollPassPct).toBeGreaterThan(0);
+    expect(res.metrics.rollPassPct).toBeLessThan(100);
+    expect(res.metrics.usefulVolumeLiters).toBeGreaterThan(0);
+    expect(res.metrics.usefulVolumeLiters).toBeLessThan(res.metrics.totalReachableVolumeLiters);
   });
 });

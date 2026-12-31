@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   analyzeWorkspace,
   buildExecutiveSummary30s,
+  computeContinuousEeRollSpan,
   DEFAULT_MOUNT,
   DEFAULT_TASK,
   envisionConfigurations,
@@ -98,6 +99,9 @@ function loadTask(flags: Record<string, string | boolean>): TaskConstraintSpec {
   if (typeof flags.payload === "string") {
     task.payloadKg = Number.parseFloat(flags.payload) || 0;
   }
+  if (typeof flags["ee-roll"] === "string") {
+    task.requiredEeRollDeg = Math.max(0, Math.min(360, Number.parseFloat(flags["ee-roll"]) || 0));
+  }
   return task;
 }
 
@@ -146,6 +150,7 @@ Common Options:
   --size <dx,dy,dz>                   Target zone extents in meters
   --approach <mode>                   any | top-down | horizontal-x | horizontal-y | bottom-up
   --max-tilt <deg>                    Max allowed approach deviation in degrees
+  --ee-roll <deg>                     Required continuous EE roll half-range (±deg, e.g. 270 for 540° sweep)
   --payload <kg>                      End-effector payload in kg
   --base-pos <x,y,z>                  Base mount position in meters
   --base-rpy <r,p,y>                  Base mount orientation in radians
@@ -229,6 +234,13 @@ async function main() {
       payloadKg: task.payloadKg,
       multiStart: true,
     });
+    const roll = sol.success
+      ? computeContinuousEeRollSpan(robot, sol.jointAngles, {
+          mount,
+          obstacles: task.obstacles,
+          maxTotalSpanDeg: Math.max(580, (task.requiredEeRollDeg ?? 0) * 2 + 40),
+        })
+      : { posRollDeg: 0, negRollDeg: 0, totalSpanDeg: 0, achievableRollDeg: 0 };
 
     console.log(
       JSON.stringify(
@@ -243,6 +255,9 @@ async function main() {
           yoshikawaManipulability: Number(sol.ellipsoid.yoshikawa.toFixed(5)),
           isotropy: Number(sol.ellipsoid.isotropy.toFixed(3)),
           maxTorqueUtilizationPct: Number((sol.maxTorqueRatio * 100).toFixed(1)),
+          achievableEeRollDeg: roll.achievableRollDeg,
+          eeRollSpanDeg: roll.totalSpanDeg,
+          meetsEeRoll: (task.requiredEeRollDeg ?? 0) <= 0 || roll.achievableRollDeg >= (task.requiredEeRollDeg ?? 0) - 1,
           jointAnglesRad: sol.jointAngles.map((a) => Number(a.toFixed(4))),
           torquesNm: sol.torquesNm.map((t) => Number(t.toFixed(2))),
           tcpPosition: sol.fk.tcpPosition.map((v) => Number(v.toFixed(4))),

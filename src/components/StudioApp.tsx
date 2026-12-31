@@ -3,12 +3,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   analyzeWorkspace,
+  computeContinuousEeRollSpan,
   DEFAULT_MOUNT,
   DEFAULT_TASK,
   envisionConfigurations,
   parseUrdf,
   parseUrdfFromZip,
   solveInverseKinematics,
+  type ApproachMode,
   type ConfigCandidate,
   type IKSolution,
   type MountConfig,
@@ -18,25 +20,12 @@ import {
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 import { getRobotCatalog } from "@/lib/robots/catalog";
-import type {
-  AssistantApiResponse,
-  AssistantChatMessage,
-} from "@/lib/assistant/types";
 import type { WorkerRequest, WorkerResponse } from "@/workers/kinematics.worker";
 import { HeaderBar } from "./HeaderBar";
 import { LeftSidebar, type SidebarTab } from "./LeftSidebar";
 import { Viewport3D, type SliceAxis, type VizMode } from "./Viewport3D";
 import { ViewportOverlay } from "./ViewportOverlay";
 import { ReportDrawer } from "./ReportDrawer";
-import { SettingsModal, type LlmUiSettings } from "./SettingsModal";
-
-const INITIAL_WELCOME: AssistantChatMessage = {
-  id: "welcome",
-  role: "assistant",
-  content:
-    "Describe your robotic manipulation task in plain English — reach area, payload, approach direction, or surrounding obstacles. I'll ask clarifying questions, map the 3D useful workspace, and envision optimal mounts and arm alternatives.",
-  timestamp: 0,
-};
 
 export function StudioApp() {
   const catalog = useMemo(() => getRobotCatalog(), []);
@@ -51,7 +40,7 @@ export function StudioApp() {
   const [task, setTask] = useState<TaskConstraintSpec>(DEFAULT_TASK);
   const [jointAngles, setJointAngles] = useState<number[]>(() => [...catalog[0].homeAngles]);
 
-  const [activeTab, setActiveTab] = useState<SidebarTab>("assistant");
+  const [activeTab, setActiveTab] = useState<SidebarTab>("task");
   const [analysis, setAnalysis] = useState<WorkspaceAnalysisResult | null>(null);
   const [isComputing, setIsComputing] = useState<boolean>(false);
 
@@ -69,17 +58,79 @@ export function StudioApp() {
   const [lastIk, setLastIk] = useState<IKSolution | null>(null);
 
   const [reportOpen, setReportOpen] = useState<boolean>(false);
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  const [messages, setMessages] = useState<AssistantChatMessage[]>([INITIAL_WELCOME]);
-  const [isAssistantThinking, setIsAssistantThinking] = useState<boolean>(false);
-  const [llmSettings, setLlmSettings] = useState<LlmUiSettings>({
-    provider: "auto",
-    apiKey: "",
-    model: "",
-  });
-  const [activeProviderLabel, setActiveProviderLabel] = useState<string>("Built-in AI");
+  // Apply optional URL query parameters on mount (e.g. ?arm=kuka-lbr-med-7&roll=270&approach=any&viz=roll&obstacles=none)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const armParam = params.get("arm");
+    const rollParam = params.get("roll");
+    const approachParam = params.get("approach");
+    const vizParam = params.get("viz");
+    const obsParam = params.get("obstacles");
+    const payloadParam = params.get("payload");
+
+    if (armParam) {
+      const found = catalog.find((r) => r.id === armParam);
+      if (found) {
+        setActiveRobotId(found.id);
+        setJointAngles([...found.homeAngles]);
+      }
+    }
+
+    if (rollParam || approachParam || obsParam || payloadParam) {
+      setTask((prev) => {
+        const next: TaskConstraintSpec = structuredClone(prev);
+        if (rollParam) {
+          const deg = Number(rollParam);
+          if (Number.isFinite(deg)) {
+            next.requiredEeRollDeg = Math.max(0, Math.min(360, deg));
+            if (deg === 270) {
+              next.id = "ee-roll-270";
+              next.summary = "Continuous ±270° (540° total) end-effector roll workspace study";
+            }
+          }
+        }
+        if (
+          approachParam === "any" ||
+          approachParam === "top-down" ||
+          approachParam === "horizontal-x" ||
+          approachParam === "horizontal-y" ||
+          approachParam === "bottom-up"
+        ) {
+          const axisMap: Record<ApproachMode, Vec3> = {
+            any: [0, 0, -1],
+            "top-down": [0, 0, -1],
+            "bottom-up": [0, 0, 1],
+            "horizontal-x": [1, 0, 0],
+            "horizontal-y": [0, 1, 0],
+            custom: [0, 0, -1],
+          };
+          next.approach = { ...next.approach, mode: approachParam, axis: axisMap[approachParam] };
+        }
+        if (obsParam === "none") {
+          next.obstacles = [];
+        }
+        if (payloadParam) {
+          const kg = Number(payloadParam);
+          if (Number.isFinite(kg)) next.payloadKg = Math.max(0, Math.min(30, kg));
+        }
+        return next;
+      });
+    }
+
+    if (
+      vizParam === "useful" ||
+      vizParam === "roll" ||
+      vizParam === "manipulability" ||
+      vizParam === "torque" ||
+      vizParam === "voxels" ||
+      vizParam === "target-grid"
+    ) {
+      setVizMode(vizParam);
+    }
+  }, [catalog]);
 
   // Web Worker setup
   const workerRef = useRef<Worker | null>(null);
@@ -117,7 +168,7 @@ export function StudioApp() {
     }
   }, []);
 
-  // Strip meshBuffers before posting to Web Worker (meshes are only needed for Three.js visuals)
+  // Strip meshBuffers before posting to Web Worker
   const stripMeshes = useCallback((r: RobotModel): RobotModel => {
     if (!r.meshBuffers) return r;
     const { meshBuffers: _unused, ...rest } = r;
@@ -131,6 +182,8 @@ export function StudioApp() {
     latestAnalyzeReqRef.current = reqId;
     setIsComputing(true);
 
+    const sampleCount = (task.requiredEeRollDeg ?? 0) > 0 ? 1500 : 2400;
+
     const timer = setTimeout(() => {
       if (workerRef.current) {
         const payload: WorkerRequest = {
@@ -139,11 +192,11 @@ export function StudioApp() {
           robot: stripMeshes(activeRobot),
           mount,
           task,
-          sampleCount: 2400,
+          sampleCount,
         };
         workerRef.current.postMessage(payload);
       } else {
-        const res = analyzeWorkspace(activeRobot, mount, task, { sampleCount: 2000 });
+        const res = analyzeWorkspace(activeRobot, mount, task, { sampleCount });
         setAnalysis(res);
         setIsComputing(false);
       }
@@ -152,7 +205,7 @@ export function StudioApp() {
     return () => clearTimeout(timer);
   }, [activeRobot, mount, task, stripMeshes]);
 
-  // Run Configuration Envisioner
+  // Run Configuration Optimizer
   const runEnvision = useCallback(
     (baselineCov?: number) => {
       const reqId = ++reqIdRef.current;
@@ -185,7 +238,7 @@ export function StudioApp() {
     [activeRobot, mount, task, robots, analysis?.metrics.targetCoveragePct, stripMeshes]
   );
 
-  // Automatically trigger Envision once initial analysis arrives or when task changes
+  // Automatically trigger Optimize when core task parameters change
   useEffect(() => {
     if (!analysis) return;
     const t = setTimeout(() => {
@@ -193,9 +246,18 @@ export function StudioApp() {
     }, 180);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analysis?.robotId, analysis?.task.summary, analysis?.task.payloadKg, analysis?.task.approach.mode, analysis?.task.approach.maxTiltDeg, analysis?.task.obstacles.length, analysis?.task.targetZone.center[0], analysis?.task.targetZone.size[0]]);
+  }, [
+    analysis?.robotId,
+    analysis?.task.payloadKg,
+    analysis?.task.approach.mode,
+    analysis?.task.approach.maxTiltDeg,
+    analysis?.task.requiredEeRollDeg,
+    analysis?.task.obstacles.length,
+    analysis?.task.targetZone.center[0],
+    analysis?.task.targetZone.size[0],
+  ]);
 
-  // Select Robot (reset mount cleanly to standard tabletop so previous arm's bespoke TCP/pedestal doesn't carry over)
+  // Select Robot (reset mount cleanly to tabletop)
   const handleSelectRobot = useCallback((r: RobotModel) => {
     setActiveRobotId(r.id);
     setMount(DEFAULT_MOUNT);
@@ -221,7 +283,6 @@ export function StudioApp() {
           tags: ["Custom URDF"],
         });
       }
-      // Ensure unique ID
       const uniqueId = `custom-${Date.now().toString(36)}`;
       const finalModel: RobotModel = { ...model, id: uniqueId };
       setRobots((prev) => [finalModel, ...prev]);
@@ -234,7 +295,7 @@ export function StudioApp() {
     }
   }, []);
 
-  // Click-to-IK in 3D Viewport
+  // Click-to-IK in 3D Viewport (also computes live continuous EE roll at the clicked pose)
   const handleSelectIkTarget = useCallback(
     (worldRosPoint: Vec3) => {
       setIkTarget(worldRosPoint);
@@ -246,82 +307,24 @@ export function StudioApp() {
         payloadKg: task.payloadKg,
         multiStart: true,
       });
+      if (sol.success && sol.collisionFree) {
+        const roll = computeContinuousEeRollSpan(activeRobot, sol.jointAngles, {
+          mount,
+          obstacles: task.obstacles,
+          maxTotalSpanDeg: Math.max(580, (task.requiredEeRollDeg ?? 0) * 2 + 40),
+          stepDeg: 20,
+          iterationsPerStep: 7,
+        });
+        sol.achievableRollDeg = roll.achievableRollDeg;
+        sol.rollSpanDeg = roll.totalSpanDeg;
+      }
       setJointAngles(sol.jointAngles);
       setLastIk(sol);
     },
     [activeRobot, mount, task, jointAngles]
   );
 
-  // Send NL message to AI Assistant API route
-  const handleSendMessage = useCallback(
-    async (text: string) => {
-      const userMsg: AssistantChatMessage = {
-        id: `u-${Date.now()}`,
-        role: "user",
-        content: text,
-        timestamp: Date.now(),
-      };
-      setMessages((prev) => [...prev, userMsg]);
-      setIsAssistantThinking(true);
-
-      try {
-        const res = await fetch("/api/assistant", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            message: text,
-            history: messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
-            currentTask: task,
-            robotSummary: {
-              id: activeRobot.id,
-              name: activeRobot.name,
-              category: activeRobot.category,
-              dof: activeRobot.dof,
-              maxReachM: activeRobot.maxReachM,
-              payloadKg: activeRobot.payloadKg,
-            },
-            llmConfig: {
-              provider: llmSettings.provider,
-              apiKey: llmSettings.apiKey || undefined,
-              model: llmSettings.model || undefined,
-            },
-          }),
-        });
-
-        if (!res.ok) throw new Error(`Assistant HTTP ${res.status}`);
-        const data = (await res.json()) as AssistantApiResponse;
-
-        setTask(data.updatedTask);
-        setActiveProviderLabel(data.mode === "llm" ? data.provider : "Built-in AI");
-        const aiMsg: AssistantChatMessage = {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          content: data.reply,
-          parsedSignals: data.parsedSignals,
-          clarifyingQuestions: data.clarifyingQuestions,
-          mode: data.mode,
-          provider: data.provider,
-          timestamp: Date.now(),
-        };
-        setMessages((prev) => [...prev, aiMsg]);
-      } catch (err) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `err-${Date.now()}`,
-            role: "assistant",
-            content: `Could not reach assistant endpoint (${err instanceof Error ? err.message : "error"}). You can also adjust constraints directly in the drawer below.`,
-            timestamp: Date.now(),
-          },
-        ]);
-      } finally {
-        setIsAssistantThinking(false);
-      }
-    },
-    [messages, task, activeRobot, llmSettings]
-  );
-
-  // Apply an Envisioned Configuration
+  // Apply a Mount / Arm Optimization Candidate
   const handleApplyCandidate = useCallback(
     (c: ConfigCandidate) => {
       const targetRobot = robots.find((r) => r.id === c.robotId);
@@ -363,9 +366,7 @@ export function StudioApp() {
         bestCandidate={bestCandidate}
         onOpenReport={() => setReportOpen(true)}
         onOpenEnvision={() => setActiveTab("envision")}
-        onOpenSettings={() => setSettingsOpen(true)}
         onDownloadUrdf={handleDownloadUrdf}
-        llmLabel={activeProviderLabel}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -381,9 +382,7 @@ export function StudioApp() {
           onMountChange={setMount}
           task={task}
           onTaskChange={setTask}
-          messages={messages}
-          onSendMessage={handleSendMessage}
-          isAssistantThinking={isAssistantThinking}
+          onSelectPresetViz={(v) => setVizMode(v)}
           candidates={candidates}
           isEnvisioning={isEnvisioning}
           ghostCandidateId={ghostCandidate?.id ?? null}
@@ -454,13 +453,6 @@ export function StudioApp() {
         analysis={analysis}
         candidates={candidates}
         onApplyCandidate={handleApplyCandidate}
-      />
-
-      <SettingsModal
-        open={settingsOpen}
-        settings={llmSettings}
-        onChange={setLlmSettings}
-        onClose={() => setSettingsOpen(false)}
       />
     </div>
   );

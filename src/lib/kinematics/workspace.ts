@@ -13,6 +13,7 @@ import type {
 import {
   checkChainCollisions,
   computeApproachErrorDeg,
+  computeContinuousEeRollSpan,
   computeForwardKinematics,
   solveInverseKinematics,
 } from "./fk-ik";
@@ -128,6 +129,16 @@ export function analyzeWorkspace(
 
   const n = robot.activeJoints.length;
   const torqueLimitRatio = 1 / Math.max(0.5, task.torqueSafetyFactor || 1.0);
+  const requiredRollDeg = Math.max(0, task.requiredEeRollDeg ?? 0);
+  const rollCapSpanDeg = Math.max(580, requiredRollDeg * 2 + 40);
+
+  // Fast upper-bound / baseline roll estimate when roll checking is disabled (0)
+  const lastJointSpanHalfDeg = (() => {
+    if (n < 5) return 0;
+    const jLast = robot.activeJoints[n - 1];
+    if (jLast.type === "continuous") return 360;
+    return Number((((jLast.limit.upper - jLast.limit.lower) * RAD2DEG) * 0.5).toFixed(1));
+  })();
 
   // 1. Monte Carlo sampling of global reachable + useful workspace
   const rawSamples: Array<{
@@ -138,8 +149,10 @@ export function analyzeWorkspace(
     isotropy: number;
     torqueRatio: number;
     jointMargin: number;
+    achievableRollDeg: number;
     inTargetZone: boolean;
     meetsApproach: boolean;
+    meetsRoll: boolean;
     collisionFree: boolean;
     torqueFeasible: boolean;
   }> = [];
@@ -179,6 +192,23 @@ export function analyzeWorkspace(
     const inTargetZone = isPointInTargetZone(fk.tcpPosition, task.targetZone);
     const jointMargin = computeMinJointMargin(robot, q);
 
+    let achievableRollDeg = lastJointSpanHalfDeg;
+    if (requiredRollDeg > 0 && meetsApproach && col.collisionFree && torqueFeasible) {
+      const rollRes = computeContinuousEeRollSpan(robot, q, {
+        mount,
+        obstacles: task.obstacles,
+        maxTotalSpanDeg: rollCapSpanDeg,
+        stepDeg: 30,
+        iterationsPerStep: 6,
+        positionToleranceM: Math.max(0.018, robot.maxReachM * 0.022),
+        orientationToleranceDeg: 9.5,
+      });
+      achievableRollDeg = rollRes.achievableRollDeg;
+    } else if (requiredRollDeg > 0) {
+      achievableRollDeg = 0;
+    }
+    const meetsRoll = requiredRollDeg <= 0 || achievableRollDeg >= requiredRollDeg - 1;
+
     if (ell.yoshikawa > maxRawManip) maxRawManip = ell.yoshikawa;
 
     const p = fk.tcpPosition;
@@ -208,8 +238,10 @@ export function analyzeWorkspace(
       isotropy: ell.isotropy,
       torqueRatio: maxTorqueRatio,
       jointMargin,
+      achievableRollDeg,
       inTargetZone,
       meetsApproach,
+      meetsRoll,
       collisionFree: col.collisionFree,
       torqueFeasible,
     });
@@ -230,6 +262,7 @@ export function analyzeWorkspace(
   let failCollision = 0;
   let failTorque = 0;
   let failDexterity = 0;
+  let failRoll = 0;
   const collidingNames = new Set<string>();
 
   let prevQ: number[] | undefined = undefined;
@@ -260,8 +293,29 @@ export function analyzeWorkspace(
     const dexterous =
       manipNorm >= task.minManipulability && jointMargin >= task.minJointMargin * 0.5;
     const collisionFree = ik.collisionFree;
+
+    let achievableRollDeg = lastJointSpanHalfDeg;
+    let rollSpanDeg = lastJointSpanHalfDeg * 2;
+    if (reachable && collisionFree && requiredRollDeg > 0) {
+      const rollRes = computeContinuousEeRollSpan(robot, ik.jointAngles, {
+        mount,
+        obstacles: task.obstacles,
+        maxTotalSpanDeg: rollCapSpanDeg,
+        stepDeg: options.fastTargetOnly ? 25 : 18,
+        iterationsPerStep: options.fastTargetOnly ? 6 : 8,
+        positionToleranceM: Math.max(0.015, robot.maxReachM * 0.018),
+        orientationToleranceDeg: 8.5,
+      });
+      achievableRollDeg = rollRes.achievableRollDeg;
+      rollSpanDeg = rollRes.totalSpanDeg;
+    } else if (!reachable || !collisionFree) {
+      achievableRollDeg = 0;
+      rollSpanDeg = 0;
+    }
+    const meetsRoll = requiredRollDeg <= 0 || achievableRollDeg >= requiredRollDeg - 1;
+
     const useful =
-      reachable && meetsApproach && collisionFree && torqueFeasible && dexterous;
+      reachable && meetsApproach && collisionFree && torqueFeasible && dexterous && meetsRoll;
 
     let failureReason: string | undefined;
     if (!reachable) {
@@ -277,6 +331,9 @@ export function analyzeWorkspace(
     } else if (!torqueFeasible) {
       failTorque++;
       failureReason = `Static torque ${(ik.maxTorqueRatio * 100).toFixed(0)}% exceeds safety limit`;
+    } else if (!meetsRoll) {
+      failRoll++;
+      failureReason = `EE roll ±${achievableRollDeg.toFixed(0)}° < required ±${requiredRollDeg}° (${rollSpanDeg.toFixed(0)}° sweep)`;
     } else if (!dexterous) {
       failDexterity++;
       failureReason = `Near singularity / low manipulability (${(manipNorm * 100).toFixed(0)}%)`;
@@ -298,6 +355,7 @@ export function analyzeWorkspace(
       reachable,
       useful,
       meetsApproach,
+      meetsRoll,
       collisionFree,
       torqueFeasible,
       dexterous,
@@ -305,6 +363,8 @@ export function analyzeWorkspace(
       manipulabilityNorm: manipNorm,
       isotropy: ik.ellipsoid.isotropy,
       torqueRatio: ik.maxTorqueRatio,
+      achievableRollDeg,
+      rollSpanDeg,
       jointAngles: reachable ? ik.jointAngles : undefined,
       failureReason,
     });
@@ -316,9 +376,12 @@ export function analyzeWorkspace(
   let torquePassCount = 0;
   let colPassCount = 0;
   let approachPassCount = 0;
+  let rollPassCount = 0;
   let sumManip = 0;
   let sumManipNorm = 0;
   let sumIso = 0;
+  let sumSampleRoll = 0;
+  let maxSampleRoll = 0;
   let maxTorqueRatioOverall = 0;
   const histBins = [0, 0, 0, 0, 0];
 
@@ -326,7 +389,8 @@ export function analyzeWorkspace(
     const manipNorm = Math.min(1, s.manip / maxRawManip);
     const dexterous =
       manipNorm >= task.minManipulability && s.jointMargin >= task.minJointMargin;
-    const useful = s.meetsApproach && s.collisionFree && s.torqueFeasible && dexterous;
+    const useful =
+      s.meetsApproach && s.collisionFree && s.torqueFeasible && dexterous && s.meetsRoll;
 
     if (useful) {
       usefulCount++;
@@ -338,7 +402,10 @@ export function analyzeWorkspace(
     if (s.torqueFeasible) torquePassCount++;
     if (s.collisionFree) colPassCount++;
     if (s.meetsApproach) approachPassCount++;
+    if (s.meetsRoll) rollPassCount++;
     if (s.torqueRatio > maxTorqueRatioOverall) maxTorqueRatioOverall = s.torqueRatio;
+    if (s.achievableRollDeg > maxSampleRoll) maxSampleRoll = s.achievableRollDeg;
+    sumSampleRoll += s.achievableRollDeg;
 
     sumManip += s.manip;
     sumManipNorm += manipNorm;
@@ -356,8 +423,10 @@ export function analyzeWorkspace(
       isotropy: s.isotropy,
       torqueRatio: s.torqueRatio,
       jointMargin: s.jointMargin,
+      achievableRollDeg: s.achievableRollDeg,
       inTargetZone: s.inTargetZone,
       meetsApproach: s.meetsApproach,
+      meetsRoll: s.meetsRoll,
       collisionFree: s.collisionFree,
       torqueFeasible: s.torqueFeasible,
       dexterous,
@@ -401,6 +470,18 @@ export function analyzeWorkspace(
       : sampleCount > 0
       ? sumIso / sampleCount
       : 0;
+  const meanAchievableRoll =
+    reachableGridPoints.length > 0
+      ? reachableGridPoints.reduce((a, b) => a + b.achievableRollDeg, 0) /
+        reachableGridPoints.length
+      : sampleCount > 0
+      ? sumSampleRoll / sampleCount
+      : lastJointSpanHalfDeg;
+  const maxGridRoll = reachableGridPoints.reduce(
+    (mx, g) => Math.max(mx, g.achievableRollDeg),
+    0
+  );
+  const maxAchievableRoll = Math.max(maxGridRoll, maxSampleRoll);
 
   // Joint utilization statistics
   const jointUtilization: JointUtilizationStat[] = robot.activeJoints.map((j, i) => {
@@ -448,6 +529,11 @@ export function analyzeWorkspace(
       `${Math.round((failTorque / totalGrid) * 100)}% of target points exceed static joint torque margin for ${task.payloadKg.toFixed(1)} kg payload — reduce outreach or choose a higher-payload arm.`
     );
   }
+  if (failRoll > 0 && requiredRollDeg > 0) {
+    bottlenecks.push(
+      `${Math.round((failRoll / totalGrid) * 100)}% of target points cannot complete a continuous ±${requiredRollDeg}° (${requiredRollDeg * 2}° sweep) EE roll without hitting joint stops or colliding (mean achievable: ±${meanAchievableRoll.toFixed(0)}°) — align the forearm with the tool axis via overhead/tilted mounting, or use a ±360° wrist-roll arm.`
+    );
+  }
   if (failDexterity > 0) {
     bottlenecks.push(
       `${Math.round((failDexterity / totalGrid) * 100)}% of target points sit near kinematic singularities or joint stops (low manipulability).`
@@ -455,7 +541,9 @@ export function analyzeWorkspace(
   }
   if (bottlenecks.length === 0) {
     bottlenecks.push(
-      "All target zone points pass reachability, approach angle, collision, torque, and dexterity constraints."
+      requiredRollDeg > 0
+        ? `All target zone points pass reachability, approach angle, continuous ±${requiredRollDeg}° EE roll, collision, torque, and dexterity constraints.`
+        : "All target zone points pass reachability, approach angle, collision, torque, and dexterity constraints."
     );
   }
 
@@ -490,6 +578,20 @@ export function analyzeWorkspace(
       sampleCount > 0 ? Number(((colPassCount / sampleCount) * 100).toFixed(1)) : 100,
     approachPassPct:
       sampleCount > 0 ? Number(((approachPassCount / sampleCount) * 100).toFixed(1)) : 100,
+    rollPassPct:
+      requiredRollDeg <= 0
+        ? 100
+        : sampleCount > 0
+        ? Number(((rollPassCount / sampleCount) * 100).toFixed(1))
+        : Number(
+            (
+              (targetGrid.filter((g) => g.reachable && g.meetsRoll).length /
+                Math.max(1, gridReachable)) *
+              100
+            ).toFixed(1)
+          ),
+    meanAchievableRollDeg: Number(meanAchievableRoll.toFixed(1)),
+    maxAchievableRollDeg: Number(maxAchievableRoll.toFixed(1)),
     jointUtilization,
     manipulabilityHistogram: [
       { bin: "0–20%", count: histBins[0] },

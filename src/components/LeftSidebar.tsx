@@ -11,7 +11,7 @@ import {
   HelpCircle,
   Plus,
   RefreshCw,
-  Send,
+  RotateCw,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -22,13 +22,13 @@ import type {
   MountType,
   RobotCategory,
   RobotModel,
+  TargetZone,
   TaskConstraintSpec,
   Vec3,
 } from "@/lib/kinematics";
-import { DEG2RAD } from "@/lib/kinematics";
-import type { AssistantChatMessage } from "@/lib/assistant/types";
+import { DEG2RAD, RAD2DEG } from "@/lib/kinematics";
 
-export type SidebarTab = "assistant" | "robots" | "envision";
+export type SidebarTab = "task" | "robots" | "envision";
 
 interface LeftSidebarProps {
   activeTab: SidebarTab;
@@ -42,9 +42,7 @@ interface LeftSidebarProps {
   onMountChange: (m: MountConfig) => void;
   task: TaskConstraintSpec;
   onTaskChange: (t: TaskConstraintSpec) => void;
-  messages: AssistantChatMessage[];
-  onSendMessage: (text: string) => Promise<void>;
-  isAssistantThinking: boolean;
+  onSelectPresetViz?: (viz: "useful" | "roll") => void;
   candidates: ConfigCandidate[];
   isEnvisioning: boolean;
   ghostCandidateId: string | null;
@@ -53,22 +51,149 @@ interface LeftSidebarProps {
   onRunEnvision: () => void;
 }
 
-const TASK_PRESETS = [
+interface TaskTemplate {
+  id: string;
+  label: string;
+  desc: string;
+  build: (robot: RobotModel) => TaskConstraintSpec;
+  preferredViz?: "useful" | "roll";
+}
+
+const WORKTABLE_OBS = {
+  id: "worktable",
+  label: "Workbench Surface",
+  kind: "table" as const,
+  center: [0.25, 0, -0.025] as Vec3,
+  size: [1.4, 1.2, 0.05] as Vec3,
+};
+
+const TASK_TEMPLATES: TaskTemplate[] = [
   {
+    id: "ee-roll-270",
+    label: "±270° EE Roll",
+    desc: "Continuous 540° tool spin",
+    preferredViz: "roll",
+    build: (robot) => ({
+      id: "ee-roll-270",
+      summary: "Continuous ±270° (540° total) end-effector roll workspace study",
+      targetZone: {
+        label: "Continuous Roll Zone",
+        shape: "box",
+        center: [Number(Math.min(0.48, robot.maxReachM * 0.56).toFixed(2)), 0, 0.28],
+        size: [0.44, 0.36, 0.24],
+      },
+      approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
+      obstacles: [],
+      payloadKg: Math.min(1.5, Number((robot.payloadKg * 0.5).toFixed(1))),
+      minManipulability: 0.12,
+      minJointMargin: 0.03,
+      torqueSafetyFactor: 1.15,
+      requiredEeRollDeg: 270,
+    }),
+  },
+  {
+    id: "pick-place",
     label: "Pick & Place",
-    prompt: "Pick & place parts from a 45x35 cm worktray with top-down approach",
+    desc: "Tabletop top-down tray",
+    preferredViz: "useful",
+    build: (robot) => ({
+      id: "pick-place",
+      summary: "Tabletop pick-and-place over worktray with top-down approach",
+      targetZone: {
+        label: "Worktray Zone",
+        shape: "box",
+        center: [Number(Math.min(0.46, robot.maxReachM * 0.56).toFixed(2)), 0, 0.2],
+        size: [0.42, 0.34, 0.16],
+      },
+      approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 35 },
+      obstacles: [WORKTABLE_OBS],
+      payloadKg: Math.min(1.2, Number((robot.payloadKg * 0.5).toFixed(1))),
+      minManipulability: 0.12,
+      minJointMargin: 0.03,
+      torqueSafetyFactor: 1.15,
+      requiredEeRollDeg: 0,
+    }),
   },
   {
+    id: "deep-bin",
     label: "Deep Bin",
-    prompt: "Deep bin picking over a 38x28x22 cm bin with top-down approach",
+    desc: "Bin rim + strict top-down",
+    preferredViz: "useful",
+    build: (robot) => {
+      const cx = Number(Math.min(0.44, robot.maxReachM * 0.55).toFixed(2));
+      return {
+        id: "deep-bin",
+        summary: "Deep bin picking with front rim keep-out and strict vertical approach",
+        targetZone: {
+          label: "Deep Bin Interior",
+          shape: "box",
+          center: [cx, 0, 0.14],
+          size: [0.36, 0.28, 0.22],
+        },
+        approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 20 },
+        obstacles: [
+          WORKTABLE_OBS,
+          {
+            id: "bin-rim",
+            label: "Bin Front Rim Wall",
+            kind: "fixture",
+            center: [Number((cx - 0.2).toFixed(2)), 0, 0.12],
+            size: [0.03, 0.34, 0.24],
+          },
+        ],
+        payloadKg: Math.min(1.0, Number((robot.payloadKg * 0.4).toFixed(1))),
+        minManipulability: 0.14,
+        minJointMargin: 0.03,
+        torqueSafetyFactor: 1.2,
+        requiredEeRollDeg: 0,
+      };
+    },
   },
   {
-    label: "Surgical Scan",
-    prompt: "Surgical ultrasound probe scanning a 35x30 cm patient torso with high dexterity",
-  },
-  {
+    id: "shelf-cnc",
     label: "Shelf / CNC",
-    prompt: "CNC shelf loading at 55 cm distance and 40 cm height with horizontal insertion",
+    desc: "Horizontal +X insertion",
+    preferredViz: "useful",
+    build: (robot) => ({
+      id: "shelf-cnc",
+      summary: "Horizontal shelf or CNC bay insertion along +X",
+      targetZone: {
+        label: "Shelf / Machine Bay",
+        shape: "box",
+        center: [Number(Math.min(0.55, robot.maxReachM * 0.6).toFixed(2)), 0, 0.38],
+        size: [0.32, 0.44, 0.34],
+      },
+      approach: { mode: "horizontal-x", axis: [1, 0, 0], maxTiltDeg: 25 },
+      obstacles: [WORKTABLE_OBS],
+      payloadKg: Math.min(2.0, Number((robot.payloadKg * 0.5).toFixed(1))),
+      minManipulability: 0.14,
+      minJointMargin: 0.03,
+      torqueSafetyFactor: 1.2,
+      requiredEeRollDeg: 0,
+    }),
+  },
+  {
+    id: "full-envelope",
+    label: "Full Envelope",
+    desc: "Open air, any angle",
+    preferredViz: "useful",
+    build: (robot) => ({
+      id: "full-envelope",
+      summary: "Full open-air reachable envelope scan",
+      targetZone: {
+        label: "Full Envelope Probe",
+        shape: "cylinder",
+        center: [Number((robot.maxReachM * 0.45).toFixed(2)), 0, 0.35],
+        size: [Number((robot.maxReachM * 0.9).toFixed(2)), Number((robot.maxReachM * 0.9).toFixed(2)), 0.5],
+      },
+      approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 45 },
+      obstacles: [],
+      payloadKg: 1.0,
+      minManipulability: 0.1,
+      minJointMargin: 0.02,
+      torqueSafetyFactor: 1.1,
+      requiredEeRollDeg: 0,
+    }),
   },
 ];
 
@@ -236,19 +361,6 @@ async function downloadSampleZip() {
   URL.revokeObjectURL(url);
 }
 
-function renderFormattedText(text: string) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
-  return parts.map((part, i) =>
-    part.startsWith("**") && part.endsWith("**") ? (
-      <strong key={i} className="font-semibold text-zinc-100">
-        {part.slice(2, -2)}
-      </strong>
-    ) : (
-      <React.Fragment key={i}>{part}</React.Fragment>
-    )
-  );
-}
-
 export function LeftSidebar({
   activeTab,
   onTabChange,
@@ -261,9 +373,7 @@ export function LeftSidebar({
   onMountChange,
   task,
   onTaskChange,
-  messages,
-  onSendMessage,
-  isAssistantThinking,
+  onSelectPresetViz,
   candidates,
   isEnvisioning,
   ghostCandidateId,
@@ -271,20 +381,11 @@ export function LeftSidebar({
   onApplyCandidate,
   onRunEnvision,
 }: LeftSidebarProps) {
-  const [chatInput, setChatInput] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"all" | RobotCategory>("all");
   const [envisionFilter, setEnvisionFilter] = useState<"all" | "current-arm" | "other-arms">("all");
   const [showZipHelp, setShowZipHelp] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const handleChatSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = chatInput.trim();
-    if (!trimmed || isAssistantThinking) return;
-    setChatInput("");
-    await onSendMessage(trimmed);
-  };
 
   const applyMountPreset = (type: MountType) => {
     const presets: Record<MountType, MountConfig> = {
@@ -337,11 +438,6 @@ export function LeftSidebar({
     return true;
   });
 
-  // Latest assistant reply (for inline clarifying questions & parsed chips without chat bloat)
-  const latestAssistant = [...messages]
-    .reverse()
-    .find((m) => m.role === "assistant" && m.id !== "welcome");
-
   const setApproachMode = (mode: ApproachMode) => {
     const axes: Record<ApproachMode, Vec3> = {
       any: [0, 0, -1],
@@ -357,13 +453,24 @@ export function LeftSidebar({
     });
   };
 
+  const requiredRollDeg = task.requiredEeRollDeg ?? 0;
+  const lastJoint = activeRobot.activeJoints[activeRobot.activeJoints.length - 1];
+  const flangeLimitText =
+    activeRobot.dof < 5
+      ? `${activeRobot.dof}-DOF arm has no independent wrist roll`
+      : lastJoint?.type === "continuous"
+      ? `${lastJoint.name}: continuous (±360°+)`
+      : lastJoint
+      ? `${lastJoint.name}: ${Math.round(lastJoint.limit.lower * RAD2DEG)}°..+${Math.round(lastJoint.limit.upper * RAD2DEG)}°`
+      : "";
+
   return (
     <aside className="flex h-full w-[368px] shrink-0 flex-col border-r border-[#252830] bg-[#13151a] text-xs">
       {/* Clean CAD Segmented Inspector Tabs */}
       <div className="grid grid-cols-3 border-b border-[#252830] bg-[#101216] p-1">
         {(
           [
-            { id: "assistant", label: "Task" },
+            { id: "task", label: "Task" },
             { id: "robots", label: "Robot & URDF" },
             { id: "envision", label: "Optimize" },
           ] as const
@@ -382,128 +489,221 @@ export function LeftSidebar({
         ))}
       </div>
 
-      {/* ==================== TAB 1: TASK WORKBENCH (NL + DIRECT CAD CONTROLS) ==================== */}
-      {activeTab === "assistant" && (
+      {/* ==================== TAB 1: STRUCTURED CAD TASK BUILDER ==================== */}
+      {activeTab === "task" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
-          {/* Section A: Natural-Language Constraint Bar + Quick Presets */}
-          <div className="p-3 space-y-2.5">
+          {/* Section A: Task Templates */}
+          <div className="p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-zinc-200">
-                Describe Task Constraints
+                Task Templates
               </span>
-              <span className="text-[10px] text-zinc-500">Natural language → CAD params</span>
+              <span className="text-[10px] text-zinc-500">1-click presets</span>
             </div>
 
-            <form onSubmit={handleChatSubmit} className="flex gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              {TASK_TEMPLATES.map((tpl) => {
+                const isActive = task.id === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    onClick={() => {
+                      onTaskChange(tpl.build(activeRobot));
+                      if (tpl.preferredViz && onSelectPresetViz) {
+                        onSelectPresetViz(tpl.preferredViz);
+                      }
+                    }}
+                    className={`rounded border px-2 py-1.5 text-left transition ${
+                      isActive
+                        ? "border-blue-500 bg-blue-500/15 text-white"
+                        : "border-[#272b34] bg-[#101216] text-zinc-200 hover:border-zinc-500 hover:bg-[#171a21]"
+                    }`}
+                  >
+                    <div className="text-[11px] font-medium">{tpl.label}</div>
+                    <div className="text-[9px] text-zinc-400">{tpl.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Section B: End-Effector Orientation & Continuous Roll */}
+          <div className="p-3 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
+                <RotateCw className="h-3.5 w-3.5 text-blue-400" />
+                EE Roll &amp; Orientation
+              </span>
+              <span className="font-mono text-[10px] text-zinc-500">Tool +Z axis</span>
+            </div>
+
+            {/* Continuous EE Roll Sweep */}
+            <div className="space-y-2 rounded border border-[#252830] bg-[#101216] p-2.5">
+              <div className="flex items-center justify-between font-mono text-[10px]">
+                <span className="text-zinc-300">Continuous EE Roll</span>
+                <span className={requiredRollDeg > 0 ? "font-semibold text-emerald-400" : "text-zinc-500"}>
+                  {requiredRollDeg === 0
+                    ? "Off"
+                    : `±${requiredRollDeg}° (${requiredRollDeg * 2}° sweep)`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1">
+                {[0, 90, 180, 270, 360].map((deg) => (
+                  <button
+                    key={deg}
+                    onClick={() => {
+                      onTaskChange({ ...task, requiredEeRollDeg: deg });
+                      if (deg > 0 && onSelectPresetViz) {
+                        onSelectPresetViz("roll");
+                      }
+                    }}
+                    className={`rounded border py-1 font-mono text-[10px] font-medium transition ${
+                      requiredRollDeg === deg
+                        ? "border-emerald-500 bg-emerald-500/15 text-emerald-300"
+                        : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {deg === 0 ? "Off" : `±${deg}°`}
+                  </button>
+                ))}
+              </div>
+
               <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="e.g. 40x30cm tray at 45cm, top-down, 1.5kg, rear wall..."
-                className="flex-1 rounded border border-[#2d323e] bg-[#0e1014] px-2.5 py-1.5 text-[11px] text-zinc-100 placeholder-zinc-500 outline-none focus:border-blue-500"
+                type="range"
+                min={0}
+                max={360}
+                step={15}
+                value={requiredRollDeg}
+                onChange={(e) =>
+                  onTaskChange({ ...task, requiredEeRollDeg: Number(e.target.value) })
+                }
+                className="w-full"
               />
-              <button
-                type="submit"
-                disabled={!chatInput.trim() || isAssistantThinking}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-blue-600 text-white transition hover:bg-blue-500 disabled:opacity-40"
-              >
-                <Send className="h-3.5 w-3.5" />
-              </button>
-            </form>
 
-            {/* Quick scenario presets */}
-            <div className="flex flex-wrap gap-1">
-              {TASK_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  onClick={() => onSendMessage(p.prompt)}
-                  disabled={isAssistantThinking}
-                  className="rounded border border-[#2a2f3a] bg-[#181b22] px-2 py-0.5 text-[10px] text-zinc-300 transition hover:border-zinc-500 hover:text-white disabled:opacity-50"
-                >
-                  {p.label}
-                </button>
-              ))}
+              {flangeLimitText && (
+                <div className="text-[10px] leading-snug text-zinc-500">
+                  Flange joint: <span className="font-mono text-zinc-400">{flangeLimitText}</span>
+                  {requiredRollDeg > 180 && activeRobot.dof >= 7 && (
+                    <span> · 7-DOF null-space swivel enabled</span>
+                  )}
+                </div>
+              )}
             </div>
 
-            {isAssistantThinking && (
-              <div className="font-mono text-[11px] text-zinc-400">
-                Parsing constraints...
+            {/* Tool Approach Direction */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                Tool Approach Axis
               </div>
-            )}
-
-            {/* Latest Parsed Feedback & Inline Clarifying Questions */}
-            {latestAssistant && (
-              <div className="rounded border border-[#272b34] bg-[#171a21] p-2.5 space-y-2">
-                <p className="text-[11px] leading-relaxed text-zinc-300">
-                  {renderFormattedText(latestAssistant.content)}
-                </p>
-
-                {latestAssistant.parsedSignals && latestAssistant.parsedSignals.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {latestAssistant.parsedSignals.map((sig, idx) => (
-                      <span
-                        key={idx}
-                        className="rounded bg-[#0e1014] px-1.5 py-0.5 font-mono text-[10px] text-emerald-400 ring-1 ring-emerald-500/25"
-                      >
-                        ✓ {sig}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {latestAssistant.clarifyingQuestions &&
-                  latestAssistant.clarifyingQuestions.length > 0 && (
-                    <div className="space-y-2 border-t border-[#252830] pt-2">
-                      {latestAssistant.clarifyingQuestions.map((q) => (
-                        <div key={q.id} className="space-y-1">
-                          <div className="text-[11px] font-medium text-zinc-200">
-                            {q.question}
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {q.options.map((opt, oIdx) => (
-                              <button
-                                key={oIdx}
-                                disabled={isAssistantThinking}
-                                onClick={() => onSendMessage(opt.answerText)}
-                                className="rounded border border-[#323846] bg-[#101216] px-2 py-1 text-[10px] text-zinc-200 transition hover:border-blue-500 hover:bg-blue-500/10 hover:text-white disabled:opacity-50"
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+              <div className="grid grid-cols-5 gap-1">
+                {(
+                  [
+                    { id: "any", label: "Any" },
+                    { id: "top-down", label: "Top -Z" },
+                    { id: "horizontal-x", label: "Front +X" },
+                    { id: "horizontal-y", label: "Side +Y" },
+                    { id: "bottom-up", label: "Up +Z" },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => setApproachMode(m.id)}
+                    className={`rounded border py-1 text-[10px] font-medium transition ${
+                      task.approach.mode === m.id
+                        ? "border-blue-500 bg-blue-500/15 text-blue-200"
+                        : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
               </div>
+            </div>
+
+            {task.approach.mode !== "any" && (
+              <label className="block space-y-1">
+                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                  <span>Max Approach Tilt Cone</span>
+                  <span className="text-zinc-200 tabular">±{task.approach.maxTiltDeg}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={90}
+                  step={5}
+                  value={task.approach.maxTiltDeg}
+                  onChange={(e) =>
+                    onTaskChange({
+                      ...task,
+                      approach: { ...task.approach, maxTiltDeg: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full"
+                />
+              </label>
             )}
           </div>
 
-          {/* Section B: Direct Numeric CAD Target Volume Controls */}
+          {/* Section C: Target Volume Shape, Center & Size */}
           <div className="p-3 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-zinc-200">
                 Target Volume
               </span>
-              <span className="font-mono text-[10px] text-zinc-500">ROS Z-up (m)</span>
+              <div className="flex gap-0.5 rounded bg-[#0e1014] p-0.5">
+                {(["box", "cylinder", "surface"] as TargetZone["shape"][]).map((sh) => (
+                  <button
+                    key={sh}
+                    onClick={() =>
+                      onTaskChange({
+                        ...task,
+                        targetZone: { ...task.targetZone, shape: sh },
+                      })
+                    }
+                    className={`rounded-sm px-2 py-0.5 text-[10px] capitalize transition ${
+                      task.targetZone.shape === sh
+                        ? "bg-[#252a35] text-white"
+                        : "text-zinc-500 hover:text-zinc-300"
+                    }`}
+                  >
+                    {sh}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Center Position (m)
+                Center Position (m, ROS Z-up)
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {(["X", "Y", "Z"] as const).map((axis, idx) => (
                   <label key={axis} className="space-y-1">
-                    <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                    <div className="flex items-center justify-between font-mono text-[10px] text-zinc-400">
                       <span>{axis}</span>
-                      <span className="text-zinc-200 tabular">
-                        {task.targetZone.center[idx].toFixed(2)}
-                      </span>
+                      <input
+                        type="number"
+                        step={0.02}
+                        min={idx === 0 ? -0.6 : idx === 1 ? -0.8 : 0.02}
+                        max={idx === 0 ? 1.4 : idx === 1 ? 0.8 : 1.2}
+                        value={Number(task.targetZone.center[idx].toFixed(2))}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isFinite(v)) return;
+                          const c: Vec3 = [...task.targetZone.center];
+                          c[idx] = v;
+                          onTaskChange({
+                            ...task,
+                            targetZone: { ...task.targetZone, center: c },
+                          });
+                        }}
+                        className="w-13 rounded border border-[#272b34] bg-[#0e1014] px-1 py-0.5 text-right font-mono text-[10px] text-zinc-200 tabular outline-none focus:border-blue-500"
+                      />
                     </div>
                     <input
                       type="range"
-                      min={idx === 0 ? 0.1 : idx === 1 ? -0.6 : 0.04}
+                      min={idx === 0 ? 0.05 : idx === 1 ? -0.6 : 0.04}
                       max={idx === 0 ? 1.2 : idx === 1 ? 0.6 : 1.0}
                       step={0.02}
                       value={task.targetZone.center[idx]}
@@ -522,23 +722,38 @@ export function LeftSidebar({
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
                 Extents W × D × H (cm)
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {(["X", "Y", "Z"] as const).map((axis, idx) => (
                   <label key={axis} className="space-y-1">
-                    <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                    <div className="flex items-center justify-between font-mono text-[10px] text-zinc-400">
                       <span>{axis}</span>
-                      <span className="text-zinc-200 tabular">
-                        {(task.targetZone.size[idx] * 100).toFixed(0)}
-                      </span>
+                      <input
+                        type="number"
+                        step={2}
+                        min={6}
+                        max={120}
+                        value={Math.round(task.targetZone.size[idx] * 100)}
+                        onChange={(e) => {
+                          const cm = Number(e.target.value);
+                          if (!Number.isFinite(cm) || cm <= 0) return;
+                          const sz: Vec3 = [...task.targetZone.size];
+                          sz[idx] = Math.max(0.04, Math.min(1.4, cm / 100));
+                          onTaskChange({
+                            ...task,
+                            targetZone: { ...task.targetZone, size: sz },
+                          });
+                        }}
+                        className="w-13 rounded border border-[#272b34] bg-[#0e1014] px-1 py-0.5 text-right font-mono text-[10px] text-zinc-200 tabular outline-none focus:border-blue-500"
+                      />
                     </div>
                     <input
                       type="range"
                       min={0.06}
-                      max={0.9}
+                      max={1.0}
                       step={0.02}
                       value={task.targetZone.size[idx]}
                       onChange={(e) => {
@@ -557,58 +772,13 @@ export function LeftSidebar({
             </div>
           </div>
 
-          {/* Section C: Approach, Payload & Dexterity */}
-          <div className="p-3 space-y-3">
+          {/* Section D: Payload & Quality Thresholds */}
+          <div className="p-3 space-y-2.5">
             <span className="block text-[11px] font-semibold text-zinc-200">
-              Tool Approach &amp; Load
+              Payload &amp; Quality Margins
             </span>
 
-            <div className="grid grid-cols-5 gap-1">
-              {(
-                [
-                  { id: "top-down", label: "Top -Z" },
-                  { id: "horizontal-x", label: "Front +X" },
-                  { id: "horizontal-y", label: "Side +Y" },
-                  { id: "bottom-up", label: "Up +Z" },
-                  { id: "any", label: "Any" },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => setApproachMode(m.id)}
-                  className={`rounded border py-1 text-[10px] font-medium transition ${
-                    task.approach.mode === m.id
-                      ? "border-blue-500 bg-blue-500/15 text-blue-200"
-                      : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
             <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span>Max Tilt</span>
-                  <span className="text-zinc-200 tabular">±{task.approach.maxTiltDeg}°</span>
-                </div>
-                <input
-                  type="range"
-                  min={10}
-                  max={90}
-                  step={5}
-                  value={task.approach.maxTiltDeg}
-                  onChange={(e) =>
-                    onTaskChange({
-                      ...task,
-                      approach: { ...task.approach, maxTiltDeg: Number(e.target.value) },
-                    })
-                  }
-                  className="w-full"
-                />
-              </label>
-
               <label className="space-y-1">
                 <div className="flex justify-between font-mono text-[10px] text-zinc-400">
                   <span>Payload</span>
@@ -626,61 +796,124 @@ export function LeftSidebar({
                   className="w-full"
                 />
               </label>
+
+              <label className="space-y-1">
+                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                  <span>Min Dexterity</span>
+                  <span className="text-zinc-200 tabular">
+                    {Math.round(task.minManipulability * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.04}
+                  max={0.35}
+                  step={0.02}
+                  value={task.minManipulability}
+                  onChange={(e) =>
+                    onTaskChange({ ...task, minManipulability: Number(e.target.value) })
+                  }
+                  className="w-full"
+                />
+              </label>
             </div>
           </div>
 
-          {/* Section D: Scene Obstacles */}
+          {/* Section E: Scene Obstacles */}
           <div className="p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-zinc-200">
                 Keep-Out Obstacles ({task.obstacles.length})
               </span>
-              <div className="flex gap-1.5">
+              {task.obstacles.length > 0 && (
                 <button
-                  onClick={() =>
-                    onTaskChange({
-                      ...task,
-                      obstacles: [
-                        ...task.obstacles,
-                        {
-                          id: `wall-${Date.now()}`,
-                          label: "Rear Wall",
-                          kind: "wall",
-                          center: [-0.28, 0, 0.5],
-                          size: [0.06, 1.4, 1.1],
-                        },
-                      ],
-                    })
-                  }
-                  className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
+                  onClick={() => onTaskChange({ ...task, obstacles: [] })}
+                  className="text-[10px] text-zinc-500 hover:text-red-400"
                 >
-                  <Plus className="h-3 w-3" /> Wall
+                  Clear all
                 </button>
-                <button
-                  onClick={() =>
-                    onTaskChange({
-                      ...task,
-                      obstacles: [
-                        ...task.obstacles,
-                        {
-                          id: `hood-${Date.now()}`,
-                          label: "Overhead Hood",
-                          kind: "ceiling",
-                          center: [0.35, 0, 0.85],
-                          size: [1.1, 1.0, 0.05],
-                        },
-                      ],
-                    })
-                  }
-                  className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
-                >
-                  <Plus className="h-3 w-3" /> Hood
-                </button>
-              </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              <button
+                onClick={() =>
+                  onTaskChange({
+                    ...task,
+                    obstacles: [
+                      ...task.obstacles.filter((o) => o.id !== "worktable"),
+                      WORKTABLE_OBS,
+                    ],
+                  })
+                }
+                className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
+              >
+                <Plus className="h-3 w-3" /> Table
+              </button>
+              <button
+                onClick={() =>
+                  onTaskChange({
+                    ...task,
+                    obstacles: [
+                      ...task.obstacles,
+                      {
+                        id: `wall-${Date.now()}`,
+                        label: "Rear Wall",
+                        kind: "wall",
+                        center: [-0.28, 0, 0.5],
+                        size: [0.06, 1.4, 1.1],
+                      },
+                    ],
+                  })
+                }
+                className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
+              >
+                <Plus className="h-3 w-3" /> Rear Wall
+              </button>
+              <button
+                onClick={() =>
+                  onTaskChange({
+                    ...task,
+                    obstacles: [
+                      ...task.obstacles,
+                      {
+                        id: `guard-${Date.now()}`,
+                        label: "Side Guard",
+                        kind: "wall",
+                        center: [0.35, 0.34, 0.28],
+                        size: [0.65, 0.04, 0.56],
+                      },
+                    ],
+                  })
+                }
+                className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
+              >
+                <Plus className="h-3 w-3" /> Side Guard
+              </button>
+              <button
+                onClick={() =>
+                  onTaskChange({
+                    ...task,
+                    obstacles: [
+                      ...task.obstacles,
+                      {
+                        id: `hood-${Date.now()}`,
+                        label: "Overhead Hood",
+                        kind: "ceiling",
+                        center: [0.35, 0, 0.85],
+                        size: [1.1, 1.0, 0.05],
+                      },
+                    ],
+                  })
+                }
+                className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
+              >
+                <Plus className="h-3 w-3" /> Hood
+              </button>
             </div>
 
             {task.obstacles.length === 0 ? (
-              <div className="text-[11px] text-zinc-500">No obstacles active.</div>
+              <div className="text-[11px] text-zinc-500">Open air — no keep-out obstacles.</div>
             ) : (
               <div className="space-y-1">
                 {task.obstacles.map((obs) => (
