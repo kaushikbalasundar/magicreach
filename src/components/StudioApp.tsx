@@ -10,7 +10,9 @@ import {
   parseUrdf,
   parseUrdfFromZip,
   solveInverseKinematics,
+  solveUsefulWorkspaceVolume,
   type ApproachMode,
+  type BubbleShape,
   type ConfigCandidate,
   type IKSolution,
   type MountConfig,
@@ -30,15 +32,29 @@ import { ReportDrawer } from "./ReportDrawer";
 export function StudioApp() {
   const catalog = useMemo(() => getRobotCatalog(), []);
   const [robots, setRobots] = useState<RobotModel[]>(catalog);
-  const [activeRobotId, setActiveRobotId] = useState<string>("ur5e");
+  const [activeRobotId, setActiveRobotId] = useState<string>("kuka-lbr-med-7");
   const activeRobot = useMemo(
     () => robots.find((r) => r.id === activeRobotId) || robots[0],
     [robots, activeRobotId]
   );
 
   const [mount, setMount] = useState<MountConfig>(DEFAULT_MOUNT);
-  const [task, setTask] = useState<TaskConstraintSpec>(DEFAULT_TASK);
-  const [jointAngles, setJointAngles] = useState<number[]>(() => [...catalog[0].homeAngles]);
+  const [task, setTask] = useState<TaskConstraintSpec>(() => ({
+    ...DEFAULT_TASK,
+    approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
+    obstacles: [],
+    payloadKg: 1.5,
+    requiredEeRollDeg: 0,
+    minReachabilityPct: 80,
+    bubbleShape: "organic",
+  }));
+  const [minReachabilityPct, setMinReachabilityPct] = useState<number>(80);
+  const [bubbleShape, setBubbleShape] = useState<BubbleShape>("organic");
+
+  const [jointAngles, setJointAngles] = useState<number[]>(() => {
+    const initial = catalog.find((r) => r.id === "kuka-lbr-med-7") || catalog[0];
+    return [...initial.homeAngles];
+  });
 
   const [activeTab, setActiveTab] = useState<SidebarTab>("task");
   const [analysis, setAnalysis] = useState<WorkspaceAnalysisResult | null>(null);
@@ -48,7 +64,7 @@ export function StudioApp() {
   const [isEnvisioning, setIsEnvisioning] = useState<boolean>(false);
   const [ghostCandidate, setGhostCandidate] = useState<ConfigCandidate | null>(null);
 
-  const [vizMode, setVizMode] = useState<VizMode>("useful");
+  const [vizMode, setVizMode] = useState<VizMode>("bubbles");
   const [sliceAxis, setSliceAxis] = useState<SliceAxis>("none");
   const [slicePosition, setSlicePosition] = useState<number>(0.15);
   const [showEllipsoid, setShowEllipsoid] = useState<boolean>(true);
@@ -60,7 +76,7 @@ export function StudioApp() {
   const [reportOpen, setReportOpen] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Apply optional URL query parameters on mount (e.g. ?arm=kuka-lbr-med-7&roll=270&approach=any&viz=roll&obstacles=none)
+  // Apply optional URL query parameters on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -70,6 +86,8 @@ export function StudioApp() {
     const vizParam = params.get("viz");
     const obsParam = params.get("obstacles");
     const payloadParam = params.get("payload");
+    const reachParam = params.get("reach");
+    const shapeParam = params.get("shape");
 
     if (armParam) {
       const found = catalog.find((r) => r.id === armParam);
@@ -77,6 +95,20 @@ export function StudioApp() {
         setActiveRobotId(found.id);
         setJointAngles([...found.homeAngles]);
       }
+    }
+
+    if (reachParam) {
+      const pct = Number(reachParam);
+      if (Number.isFinite(pct)) setMinReachabilityPct(Math.max(0, Math.min(100, pct)));
+    }
+    if (
+      shapeParam === "organic" ||
+      shapeParam === "sphere" ||
+      shapeParam === "ellipsoid" ||
+      shapeParam === "cylinder" ||
+      shapeParam === "cuboid"
+    ) {
+      setBubbleShape(shapeParam);
     }
 
     if (rollParam || approachParam || obsParam || payloadParam) {
@@ -121,6 +153,7 @@ export function StudioApp() {
     }
 
     if (
+      vizParam === "bubbles" ||
       vizParam === "useful" ||
       vizParam === "roll" ||
       vizParam === "manipulability" ||
@@ -168,7 +201,6 @@ export function StudioApp() {
     }
   }, []);
 
-  // Strip meshBuffers before posting to Web Worker
   const stripMeshes = useCallback((r: RobotModel): RobotModel => {
     if (!r.meshBuffers) return r;
     const { meshBuffers: _unused, ...rest } = r;
@@ -176,7 +208,7 @@ export function StudioApp() {
     return rest;
   }, []);
 
-  // Run workspace analysis whenever activeRobot, mount, or task changes
+  // Run full workspace kinematics analysis whenever activeRobot, mount, or task changes
   useEffect(() => {
     const reqId = ++reqIdRef.current;
     latestAnalyzeReqRef.current = reqId;
@@ -204,6 +236,52 @@ export function StudioApp() {
 
     return () => clearTimeout(timer);
   }, [activeRobot, mount, task, stripMeshes]);
+
+  // Real-time 60-fps re-solving of the useful bubble volume whenever 0-100% reachability or bubbleShape changes!
+  const solvedVolume = useMemo(() => {
+    if (!analysis) return null;
+    return solveUsefulWorkspaceVolume(
+      analysis.samples,
+      activeRobot,
+      mount,
+      minReachabilityPct,
+      bubbleShape
+    );
+  }, [analysis, activeRobot, mount, minReachabilityPct, bubbleShape]);
+
+  // Auto-pose the arm into the solved workspace center whenever analysis/mount/threshold updates
+  // so both the arm and its manipulability ellipsoid dynamically reflect every config change!
+  useEffect(() => {
+    if (!solvedVolume?.recommendedPoseTarget) return;
+    const targetPt = solvedVolume.recommendedPoseTarget;
+    const sol = solveInverseKinematics(activeRobot, targetPt, {
+      mount,
+      approach: task.approach,
+      obstacles: task.obstacles,
+      payloadKg: task.payloadKg,
+      maxIterations: 40,
+      multiStart: true,
+    });
+    if (sol.success) {
+      setJointAngles(sol.jointAngles);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeRobot.id,
+    mount.type,
+    mount.basePosition[0],
+    mount.basePosition[1],
+    mount.basePosition[2],
+    mount.baseRpy[0],
+    mount.baseRpy[1],
+    mount.tcpOffset[2],
+    task.approach.mode,
+    task.requiredEeRollDeg,
+    task.payloadKg,
+    solvedVolume?.recommendedPoseTarget?.[0],
+    solvedVolume?.recommendedPoseTarget?.[1],
+    solvedVolume?.recommendedPoseTarget?.[2],
+  ]);
 
   // Run Configuration Optimizer
   const runEnvision = useCallback(
@@ -238,7 +316,6 @@ export function StudioApp() {
     [activeRobot, mount, task, robots, analysis?.metrics.targetCoveragePct, stripMeshes]
   );
 
-  // Automatically trigger Optimize when core task parameters change
   useEffect(() => {
     if (!analysis) return;
     const t = setTimeout(() => {
@@ -257,7 +334,6 @@ export function StudioApp() {
     analysis?.task.targetZone.size[0],
   ]);
 
-  // Select Robot (reset mount cleanly to tabletop)
   const handleSelectRobot = useCallback((r: RobotModel) => {
     setActiveRobotId(r.id);
     setMount(DEFAULT_MOUNT);
@@ -267,7 +343,6 @@ export function StudioApp() {
     setGhostCandidate(null);
   }, []);
 
-  // Upload custom .urdf or .zip
   const handleUploadFile = useCallback(async (file: File) => {
     setUploadError(null);
     try {
@@ -295,7 +370,6 @@ export function StudioApp() {
     }
   }, []);
 
-  // Click-to-IK in 3D Viewport (also computes live continuous EE roll at the clicked pose)
   const handleSelectIkTarget = useCallback(
     (worldRosPoint: Vec3) => {
       setIkTarget(worldRosPoint);
@@ -324,7 +398,6 @@ export function StudioApp() {
     [activeRobot, mount, task, jointAngles]
   );
 
-  // Apply a Mount / Arm Optimization Candidate
   const handleApplyCandidate = useCallback(
     (c: ConfigCandidate) => {
       const targetRobot = robots.find((r) => r.id === c.robotId);
@@ -340,7 +413,6 @@ export function StudioApp() {
     [robots, activeRobot.id]
   );
 
-  // Download active robot's URDF XML
   const handleDownloadUrdf = useCallback(() => {
     const blob = new Blob([activeRobot.urdfXml], { type: "application/xml" });
     const url = URL.createObjectURL(blob);
@@ -363,6 +435,8 @@ export function StudioApp() {
       <HeaderBar
         robot={activeRobot}
         analysis={analysis}
+        solvedVolume={solvedVolume}
+        bubbleShape={bubbleShape}
         bestCandidate={bestCandidate}
         onOpenReport={() => setReportOpen(true)}
         onOpenEnvision={() => setActiveTab("envision")}
@@ -382,6 +456,11 @@ export function StudioApp() {
           onMountChange={setMount}
           task={task}
           onTaskChange={setTask}
+          solvedVolume={solvedVolume}
+          minReachabilityPct={minReachabilityPct}
+          onMinReachabilityChange={setMinReachabilityPct}
+          bubbleShape={bubbleShape}
+          onBubbleShapeChange={setBubbleShape}
           onSelectPresetViz={(v) => setVizMode(v)}
           candidates={candidates}
           isEnvisioning={isEnvisioning}
@@ -398,6 +477,8 @@ export function StudioApp() {
             jointAngles={jointAngles}
             task={task}
             analysis={analysis}
+            solvedVolume={solvedVolume}
+            bubbleShape={bubbleShape}
             ghostCandidate={ghostCandidate}
             ghostRobot={ghostRobot}
             vizMode={vizMode}
@@ -429,6 +510,9 @@ export function StudioApp() {
             }}
             vizMode={vizMode}
             onVizModeChange={setVizMode}
+            bubbleShape={bubbleShape}
+            onBubbleShapeChange={setBubbleShape}
+            solvedVolume={solvedVolume}
             sliceAxis={sliceAxis}
             onSliceAxisChange={setSliceAxis}
             slicePosition={slicePosition}

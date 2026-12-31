@@ -137,6 +137,8 @@ export interface ObstacleBox {
   size: Vec3;
 }
 
+export type BubbleShape = "organic" | "sphere" | "ellipsoid" | "cylinder" | "cuboid";
+
 export interface TaskConstraintSpec {
   id: string;
   summary: string;
@@ -156,6 +158,13 @@ export interface TaskConstraintSpec {
    * without hitting joint limits or colliding. 0 disables the roll constraint.
    */
   requiredEeRollDeg?: number;
+  /**
+   * Minimum fraction (0..100%) of points inside the solved useful workspace bubble
+   * that must pass all constraints. Sliding 0 -> 100 shrinks the solved bubble and volume.
+   */
+  minReachabilityPct?: number;
+  /** Geometry shape used by the useful workspace volume solver and 3D bubble visualizer. */
+  bubbleShape?: BubbleShape;
 }
 
 export interface LinkPose {
@@ -286,6 +295,53 @@ export interface WorkspaceMetrics {
   verdict: "optimal" | "viable" | "marginal" | "infeasible";
 }
 
+export interface WorkspaceVoxelCell {
+  center: Vec3;
+  size: number;
+  totalCount: number;
+  usefulCount: number;
+  /** Smoothed local reachability percentage (0..100) in this 3D neighborhood. */
+  reachabilityPct: number;
+  meanRollDeg: number;
+  meanManip: number;
+}
+
+export interface SolvedShapeBubble {
+  shape: BubbleShape;
+  label: string;
+  /** Center of the solved useful bubble in ROS Z-up world meters. */
+  center: Vec3;
+  /** Analytical or voxel volume in Liters (1 L = 0.001 m^3). */
+  volumeLiters: number;
+  /** Actual achieved fraction (0..100%) of sampled points inside this bubble that pass all constraints. */
+  achievedReachabilityPct: number;
+  /** Number of sampled points inside the solved bubble. */
+  sampleCount: number;
+  /** Human-readable dimensions string (e.g. "Ø 52 cm" or "44 × 32 × 28 cm"). */
+  dimensionsLabel: string;
+  /** Shape-specific geometry parameters in ROS Z-up meters. */
+  radius?: number; // sphere, cylinder
+  height?: number; // cylinder
+  radii?: Vec3; // ellipsoid semi-axes [rx, ry, rz]
+  axes?: [Vec3, Vec3, Vec3]; // ellipsoid principal axes (world Z-up unit vectors)
+  size?: Vec3; // cuboid extents [dx, dy, dz]
+}
+
+export interface SolvedWorkspaceVolume {
+  thresholdPct: number;
+  activeShape: BubbleShape;
+  active: SolvedShapeBubble;
+  shapes: Record<BubbleShape, SolvedShapeBubble>;
+  /** All spatial voxels with reachabilityPct >= thresholdPct (used for Organic Bubble rendering). */
+  qualifyingVoxels: WorkspaceVoxelCell[];
+  /** All occupied reachable voxels (for concentric outer shell comparison). */
+  allVoxels: WorkspaceVoxelCell[];
+  /** Volume-vs-Reachability curve sampled at [0, 20, 40, 60, 80, 90, 100]%. */
+  volumeCurve: Array<{ thresholdPct: number; volumeLiters: number }>;
+  /** Suggested 3D point inside the solved workspace to pose the robot arm. */
+  recommendedPoseTarget: Vec3 | null;
+}
+
 export interface WorkspaceAnalysisResult {
   robotId: string;
   robotName: string;
@@ -294,6 +350,7 @@ export interface WorkspaceAnalysisResult {
   samples: WorkspaceSample[];
   targetGrid: TargetGridPoint[];
   metrics: WorkspaceMetrics;
+  solvedVolume: SolvedWorkspaceVolume;
   maxRawManipulability: number;
   computeTimeMs: number;
 }
@@ -356,4 +413,6 @@ export const DEFAULT_TASK: TaskConstraintSpec = {
   minJointMargin: 0.03,
   torqueSafetyFactor: 1.15,
   requiredEeRollDeg: 0,
+  minReachabilityPct: 80,
+  bubbleShape: "organic",
 };

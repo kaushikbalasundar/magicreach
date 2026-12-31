@@ -1,6 +1,7 @@
 import type { RobotModel } from "../kinematics/types";
 import { parseUrdf } from "../kinematics/urdf-parser";
 import { buildParametricUrdf, type ParametricArmSpec } from "./urdf-builder";
+import { OFFICIAL_URDFS } from "./real-urdfs";
 
 const ARM_SPECS: ParametricArmSpec[] = [
   // ============================ INDUSTRIAL (5) ============================
@@ -345,8 +346,21 @@ let cachedLibrary: RobotModel[] | null = null;
 export function getRobotCatalog(): RobotModel[] {
   if (cachedLibrary) return cachedLibrary;
   cachedLibrary = ARM_SPECS.map((spec) => {
-    const urdfXml = buildParametricUrdf(spec);
+    const urdfXml = OFFICIAL_URDFS[spec.id] ?? buildParametricUrdf(spec);
     const deg = Math.PI / 180;
+    // Sensible non-singular articulated home poses for official URDFs
+    const defaultHomesDeg: Record<string, number[]> = {
+      ur5e: [180, -75, 95, -110, -90, 0],
+      ur10e: [180, -75, 95, -110, -90, 0],
+      "franka-panda": [0, -25, 0, -115, 0, 95, 45],
+      "kuka-lbr-med-7": [0, 26, 0, -78, 0, 76, 0],
+      "kuka-lbr-med-14": [0, 26, 0, -78, 0, 76, 0],
+      "abb-irb120": [0, 15, -25, 0, 40, 0],
+      "fanuc-lrmate-200id": [0, 15, -25, 0, -50, 0],
+      "ufactory-xarm6": [0, -25, -55, 0, 80, 0],
+      "seeed-rebot-b601": [0, -45, 70, 0, 35, 0],
+    };
+    const homeDeg = defaultHomesDeg[spec.id] ?? spec.homeAnglesDeg;
     const model = parseUrdf(urdfXml, {
       id: spec.id,
       name: spec.name,
@@ -358,10 +372,16 @@ export function getRobotCatalog(): RobotModel[] {
       description: spec.description,
       tags: spec.tags,
       accentColor: spec.accentColor,
-      homeAngles: spec.homeAnglesDeg?.map((a) => Number((a * deg).toFixed(4))),
+      homeAngles: homeDeg?.map((a) => Number((a * deg).toFixed(4))),
+    });
+    // Ensure homeAngles strictly sit inside each official URDF's joint limits
+    const clampedHome = model.activeJoints.map((j, i) => {
+      const q = model.homeAngles[i] ?? 0;
+      if (j.type === "continuous") return q;
+      return Math.max(j.limit.lower, Math.min(j.limit.upper, q));
     });
     // Use datasheet maxReachM as canonical spec while preserving exact URDF geometry
-    return { ...model, maxReachM: spec.maxReachM };
+    return { ...model, homeAngles: clampedHome, maxReachM: spec.maxReachM };
   });
   return cachedLibrary;
 }

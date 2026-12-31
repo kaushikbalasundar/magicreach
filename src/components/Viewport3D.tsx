@@ -12,16 +12,18 @@ import {
   getApproachAxis,
   mat4FromOrigin,
   mat4Mul,
+  type BubbleShape,
   type ConfigCandidate,
   type Mat4,
   type MountConfig,
   type RobotModel,
+  type SolvedWorkspaceVolume,
   type TaskConstraintSpec,
   type Vec3,
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 
-export type VizMode = "useful" | "roll" | "manipulability" | "torque" | "voxels" | "target-grid";
+export type VizMode = "bubbles" | "useful" | "roll" | "manipulability" | "torque" | "voxels" | "target-grid";
 export type SliceAxis = "none" | "xy" | "xz" | "yz";
 
 interface Viewport3DProps {
@@ -30,6 +32,8 @@ interface Viewport3DProps {
   jointAngles: number[];
   task: TaskConstraintSpec;
   analysis: WorkspaceAnalysisResult | null;
+  solvedVolume: SolvedWorkspaceVolume | null;
+  bubbleShape: BubbleShape;
   ghostCandidate: ConfigCandidate | null;
   ghostRobot: RobotModel | null;
   vizMode: VizMode;
@@ -125,11 +129,62 @@ function resolveMeshBuffer(
   return { bytes, ext };
 }
 
+// Global in-memory cache of loaded static CAD meshes (/meshes/<arm-id>/*) so poses update at 60 fps
+type CachedMeshAsset =
+  | { kind: "stl"; geometry: THREE.BufferGeometry }
+  | { kind: "dae"; scene: THREE.Object3D }
+  | { kind: "error" };
+
+const staticMeshCache = new Map<string, CachedMeshAsset>();
+const staticMeshPending = new Map<string, Promise<void>>();
+
+function ensureStaticMeshLoaded(url: string, onReady: () => void): CachedMeshAsset | null {
+  const cached = staticMeshCache.get(url);
+  if (cached) return cached;
+
+  if (!staticMeshPending.has(url)) {
+    const ext = url.split(".").pop()?.toLowerCase() ?? "";
+    const p = fetch(url)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (ext === "stl") {
+          const buf = await res.arrayBuffer();
+          const geo = new STLLoader().parse(buf);
+          geo.computeVertexNormals();
+          geo.applyMatrix4(ROS_TO_THREE_BASIS);
+          staticMeshCache.set(url, { kind: "stl", geometry: geo });
+        } else if (ext === "dae") {
+          const txt = await res.text();
+          const parsed = new ColladaLoader().parse(txt, "");
+          // ColladaLoader auto-sets rotation.x = -pi/2 for <up_axis>Z_UP</up_axis>;
+          // normalize scene rotation to identity then apply our single exact ROS_TO_THREE_BASIS wrapper.
+          parsed.scene.rotation.set(0, 0, 0);
+          parsed.scene.updateMatrix();
+          const inner = new THREE.Group();
+          inner.applyMatrix4(ROS_TO_THREE_BASIS);
+          inner.add(parsed.scene);
+          staticMeshCache.set(url, { kind: "dae", scene: inner });
+        } else {
+          staticMeshCache.set(url, { kind: "error" });
+        }
+      })
+      .catch(() => {
+        staticMeshCache.set(url, { kind: "error" });
+      })
+      .finally(() => {
+        staticMeshPending.delete(url);
+        onReady();
+      });
+    staticMeshPending.set(url, p);
+  }
+  return null;
+}
+
 function createRobotGroup(
   robot: RobotModel,
   jointAngles: number[],
   mount: MountConfig,
-  options: { ghost?: boolean; ghostColor?: string } = {}
+  options: { ghost?: boolean; ghostColor?: string; onMeshReady?: () => void } = {}
 ): { group: THREE.Group; fk: ReturnType<typeof computeForwardKinematics> } {
   const group = new THREE.Group();
   const fk = computeForwardKinematics(robot, jointAngles, mount);
@@ -223,63 +278,92 @@ function createRobotGroup(
         const geo = new THREE.SphereGeometry(g.radius ?? 0.04, 18, 16);
         obj3d = new THREE.Mesh(geo, makeMat(vis.color, 0.55, 0.3));
       } else if (g.type === "mesh" && g.filename) {
-        const resolved = resolveMeshBuffer(robot, g.filename);
-        if (resolved) {
-          try {
-            if (resolved.ext === "stl") {
-              const arrayBuf = resolved.bytes.buffer.slice(
-                resolved.bytes.byteOffset,
-                resolved.bytes.byteOffset + resolved.bytes.byteLength
-              ) as ArrayBuffer;
-              const geo = stlLoader.parse(arrayBuf);
-              geo.computeVertexNormals();
-              geo.applyMatrix4(ROS_TO_THREE_BASIS);
-              const mesh = new THREE.Mesh(geo, makeMat(vis.color));
-              if (g.scale) mesh.scale.set(g.scale[0], g.scale[2], g.scale[1]);
-              obj3d = mesh;
-            } else if (resolved.ext === "obj") {
-              const txt = new TextDecoder().decode(resolved.bytes);
-              const parsed = objLoader.parse(txt);
-              parsed.traverse((child) => {
-                if ((child as THREE.Mesh).isMesh) {
-                  (child as THREE.Mesh).material = makeMat(vis.color);
+        if (g.filename.startsWith("/meshes/")) {
+          const asset = ensureStaticMeshLoaded(g.filename, () => options.onMeshReady?.());
+          if (asset?.kind === "stl") {
+            const mesh = new THREE.Mesh(
+              asset.geometry.clone(),
+              makeMat(vis.color || robot.accentColor, 0.35, 0.45)
+            );
+            if (g.scale) mesh.scale.set(g.scale[0], g.scale[2], g.scale[1]);
+            obj3d = mesh;
+          } else if (asset?.kind === "dae") {
+            const cloned = asset.scene.clone(true);
+            if (isGhost) {
+              cloned.traverse((ch) => {
+                if ((ch as THREE.Mesh).isMesh) {
+                  (ch as THREE.Mesh).material = makeMat(ghostHex);
                 }
               });
-              const wrap = new THREE.Group();
-              parsed.applyMatrix4(ROS_TO_THREE_BASIS);
-              wrap.add(parsed);
-              if (g.scale) wrap.scale.set(g.scale[0], g.scale[2], g.scale[1]);
-              obj3d = wrap;
-            } else if (resolved.ext === "dae") {
-              const txt = new TextDecoder().decode(resolved.bytes);
-              const parsed = colladaLoader.parse(txt, "");
-              const wrap = new THREE.Group();
-              parsed.scene.applyMatrix4(ROS_TO_THREE_BASIS);
-              wrap.add(parsed.scene);
-              if (g.scale) wrap.scale.set(g.scale[0], g.scale[2], g.scale[1]);
-              obj3d = wrap;
             }
-          } catch {
-            obj3d = null;
+            if (g.scale) cloned.scale.set(g.scale[0], g.scale[2], g.scale[1]);
+            obj3d = cloned;
+          }
+        } else {
+          const resolved = resolveMeshBuffer(robot, g.filename);
+          if (resolved) {
+            try {
+              if (resolved.ext === "stl") {
+                const arrayBuf = resolved.bytes.buffer.slice(
+                  resolved.bytes.byteOffset,
+                  resolved.bytes.byteOffset + resolved.bytes.byteLength
+                ) as ArrayBuffer;
+                const geo = stlLoader.parse(arrayBuf);
+                geo.computeVertexNormals();
+                geo.applyMatrix4(ROS_TO_THREE_BASIS);
+                const mesh = new THREE.Mesh(geo, makeMat(vis.color));
+                if (g.scale) mesh.scale.set(g.scale[0], g.scale[2], g.scale[1]);
+                obj3d = mesh;
+              } else if (resolved.ext === "obj") {
+                const txt = new TextDecoder().decode(resolved.bytes);
+                const parsed = objLoader.parse(txt);
+                parsed.traverse((child) => {
+                  if ((child as THREE.Mesh).isMesh) {
+                    (child as THREE.Mesh).material = makeMat(vis.color);
+                  }
+                });
+                const wrap = new THREE.Group();
+                parsed.applyMatrix4(ROS_TO_THREE_BASIS);
+                wrap.add(parsed);
+                if (g.scale) wrap.scale.set(g.scale[0], g.scale[2], g.scale[1]);
+                obj3d = wrap;
+              } else if (resolved.ext === "dae") {
+                const txt = new TextDecoder().decode(resolved.bytes);
+                const parsed = colladaLoader.parse(txt, "");
+                parsed.scene.rotation.set(0, 0, 0);
+                parsed.scene.updateMatrix();
+                const wrap = new THREE.Group();
+                wrap.applyMatrix4(ROS_TO_THREE_BASIS);
+                wrap.add(parsed.scene);
+                if (g.scale) wrap.scale.set(g.scale[0], g.scale[2], g.scale[1]);
+                obj3d = wrap;
+              }
+            } catch {
+              obj3d = null;
+            }
           }
         }
-        // Clean procedural fallback if mesh file wasn't provided in single .urdf upload
+        // Clean procedural fallback while static mesh loads or if single .urdf lacks meshes
         if (!obj3d) {
-          const geo = new THREE.CylinderGeometry(0.032, 0.036, 0.14, 16);
+          const geo = new THREE.CylinderGeometry(0.032, 0.036, 0.12, 16);
           obj3d = new THREE.Mesh(geo, makeMat(vis.color || robot.accentColor));
         }
       }
 
       if (obj3d) {
-        obj3d.matrixAutoUpdate = false;
-        obj3d.matrix.copy(threeMat);
-        obj3d.traverse((c) => {
+        // Place obj3d inside a dedicated frame group so threeMat NEVER overwrites
+        // obj3d's own ROS_TO_THREE_BASIS rotation or <mesh scale="..."/>!
+        const visFrame = new THREE.Group();
+        visFrame.matrixAutoUpdate = false;
+        visFrame.matrix.copy(threeMat);
+        visFrame.add(obj3d);
+        visFrame.traverse((c) => {
           if ((c as THREE.Mesh).isMesh && !isGhost) {
             c.castShadow = true;
             c.receiveShadow = true;
           }
         });
-        group.add(obj3d);
+        group.add(visFrame);
       }
     }
   }
@@ -367,6 +451,8 @@ export function Viewport3D({
   jointAngles,
   task,
   analysis,
+  solvedVolume,
+  bubbleShape,
   ghostCandidate,
   ghostRobot,
   vizMode,
@@ -380,6 +466,7 @@ export function Viewport3D({
   onSelectIkTarget,
 }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [meshVersion, setMeshVersion] = React.useState(0);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -561,16 +648,21 @@ export function Viewport3D({
       disposeObject3D(c);
     }
 
-    const { group, fk } = createRobotGroup(robot, jointAngles, mount);
+    const { group, fk } = createRobotGroup(robot, jointAngles, mount, {
+      onMeshReady: () => setMeshVersion((v) => v + 1),
+    });
     rLayer.add(group);
 
     if (showEllipsoid) {
       const ell = computeManipulabilityEllipsoid(fk);
       const tcpThree = rosToThreeVec(fk.tcpPosition);
-      const scaleFactor = 0.24;
-      const r0 = Math.max(0.012, Math.min(0.28, ell.radii[0] * scaleFactor));
-      const r1 = Math.max(0.01, Math.min(0.28, ell.radii[1] * scaleFactor));
-      const r2 = Math.max(0.008, Math.min(0.28, ell.radii[2] * scaleFactor));
+      const maxAxis = Math.max(0.01, ell.radii[0]);
+      // Preserve true singular-value aspect ratios (radii[0]:radii[1]:radii[2])
+      const targetMaxVis = Math.min(0.24, Math.max(0.07, maxAxis * 0.2));
+      const ratioScale = targetMaxVis / maxAxis;
+      const r0 = Math.max(0.014, ell.radii[0] * ratioScale);
+      const r1 = Math.max(0.01, ell.radii[1] * ratioScale);
+      const r2 = Math.max(0.008, ell.radii[2] * ratioScale);
 
       const sphereGeo = new THREE.SphereGeometry(1, 22, 16);
       const ellMat = new THREE.MeshStandardMaterial({
@@ -617,7 +709,7 @@ export function Viewport3D({
       ring.position.copy(mPos);
       eLayer.add(ring);
     }
-  }, [robot, mount, jointAngles, showEllipsoid, ikTarget]);
+  }, [robot, mount, jointAngles, showEllipsoid, ikTarget, meshVersion]);
 
   // 3. Update Ghost Comparison Candidate Arm
   useEffect(() => {
@@ -634,10 +726,11 @@ export function Viewport3D({
       const { group } = createRobotGroup(ghostRobot, ghostRobot.homeAngles, ghostCandidate.mount, {
         ghost: true,
         ghostColor: "#c084fc",
+        onMeshReady: () => setMeshVersion((v) => v + 1),
       });
       gLayer.add(group);
     }
-  }, [ghostCandidate, ghostRobot]);
+  }, [ghostCandidate, ghostRobot, meshVersion]);
 
   // 4. Update Target Zone, Approach Arrow & Obstacles
   useEffect(() => {
@@ -652,44 +745,45 @@ export function Viewport3D({
 
     const clickTargets: THREE.Object3D[] = [];
 
-    // Target zone translucent volume + crisp edges
-    const tz = task.targetZone;
-    const tzCenter = rosToThreeVec(tz.center);
-    let tzGeo: THREE.BufferGeometry;
-    if (tz.shape === "cylinder") {
-      tzGeo = new THREE.CylinderGeometry(tz.size[0] * 0.5, tz.size[0] * 0.5, Math.max(0.02, tz.size[2]), 32);
-    } else {
-      tzGeo = new THREE.BoxGeometry(tz.size[0], Math.max(0.015, tz.size[2]), tz.size[1]);
-    }
-    const tzMesh = new THREE.Mesh(
-      tzGeo,
-      new THREE.MeshStandardMaterial({
-        color: "#38bdf8",
-        emissive: "#0284c7",
-        emissiveIntensity: 0.25,
-        transparent: true,
-        opacity: 0.14,
-        depthWrite: false,
-      })
-    );
-    tzMesh.position.copy(tzCenter);
-    sLayer.add(tzMesh);
-    clickTargets.push(tzMesh);
+    // Show the fixed cyan target box only in non-bubble modes so solved bubbles stay clean and unobstructed
+    if (vizMode !== "bubbles") {
+      const tz = task.targetZone;
+      const tzCenter = rosToThreeVec(tz.center);
+      let tzGeo: THREE.BufferGeometry;
+      if (tz.shape === "cylinder") {
+        tzGeo = new THREE.CylinderGeometry(tz.size[0] * 0.5, tz.size[0] * 0.5, Math.max(0.02, tz.size[2]), 32);
+      } else {
+        tzGeo = new THREE.BoxGeometry(tz.size[0], Math.max(0.015, tz.size[2]), tz.size[1]);
+      }
+      const tzMesh = new THREE.Mesh(
+        tzGeo,
+        new THREE.MeshStandardMaterial({
+          color: "#38bdf8",
+          emissive: "#0284c7",
+          emissiveIntensity: 0.25,
+          transparent: true,
+          opacity: 0.14,
+          depthWrite: false,
+        })
+      );
+      tzMesh.position.copy(tzCenter);
+      sLayer.add(tzMesh);
+      clickTargets.push(tzMesh);
 
-    const tzEdges = new THREE.LineSegments(
-      new THREE.EdgesGeometry(tzGeo),
-      new THREE.LineBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.85 })
-    );
-    tzEdges.position.copy(tzCenter);
-    sLayer.add(tzEdges);
+      const tzEdges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(tzGeo),
+        new THREE.LineBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.85 })
+      );
+      tzEdges.position.copy(tzCenter);
+      sLayer.add(tzEdges);
 
-    // Desired approach direction arrow hovering just outside target zone
-    const appAxis = getApproachAxis(task.approach);
-    if (appAxis) {
-      const dirThree = rosToThreeVec(appAxis).normalize();
-      const arrowOrigin = tzCenter.clone().addScaledVector(dirThree, -Math.max(0.16, tz.size[2] * 0.75));
-      const appArrow = new THREE.ArrowHelper(dirThree, arrowOrigin, 0.16, 0xfbbf24, 0.04, 0.025);
-      sLayer.add(appArrow);
+      const appAxis = getApproachAxis(task.approach);
+      if (appAxis) {
+        const dirThree = rosToThreeVec(appAxis).normalize();
+        const arrowOrigin = tzCenter.clone().addScaledVector(dirThree, -Math.max(0.16, tz.size[2] * 0.75));
+        const appArrow = new THREE.ArrowHelper(dirThree, arrowOrigin, 0.16, 0xfbbf24, 0.04, 0.025);
+        sLayer.add(appArrow);
+      }
     }
 
     // Obstacles
@@ -750,9 +844,9 @@ export function Viewport3D({
     }
 
     clickableTargetsRef.current = clickTargets;
-  }, [task, showObstacles, sliceAxis, slicePosition]);
+  }, [task, showObstacles, sliceAxis, slicePosition, vizMode]);
 
-  // 5. Update 3D Workspace Point Cloud / Voxels / Target Grid
+  // 5. Update 3D Solved Workspace Bubbles / Point Cloud / Voxels / Target Grid
   useEffect(() => {
     const wLayer = workspaceLayerRef.current;
     if (!wLayer) return;
@@ -771,7 +865,155 @@ export function Viewport3D({
       return Math.abs(coord - slicePosition) <= sliceThickness * 0.5;
     };
 
-    // Always render target zone IK grid spheres for instant feedback!
+    // ==================== SOLVED 3D WORKSPACE BUBBLES MODE ====================
+    if (vizMode === "bubbles" && solvedVolume) {
+      const active = solvedVolume.shapes[bubbleShape];
+      const reachColor = (pct: number): THREE.Color => {
+        if (pct >= 90) return new THREE.Color("#10b981"); // emerald core (90-100%)
+        if (pct >= 70) return new THREE.Color("#06b6d4"); // cyan (70-89%)
+        if (pct >= 45) return new THREE.Color("#3b82f6"); // blue (45-69%)
+        return new THREE.Color("#f59e0b"); // amber (<45%)
+      };
+
+      // Faint context cloud of the full reachable space
+      const ctxFiltered = analysis.samples.filter((s) => inSlice(s.position));
+      if (ctxFiltered.length > 0) {
+        const pos = new Float32Array(ctxFiltered.length * 3);
+        const col = new Float32Array(ctxFiltered.length * 3);
+        ctxFiltered.forEach((s, i) => {
+          const p3 = rosToThreeVec(s.position);
+          pos[i * 3] = p3.x;
+          pos[i * 3 + 1] = p3.y;
+          pos[i * 3 + 2] = p3.z;
+          const c = s.useful ? new THREE.Color("#34d399") : new THREE.Color("#475569");
+          col[i * 3] = c.r;
+          col[i * 3 + 1] = c.g;
+          col[i * 3 + 2] = c.b;
+        });
+        const pGeo = new THREE.BufferGeometry();
+        pGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        pGeo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+        const pts = new THREE.Points(
+          pGeo,
+          new THREE.PointsMaterial({
+            size: 0.014,
+            vertexColors: true,
+            transparent: true,
+            opacity: bubbleShape === "organic" ? 0.22 : 0.36,
+            sizeAttenuation: true,
+            depthWrite: false,
+          })
+        );
+        wLayer.add(pts);
+        clickableTargetsRef.current = [...clickableTargetsRef.current, pts];
+      }
+
+      if (bubbleShape === "organic") {
+        // Organic Bubble: smooth translucent shaded spheres forming a volumetric reachability bubble
+        const vox = solvedVolume.qualifyingVoxels.filter((v) => inSlice(v.center));
+        if (vox.length > 0) {
+          const sphereGeo = new THREE.SphereGeometry(1, 18, 14);
+          const mat = new THREE.MeshPhysicalMaterial({
+            transparent: true,
+            opacity: 0.34,
+            roughness: 0.22,
+            metalness: 0.05,
+            clearcoat: 0.6,
+            depthWrite: false,
+          });
+          const inst = new THREE.InstancedMesh(sphereGeo, mat, vox.length);
+          const dummy = new THREE.Object3D();
+          vox.forEach((v, i) => {
+            const r = v.size * (0.64 + (v.reachabilityPct / 100) * 0.22);
+            dummy.position.copy(rosToThreeVec(v.center));
+            dummy.scale.set(r, r, r);
+            dummy.updateMatrix();
+            inst.setMatrixAt(i, dummy.matrix);
+            inst.setColorAt(i, reachColor(v.reachabilityPct));
+          });
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          wLayer.add(inst);
+          clickableTargetsRef.current = [...clickableTargetsRef.current, inst];
+        }
+      } else if (active && active.volumeLiters > 0) {
+        const bCol = reachColor(Math.max(solvedVolume.thresholdPct, active.achievedReachabilityPct));
+        const bCenter = rosToThreeVec(active.center);
+        const bubbleMat = new THREE.MeshPhysicalMaterial({
+          color: bCol,
+          emissive: bCol,
+          emissiveIntensity: 0.22,
+          transparent: true,
+          opacity: 0.26,
+          roughness: 0.15,
+          metalness: 0.05,
+          clearcoat: 0.8,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const wireMat = new THREE.MeshBasicMaterial({
+          color: bCol,
+          transparent: true,
+          opacity: 0.2,
+          wireframe: true,
+        });
+
+        let bubbleObj: THREE.Object3D | null = null;
+
+        if (bubbleShape === "sphere" && active.radius) {
+          const geo = new THREE.SphereGeometry(active.radius, 36, 24);
+          const g = new THREE.Group();
+          g.position.copy(bCenter);
+          g.add(new THREE.Mesh(geo, bubbleMat));
+          g.add(new THREE.Mesh(new THREE.SphereGeometry(active.radius, 20, 14), wireMat));
+          bubbleObj = g;
+        } else if (bubbleShape === "ellipsoid" && active.radii && active.axes) {
+          const g = new THREE.Group();
+          g.position.copy(bCenter);
+          const ax0 = rosToThreeVec(active.axes[0]).normalize();
+          const ax1 = rosToThreeVec(active.axes[1]).normalize();
+          const ax2 = new THREE.Vector3().crossVectors(ax0, ax1).normalize();
+          const rotMat = new THREE.Matrix4().makeBasis(ax0, ax1, ax2);
+          g.quaternion.setFromRotationMatrix(rotMat);
+          g.scale.set(active.radii[0], active.radii[1], active.radii[2]);
+          g.add(new THREE.Mesh(new THREE.SphereGeometry(1, 36, 24), bubbleMat));
+          g.add(new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), wireMat));
+          bubbleObj = g;
+        } else if (bubbleShape === "cylinder" && active.radius && active.height) {
+          const geo = new THREE.CylinderGeometry(active.radius, active.radius, active.height, 36, 1, false);
+          const g = new THREE.Group();
+          g.position.copy(bCenter);
+          g.add(new THREE.Mesh(geo, bubbleMat));
+          g.add(
+            new THREE.LineSegments(
+              new THREE.EdgesGeometry(geo),
+              new THREE.LineBasicMaterial({ color: bCol, transparent: true, opacity: 0.85 })
+            )
+          );
+          bubbleObj = g;
+        } else if (bubbleShape === "cuboid" && active.size) {
+          const geo = new THREE.BoxGeometry(active.size[0], active.size[2], active.size[1]);
+          const g = new THREE.Group();
+          g.position.copy(bCenter);
+          g.add(new THREE.Mesh(geo, bubbleMat));
+          g.add(
+            new THREE.LineSegments(
+              new THREE.EdgesGeometry(geo),
+              new THREE.LineBasicMaterial({ color: bCol, transparent: true, opacity: 0.9 })
+            )
+          );
+          bubbleObj = g;
+        }
+
+        if (bubbleObj) {
+          wLayer.add(bubbleObj);
+          clickableTargetsRef.current = [...clickableTargetsRef.current, bubbleObj];
+        }
+      }
+      return;
+    }
+
+    // Render target zone IK grid spheres for non-bubble modes
     if (analysis.targetGrid.length > 0) {
       const sphereGeo = new THREE.SphereGeometry(vizMode === "target-grid" ? 0.017 : 0.011, 10, 8);
       const gridGroup = new THREE.Group();
@@ -911,7 +1153,7 @@ export function Viewport3D({
     const points = new THREE.Points(pGeo, pMat);
     wLayer.add(points);
     clickableTargetsRef.current = [...clickableTargetsRef.current, points];
-  }, [analysis, vizMode, sliceAxis, slicePosition, sliceThickness, robot.maxReachM, task.requiredEeRollDeg]);
+  }, [analysis, solvedVolume, bubbleShape, vizMode, sliceAxis, slicePosition, sliceThickness, robot.maxReachM, task.requiredEeRollDeg]);
 
   return (
     <div

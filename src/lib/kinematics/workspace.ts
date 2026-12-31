@@ -23,6 +23,7 @@ import {
   RAD2DEG,
   vec3Dist,
 } from "./math";
+import { solveUsefulWorkspaceVolume } from "./volume-solver";
 
 /** Deterministic Mulberry32 PRNG for reproducible workspace sampling. */
 function createRng(seed: number): () => number {
@@ -604,6 +605,14 @@ export function analyzeWorkspace(
     verdict,
   };
 
+  const solvedVolume = solveUsefulWorkspaceVolume(
+    samples,
+    robot,
+    mount,
+    task.minReachabilityPct ?? 80,
+    task.bubbleShape ?? "organic"
+  );
+
   return {
     robotId: robot.id,
     robotName: robot.name,
@@ -612,6 +621,7 @@ export function analyzeWorkspace(
     samples,
     targetGrid,
     metrics,
+    solvedVolume,
     maxRawManipulability: maxRawManip,
     computeTimeMs: Math.round(performance.now() - t0),
   };

@@ -287,7 +287,7 @@ function runDlsIK(
     }
 
     // Solve (J * J^T + lambda^2 I) * y = e, then dq = J^T * y
-    const lambda = 0.045 + Math.min(0.08, posErr * 0.15);
+    const lambda = 0.03 + Math.min(0.08, posErr * 0.15);
     const lam2 = lambda * lambda;
     const JJt: number[][] = Array.from({ length: rows }, () => new Array(rows).fill(0));
     for (let r = 0; r < rows; r++) {
@@ -302,11 +302,12 @@ function runDlsIK(
 
     const y = solveLinearSystem(JJt, e);
     const dq = new Array<number>(n).fill(0);
+    // Fade joint centering pull near convergence so wide-limit joints (e.g. UR5e ±2pi) converge to <2mm
+    const pullGain = posErr < 0.04 ? 0.002 : 0.008;
     for (let k = 0; k < n; k++) {
       let sum = 0;
       for (let r = 0; r < rows; r++) sum += J[r][k] * y[r];
-      // Mild centering pull toward mid-joint range to keep away from hard stops
-      const pull = (midAngles[k] - q[k]) * 0.012;
+      const pull = (midAngles[k] - q[k]) * pullGain;
       dq[k] = clamp(sum + pull, -0.35, 0.35);
     }
 
@@ -363,6 +364,16 @@ export function solveInverseKinematics(
   seeds.push(yawSeed);
 
   if (multiStart) {
+    // Also try opposite azimuth (+PI) for URDFs whose zero-pan faces -X (e.g. official UR5e/UR10e/reBot)
+    const yawFlip = [...robot.homeAngles];
+    if (yawFlip.length > 0) {
+      const j0 = robot.activeJoints[0];
+      const flipped = yawToTarget > 0 ? yawToTarget - Math.PI : yawToTarget + Math.PI;
+      yawFlip[0] =
+        j0.type === "continuous" ? flipped : clamp(flipped, j0.limit.lower, j0.limit.upper);
+    }
+    seeds.push(yawFlip);
+
     const elbowUp = [...yawSeed];
     const elbowDown = [...yawSeed];
     if (robot.activeJoints.length === 7) {
@@ -388,6 +399,24 @@ export function solveInverseKinematics(
       elbowUp[2] = 1.1;
       elbowDown[1] = 0.45;
       elbowDown[2] = -1.0;
+      const flipElbow = [...yawFlip];
+      flipElbow[1] = -1.1;
+      flipElbow[2] = 1.4;
+      const flipWristDown = [...yawFlip];
+      flipWristDown[1] = -1.3;
+      flipWristDown[2] = 1.6;
+      if (flipWristDown.length >= 6) {
+        flipWristDown[3] = -1.9;
+        flipWristDown[4] = -1.57;
+      }
+      const flipWristUp = [...yawFlip];
+      flipWristUp[1] = -1.1;
+      flipWristUp[2] = 1.3;
+      if (flipWristUp.length >= 6) {
+        flipWristUp[3] = 0.0;
+        flipWristUp[4] = 1.57;
+      }
+      seeds.push(flipElbow, flipWristDown, flipWristUp);
     }
     seeds.push(elbowUp, elbowDown);
   }

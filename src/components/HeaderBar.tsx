@@ -7,14 +7,18 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type {
+  BubbleShape,
   ConfigCandidate,
   RobotModel,
+  SolvedWorkspaceVolume,
   WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 
 interface HeaderBarProps {
   robot: RobotModel;
   analysis: WorkspaceAnalysisResult | null;
+  solvedVolume: SolvedWorkspaceVolume | null;
+  bubbleShape: BubbleShape;
   bestCandidate: ConfigCandidate | null;
   onOpenReport: () => void;
   onOpenEnvision: () => void;
@@ -24,12 +28,15 @@ interface HeaderBarProps {
 export function HeaderBar({
   robot,
   analysis,
+  solvedVolume,
+  bubbleShape,
   bestCandidate,
   onOpenReport,
   onOpenEnvision,
   onDownloadUrdf,
 }: HeaderBarProps) {
   const m = analysis?.metrics;
+  const activeSolved = solvedVolume?.shapes[bubbleShape];
   const verdict = m?.verdict;
 
   const statusDot =
@@ -91,16 +98,25 @@ export function HeaderBar({
           <>
             <span className="hidden h-4 w-px bg-[#272b34] lg:inline-block" />
             <div className="hidden items-center gap-4 font-mono text-[11px] tabular lg:flex">
+              {activeSolved && solvedVolume && (
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      activeSolved.volumeLiters > 0 ? "bg-emerald-500" : "bg-red-500"
+                    }`}
+                  />
+                  <span className="text-zinc-400">
+                    Solved (≥{solvedVolume.thresholdPct}%)
+                  </span>
+                  <span className="font-semibold text-emerald-400">
+                    {activeSolved.volumeLiters} L
+                  </span>
+                </div>
+              )}
               <div className="flex items-center gap-1.5">
                 <span className={`h-2 w-2 rounded-full ${statusDot}`} />
-                <span className="text-zinc-400">Coverage</span>
-                <span className={`font-semibold ${verdictText}`}>
-                  {m.targetCoveragePct}%
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-zinc-400">Useful</span>
-                <span className="text-zinc-200">{m.usefulVolumeLiters} L</span>
+                <span className="text-zinc-400">Max Reach</span>
+                <span className="text-zinc-200">{m.totalReachableVolumeLiters} L</span>
               </div>
               {(analysis?.task.requiredEeRollDeg ?? 0) > 0 && (
                 <div className="flex items-center gap-1.5">

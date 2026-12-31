@@ -14,7 +14,8 @@ def test_list_arms_and_export_urdf():
 
     urdf = engine_bridge.export_urdf("seeed-rebot-b601")
     assert "<robot name=\"seeed-rebot-b601\">" in urdf
-    assert "rebot_joint1" in urdf
+    assert "joint1" in urdf
+    assert "/meshes/seeed-rebot-b601/" in urdf
 
 
 def test_analyze_and_optimize_return_30s_brief():

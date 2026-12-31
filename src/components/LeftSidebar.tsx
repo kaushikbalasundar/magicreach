@@ -17,11 +17,13 @@ import {
 } from "lucide-react";
 import type {
   ApproachMode,
+  BubbleShape,
   ConfigCandidate,
   MountConfig,
   MountType,
   RobotCategory,
   RobotModel,
+  SolvedWorkspaceVolume,
   TargetZone,
   TaskConstraintSpec,
   Vec3,
@@ -42,7 +44,12 @@ interface LeftSidebarProps {
   onMountChange: (m: MountConfig) => void;
   task: TaskConstraintSpec;
   onTaskChange: (t: TaskConstraintSpec) => void;
-  onSelectPresetViz?: (viz: "useful" | "roll") => void;
+  solvedVolume: SolvedWorkspaceVolume | null;
+  minReachabilityPct: number;
+  onMinReachabilityChange: (pct: number) => void;
+  bubbleShape: BubbleShape;
+  onBubbleShapeChange: (s: BubbleShape) => void;
+  onSelectPresetViz?: (viz: "bubbles" | "useful" | "roll") => void;
   candidates: ConfigCandidate[];
   isEnvisioning: boolean;
   ghostCandidateId: string | null;
@@ -56,7 +63,7 @@ interface TaskTemplate {
   label: string;
   desc: string;
   build: (robot: RobotModel) => TaskConstraintSpec;
-  preferredViz?: "useful" | "roll";
+  preferredViz?: "bubbles" | "useful" | "roll";
 }
 
 const WORKTABLE_OBS = {
@@ -72,7 +79,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     id: "ee-roll-270",
     label: "±270° EE Roll",
     desc: "Continuous 540° tool spin",
-    preferredViz: "roll",
+    preferredViz: "bubbles",
     build: (robot) => ({
       id: "ee-roll-270",
       summary: "Continuous ±270° (540° total) end-effector roll workspace study",
@@ -373,6 +380,11 @@ export function LeftSidebar({
   onMountChange,
   task,
   onTaskChange,
+  solvedVolume,
+  minReachabilityPct,
+  onMinReachabilityChange,
+  bubbleShape,
+  onBubbleShapeChange,
   onSelectPresetViz,
   candidates,
   isEnvisioning,
@@ -384,6 +396,7 @@ export function LeftSidebar({
   const [categoryFilter, setCategoryFilter] = useState<"all" | RobotCategory>("all");
   const [envisionFilter, setEnvisionFilter] = useState<"all" | "current-arm" | "other-arms">("all");
   const [showZipHelp, setShowZipHelp] = useState(false);
+  const [showManualTarget, setShowManualTarget] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -489,9 +502,151 @@ export function LeftSidebar({
         ))}
       </div>
 
-      {/* ==================== TAB 1: STRUCTURED CAD TASK BUILDER ==================== */}
+      {/* ==================== TAB 1: STRUCTURED CAD TASK & VOLUME SOLVER ==================== */}
       {activeTab === "task" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
+          {/* Section 0: Solved Useful Workspace Volume (0-100% Reachability + Bubble Shapes) */}
+          <div className="p-3 space-y-2.5 bg-[#151820]">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-zinc-100">
+                Solved Useful Workspace
+              </span>
+              <span className="font-mono text-xs font-semibold text-emerald-400 tabular">
+                {solvedVolume ? `${solvedVolume.shapes[bubbleShape].volumeLiters} L` : "—"}
+              </span>
+            </div>
+
+            {/* 0-100% Reachability Threshold Slider */}
+            <div className="space-y-1.5 rounded border border-[#272b34] bg-[#101216] p-2.5">
+              <div className="flex items-center justify-between font-mono text-[10px]">
+                <span className="text-zinc-300">Required Reachability</span>
+                <span className="font-semibold text-sky-300 tabular">
+                  ≥ {minReachabilityPct}% of points
+                </span>
+              </div>
+
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={minReachabilityPct}
+                onChange={(e) => {
+                  onMinReachabilityChange(Number(e.target.value));
+                  onSelectPresetViz?.("bubbles");
+                }}
+                className="w-full"
+              />
+
+              <div className="grid grid-cols-5 gap-1">
+                {[0, 50, 80, 95, 100].map((pct) => (
+                  <button
+                    key={pct}
+                    onClick={() => {
+                      onMinReachabilityChange(pct);
+                      onSelectPresetViz?.("bubbles");
+                    }}
+                    className={`rounded border py-0.5 font-mono text-[10px] transition ${
+                      minReachabilityPct === pct
+                        ? "border-sky-500 bg-sky-500/15 font-semibold text-sky-200"
+                        : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+
+              {/* Volume vs Reachability 0-100% Curve */}
+              {solvedVolume && solvedVolume.volumeCurve.length > 0 && (() => {
+                const maxV = Math.max(1, ...solvedVolume.volumeCurve.map((c) => c.volumeLiters));
+                return (
+                  <div className="pt-1.5">
+                    <div className="mb-1 flex justify-between text-[9px] text-zinc-500">
+                      <span>Volume vs. Reachability (0% → 100%)</span>
+                      <span className="font-mono">max {maxV} L</span>
+                    </div>
+                    <div className="grid grid-cols-7 items-end gap-1 h-9">
+                      {solvedVolume.volumeCurve.map((pt) => {
+                        const hPct = Math.max(6, Math.round((pt.volumeLiters / maxV) * 100));
+                        const active = Math.abs(pt.thresholdPct - minReachabilityPct) <= 5;
+                        return (
+                          <button
+                            key={pt.thresholdPct}
+                            onClick={() => {
+                              onMinReachabilityChange(pt.thresholdPct);
+                              onSelectPresetViz?.("bubbles");
+                            }}
+                            title={`≥${pt.thresholdPct}% reachable → ${pt.volumeLiters} L`}
+                            className="flex h-full flex-col items-center justify-end gap-0.5"
+                          >
+                            <div
+                              style={{ height: `${hPct}%` }}
+                              className={`w-full rounded-t-xs transition ${
+                                active ? "bg-emerald-400" : "bg-sky-500/45 hover:bg-sky-400/70"
+                              }`}
+                            />
+                            <span className="font-mono text-[8px] text-zinc-500">
+                              {pt.thresholdPct}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Bubble Shape Selector + Solved Dimensions */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="font-medium uppercase tracking-wider text-zinc-500">
+                  Workspace Bubble Shape
+                </span>
+                {solvedVolume && (
+                  <span className="font-mono text-zinc-300">
+                    {solvedVolume.shapes[bubbleShape].dimensionsLabel}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {(
+                  [
+                    { id: "organic", label: "Organic" },
+                    { id: "sphere", label: "Sphere" },
+                    { id: "ellipsoid", label: "Ellips." },
+                    { id: "cylinder", label: "Cyl." },
+                    { id: "cuboid", label: "Cuboid" },
+                  ] as const
+                ).map((sh) => {
+                  const vol = solvedVolume?.shapes[sh.id]?.volumeLiters;
+                  return (
+                    <button
+                      key={sh.id}
+                      onClick={() => {
+                        onBubbleShapeChange(sh.id);
+                        onSelectPresetViz?.("bubbles");
+                      }}
+                      className={`rounded border px-1 py-1 text-center transition ${
+                        bubbleShape === sh.id
+                          ? "border-emerald-500 bg-emerald-500/15 text-emerald-200"
+                          : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      <div className="text-[10px] font-medium">{sh.label}</div>
+                      {typeof vol === "number" && (
+                        <div className="font-mono text-[9px] text-zinc-400 tabular">
+                          {vol}L
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
           {/* Section A: Task Templates */}
           <div className="p-3 space-y-2">
             <div className="flex items-center justify-between">
@@ -555,7 +710,7 @@ export function LeftSidebar({
                     onClick={() => {
                       onTaskChange({ ...task, requiredEeRollDeg: deg });
                       if (deg > 0 && onSelectPresetViz) {
-                        onSelectPresetViz("roll");
+                        onSelectPresetViz("bubbles");
                       }
                     }}
                     className={`rounded border py-1 font-mono text-[10px] font-medium transition ${
@@ -645,33 +800,51 @@ export function LeftSidebar({
             )}
           </div>
 
-          {/* Section C: Target Volume Shape, Center & Size */}
-          <div className="p-3 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-zinc-200">
-                Target Volume
+          {/* Section C: Optional Fixed Target Box Check (Collapsible) */}
+          <div className="p-3 space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setShowManualTarget((v) => !v)}
+              className="flex w-full items-center justify-between text-left"
+            >
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
+                {showManualTarget ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
+                )}
+                Fixed Target Probe Box (Optional)
               </span>
-              <div className="flex gap-0.5 rounded bg-[#0e1014] p-0.5">
-                {(["box", "cylinder", "surface"] as TargetZone["shape"][]).map((sh) => (
-                  <button
-                    key={sh}
-                    onClick={() =>
-                      onTaskChange({
-                        ...task,
-                        targetZone: { ...task.targetZone, shape: sh },
-                      })
-                    }
-                    className={`rounded-sm px-2 py-0.5 text-[10px] capitalize transition ${
-                      task.targetZone.shape === sh
-                        ? "bg-[#252a35] text-white"
-                        : "text-zinc-500 hover:text-zinc-300"
-                    }`}
-                  >
-                    {sh}
-                  </button>
-                ))}
-              </div>
-            </div>
+              <span className="font-mono text-[10px] text-zinc-500">
+                {Math.round(task.targetZone.size[0] * 100)}×{Math.round(task.targetZone.size[1] * 100)}×{Math.round(task.targetZone.size[2] * 100)} cm
+              </span>
+            </button>
+
+            {showManualTarget && (
+              <div className="space-y-3 pt-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-zinc-400">Probe Shape</span>
+                  <div className="flex gap-0.5 rounded bg-[#0e1014] p-0.5">
+                    {(["box", "cylinder", "surface"] as TargetZone["shape"][]).map((sh) => (
+                      <button
+                        key={sh}
+                        onClick={() =>
+                          onTaskChange({
+                            ...task,
+                            targetZone: { ...task.targetZone, shape: sh },
+                          })
+                        }
+                        className={`rounded-sm px-2 py-0.5 text-[10px] capitalize transition ${
+                          task.targetZone.shape === sh
+                            ? "bg-[#252a35] text-white"
+                            : "text-zinc-500 hover:text-zinc-300"
+                        }`}
+                      >
+                        {sh}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
             <div className="space-y-1.5">
               <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
@@ -770,6 +943,8 @@ export function LeftSidebar({
                 ))}
               </div>
             </div>
+              </div>
+            )}
           </div>
 
           {/* Section D: Payload & Quality Thresholds */}

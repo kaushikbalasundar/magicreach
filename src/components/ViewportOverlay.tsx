@@ -12,8 +12,10 @@ import {
 } from "lucide-react";
 import {
   RAD2DEG,
+  type BubbleShape,
   type IKSolution,
   type RobotModel,
+  type SolvedWorkspaceVolume,
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 import type { SliceAxis, VizMode } from "./Viewport3D";
@@ -25,6 +27,9 @@ interface ViewportOverlayProps {
   onResetPose: () => void;
   vizMode: VizMode;
   onVizModeChange: (m: VizMode) => void;
+  bubbleShape: BubbleShape;
+  onBubbleShapeChange: (s: BubbleShape) => void;
+  solvedVolume: SolvedWorkspaceVolume | null;
   sliceAxis: SliceAxis;
   onSliceAxisChange: (a: SliceAxis) => void;
   slicePosition: number;
@@ -41,12 +46,21 @@ interface ViewportOverlayProps {
 }
 
 const VIZ_OPTIONS: Array<{ id: VizMode; label: string }> = [
-  { id: "useful", label: "Useful" },
+  { id: "bubbles", label: "Bubbles" },
   { id: "roll", label: "EE Roll" },
+  { id: "useful", label: "Points" },
   { id: "manipulability", label: "Dexterity" },
   { id: "torque", label: "Torque" },
   { id: "voxels", label: "Voxels" },
   { id: "target-grid", label: "Target Grid" },
+];
+
+const BUBBLE_SHAPES: Array<{ id: BubbleShape; label: string }> = [
+  { id: "organic", label: "Organic" },
+  { id: "sphere", label: "Sphere" },
+  { id: "ellipsoid", label: "Ellipsoid" },
+  { id: "cylinder", label: "Cylinder" },
+  { id: "cuboid", label: "Cuboid" },
 ];
 
 export function ViewportOverlay({
@@ -56,6 +70,9 @@ export function ViewportOverlay({
   onResetPose,
   vizMode,
   onVizModeChange,
+  bubbleShape,
+  onBubbleShapeChange,
+  solvedVolume,
   sliceAxis,
   onSliceAxisChange,
   slicePosition,
@@ -195,6 +212,31 @@ export function ViewportOverlay({
         </div>
 
         <div className="mt-1.5 flex flex-wrap items-center gap-3 border-t border-[#222630] pt-1.5 text-[10px] text-zinc-400">
+          {vizMode === "bubbles" && (
+            <>
+              <div className="flex items-center gap-0.5 rounded bg-[#0e1014] p-0.5">
+                {BUBBLE_SHAPES.map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => onBubbleShapeChange(s.id)}
+                    className={`rounded-sm px-1.5 py-0.5 text-[10px] transition ${
+                      bubbleShape === s.id
+                        ? "bg-emerald-600/25 font-semibold text-emerald-300"
+                        : "text-zinc-500 hover:text-zinc-200"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+              {solvedVolume && (
+                <span className="font-mono text-zinc-200 tabular">
+                  Solved: <strong className="text-emerald-400">{solvedVolume.shapes[bubbleShape].volumeLiters} L</strong>
+                  {" · "}≥{solvedVolume.thresholdPct}% reachable · {solvedVolume.shapes[bubbleShape].dimensionsLabel}
+                </span>
+              )}
+            </>
+          )}
           {vizMode === "useful" && (
             <>
               <span className="flex items-center gap-1.5">

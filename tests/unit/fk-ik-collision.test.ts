@@ -9,6 +9,7 @@ import {
   DEFAULT_TASK,
   getApproachAxis,
   solveInverseKinematics,
+  solveUsefulWorkspaceVolume,
   vec3Dist,
   vec3Dot,
   type ApproachConstraint,
@@ -331,5 +332,29 @@ describe("Continuous End-Effector Roll Sweep (±270°)", () => {
     expect(res.metrics.rollPassPct).toBeLessThan(100);
     expect(res.metrics.usefulVolumeLiters).toBeGreaterThan(0);
     expect(res.metrics.usefulVolumeLiters).toBeLessThan(res.metrics.totalReachableVolumeLiters);
+  });
+
+  it("solves useful workspace bubbles across 0-100% reachability thresholds with monotonic volume", () => {
+    const kuka = getRobotById("kuka-lbr-med-7")!;
+    const task = {
+      ...DEFAULT_TASK,
+      approach: { mode: "any" as const, axis: [0, 0, -1] as Vec3, maxTiltDeg: 35 },
+      obstacles: [],
+      payloadKg: 1.5,
+      requiredEeRollDeg: 0,
+    };
+    const res = analyzeWorkspace(kuka, DEFAULT_MOUNT, task, { sampleCount: 600 });
+    const v0 = solveUsefulWorkspaceVolume(res.samples, kuka, DEFAULT_MOUNT, 0, "organic");
+    const v50 = solveUsefulWorkspaceVolume(res.samples, kuka, DEFAULT_MOUNT, 50, "organic");
+    const v80 = solveUsefulWorkspaceVolume(res.samples, kuka, DEFAULT_MOUNT, 80, "organic");
+    const v100 = solveUsefulWorkspaceVolume(res.samples, kuka, DEFAULT_MOUNT, 100, "organic");
+
+    expect(v0.active.volumeLiters).toBeGreaterThanOrEqual(v50.active.volumeLiters);
+    expect(v50.active.volumeLiters).toBeGreaterThanOrEqual(v80.active.volumeLiters);
+    expect(v80.active.volumeLiters).toBeGreaterThanOrEqual(v100.active.volumeLiters);
+    expect(v80.shapes.sphere.volumeLiters).toBeGreaterThan(0);
+    expect(v80.shapes.ellipsoid.volumeLiters).toBeGreaterThan(0);
+    expect(v80.shapes.cylinder.volumeLiters).toBeGreaterThan(0);
+    expect(v80.shapes.cuboid.volumeLiters).toBeGreaterThan(0);
   });
 });
