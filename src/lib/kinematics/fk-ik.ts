@@ -364,12 +364,19 @@ export function solveInverseKinematics(
 
   if (multiStart) {
     const elbowUp = [...yawSeed];
-    if (elbowUp.length > 2) {
+    const elbowDown = [...yawSeed];
+    if (robot.activeJoints.length === 7) {
+      // 7-DOF anthropomorphic arms (KUKA LBR Med, Franka Panda):
+      // A2 = shoulder pitch (idx 1), A4 = elbow pitch (idx 3), A6 = wrist pitch (idx 5)
+      elbowUp[1] = 0.45;
+      elbowUp[3] = -1.35;
+      elbowUp[5] = 1.25;
+      elbowDown[1] = -0.45;
+      elbowDown[3] = 1.25;
+      elbowDown[5] = -1.15;
+    } else if (elbowUp.length > 2) {
       elbowUp[1] = -0.5;
       elbowUp[2] = 1.1;
-    }
-    const elbowDown = [...yawSeed];
-    if (elbowDown.length > 2) {
       elbowDown[1] = 0.45;
       elbowDown[2] = -1.0;
     }

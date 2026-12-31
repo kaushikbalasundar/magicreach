@@ -109,6 +109,8 @@ export interface ParseUrdfOptions {
   tags?: string[];
   accentColor?: string;
   tipLink?: string;
+  /** Optional explicit home joint angles (radians). */
+  homeAngles?: number[];
   meshBuffers?: Record<string, Uint8Array>;
 }
 
@@ -293,15 +295,23 @@ export function parseUrdf(urdfXml: string, options: ParseUrdfOptions = {}): Robo
     0
   );
 
-  // Neutral home angles centered safely inside limits
-  const homeAngles = activeJoints.map((j, idx) => {
-    const mid = (j.limit.lower + j.limit.upper) * 0.5;
-    if (j.type === "continuous") return 0;
-    // Slight natural bend on joint 1 & 2 if 0 is within limits to avoid full singularity
-    if (idx === 1 && j.limit.lower <= -0.35 && j.limit.upper >= 0.35) return -0.35;
-    if (idx === 2 && j.limit.lower <= -0.9 && j.limit.upper >= 0.9) return 0.75;
-    return Math.abs(mid) < 1e-4 ? 0 : Number(mid.toFixed(3));
-  });
+  // Neutral home angles centered safely inside limits (with 7-DOF aware elbow bend!)
+  const homeAngles =
+    options.homeAngles && options.homeAngles.length === activeJoints.length
+      ? [...options.homeAngles]
+      : activeJoints.map((j, idx) => {
+          const mid = (j.limit.lower + j.limit.upper) * 0.5;
+          if (j.type === "continuous") return 0;
+          if (activeJoints.length === 7) {
+            if (idx === 1 && j.limit.lower <= 0.5 && j.limit.upper >= 0.5) return 0.45;
+            if (idx === 3 && j.limit.lower <= -1.25 && j.limit.upper >= -1.25) return -1.25;
+            if (idx === 5 && j.limit.lower <= 1.35 && j.limit.upper >= 1.35) return 1.35;
+            return 0;
+          }
+          if (idx === 1 && j.limit.lower <= -0.35 && j.limit.upper >= 0.35) return -0.35;
+          if (idx === 2 && j.limit.lower <= -0.9 && j.limit.upper >= 0.9) return 0.75;
+          return Math.abs(mid) < 1e-4 ? 0 : Number(mid.toFixed(3));
+        });
 
   const slug =
     options.id ||

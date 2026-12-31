@@ -195,9 +195,10 @@ export function StudioApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [analysis?.robotId, analysis?.task.summary, analysis?.task.payloadKg, analysis?.task.approach.mode, analysis?.task.approach.maxTiltDeg, analysis?.task.obstacles.length, analysis?.task.targetZone.center[0], analysis?.task.targetZone.size[0]]);
 
-  // Select Robot
+  // Select Robot (reset mount cleanly to standard tabletop so previous arm's bespoke TCP/pedestal doesn't carry over)
   const handleSelectRobot = useCallback((r: RobotModel) => {
     setActiveRobotId(r.id);
+    setMount(DEFAULT_MOUNT);
     setJointAngles([...r.homeAngles]);
     setIkTarget(null);
     setLastIk(null);
