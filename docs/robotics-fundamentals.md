@@ -95,7 +95,9 @@ Compare the two real MagicReach poses below:
 Hold a 2 kg book tucked close to your chest: easy. Now hold that exact same book straight out at arm's length: your shoulder burns within seconds.
 
 Robots obey the exact same lever-arm physics:
-$$\text{Torque} = \text{Force} \times \text{Horizontal Lever Arm}$$
+```math
+\text{Torque} = \text{Force} \times \text{Horizontal Lever Arm}
+```
 
 - Extending the arm horizontally multiplies the gravity torque of **both** the payload **and** the arm's own metal links.
 - MagicReach checks every joint's static holding torque against its URDF rated `effort` limit. Keeping **Peak Static Torque under 80%** leaves comfortable headroom for real-world acceleration and braking.

@@ -82,7 +82,7 @@ MagicReach enforces a strict boundary:
 - **Every calculation** inside `src/lib/kinematics/`, `src/lib/assistant/`, `src/lib/robots/`, `bin/magicreach.ts`, and exported JSON/Markdown/HTML reports is strictly **ROS Z-up in meters and radians**.
 - **Only `src/components/Viewport3D.tsx`** applies the orthogonal similarity transform $B$ when creating Three.js transforms and raycasting clicks back to ROS coordinates:
 
-$$
+```math
 \mathbf{p}_{\text{three}} = B\,\mathbf{p}_{\text{ros}} =
 \begin{bmatrix}
 1 & 0 & 0 \\
@@ -94,7 +94,7 @@ $$
 \begin{bmatrix} x \\ z \\ -y \end{bmatrix},
 \qquad
 M_{\text{three}} = B\,M_{\text{ros}}\,B^{-1}
-$$
+```
 
 Because $B$ is a pure $+90^\circ$ rotation around $+X$ ($\det(B) = +1$), handedness, right-hand screw axes, cylinder Z-alignment (ROS local $+Z$ maps directly to Three.js CylinderGeometry local $+Y$), and ellipsoid principal axes remain geometrically exact without mirroring artifacts.
 
