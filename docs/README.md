@@ -11,6 +11,7 @@ This documentation is written for **humans first**: whether you are a robotics h
 | If you want to... | Read this guide | Time |
 | --- | --- | --- |
 | **Install MagicReach and explore the 3D Studio** | [Getting Started Guide](./getting-started.md) | 5 min |
+| **Understand reach, Jacobians, singularities & manipulability in plain English** | [Robotics Fundamentals Guide](./robotics-fundamentals.md) | 6 min |
 | **Follow a complete worked example from start to finish** | [Tutorials Hub](./tutorials/README.md) → [Tutorial 1: Seeed reBot Desktop Pick-and-Place](./tutorials/01-desktop-pick-and-place-rebot.md) | 8 min |
 | **Design a medical / 7-DOF workcell with ROS 2 & RViz2** | [Tutorial 2: Medical Ultrasound Cell with KUKA LBR Med 7](./tutorials/02-medical-ultrasound-kuka-lbr-med.md) | 8 min |
 | **Upload your own URDF/ZIP or connect an AI agent** | [Tutorial 3: Custom URDFs, CLI & AI Agents](./tutorials/03-custom-urdf-and-ai-agents.md) | 6 min |

@@ -29,6 +29,7 @@ New to MagicReach? Start with the **[Documentation Home](./docs/README.md)** (in
 | Guide | What You'll Learn | Audience |
 | --- | --- | --- |
 | **[Getting Started Guide](./docs/getting-started.md)** | Install with Pixi, visual tour of the 3D Studio, and how to read the Decision Brief | Everyone *(Start here!)* |
+| **[Robotics Reach & Manipulability Fundamentals](./docs/robotics-fundamentals.md)** | Plain-English visual guide to DOF, useful workspace, FK/IK, the Jacobian, singularities, ellipsoids, and torque | Beginners & Engineers |
 | **[Step-by-Step Tutorials](./docs/tutorials/README.md)** | 3 real worked examples: [Seeed reBot Pick-and-Place](./docs/tutorials/01-desktop-pick-and-place-rebot.md), [KUKA LBR Med 7 + ROS 2](./docs/tutorials/02-medical-ultrasound-kuka-lbr-med.md), and [Custom URDFs & AI Agents](./docs/tutorials/03-custom-urdf-and-ai-agents.md) | Hands-On Learners |
 | **[Pixi & ROS 2 Guide](./docs/pixi-and-ros2.md)** | `pixi.toml` (RoboStack Jazzy / Kilted / RViz2), `magicreach_ros` topics, services, launch files, `colcon` workflow | ROS 2 & Pixi Users |
 | **[12-Arm Catalog & Custom URDF/ZIP Guide](./docs/robot-catalog-and-urdf.md)** | Full specs for all 12 Industrial, Medical, and Hobbyist arms + uploading `.urdf` / `.zip` mesh bundles | Hardware & Sim Users |

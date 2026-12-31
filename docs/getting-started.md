@@ -107,4 +107,5 @@ Right at the top of the report drawer (and via `pixi run cli ... --brief`):
 
 - **My custom `.urdf` shows simple cylinders instead of detailed CAD meshes:** Single `.urdf` uploads don't contain binary mesh files, so MagicReach automatically renders clean procedural link geometry while keeping kinematics 100% accurate. To render your real CAD meshes, zip your `.urdf` together with its `.stl`/`.obj`/`.dae` files and upload the `.zip`.
 - **The AI Assistant says "Built-in AI" instead of Gemini / OpenAI / Claude:** MagicReach defaults to its zero-key built-in robotics NLP engine until you add an API key in `.env.local` (copied from `.env.example`) or paste a session key in the **Settings** modal.
+- **Want a plain-English refresher on Jacobians, singularities, manipulability ellipsoids, and torque?** Read **[Robotics Reach & Manipulability Fundamentals](./robotics-fundamentals.md)**.
 - **Where should I go next?** Jump right into **[Tutorial 1: Setting Up a Seeed reBot Arm B601 for Desktop Pick-and-Place](./tutorials/01-desktop-pick-and-place-rebot.md)** for a complete hands-on walkthrough!
