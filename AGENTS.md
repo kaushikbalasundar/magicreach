@@ -121,9 +121,19 @@ import { getRobotById, getRobotCatalog } from "./src/lib/robots/catalog";
 
 ---
 
-## 5. Development & Verification Commands
+## 5. Pixi & ROS 2 Runtime Integration
 
-- `npm run dev` — Start interactive 3D studio at `http://localhost:3000`
-- `npm test` — Run Vitest kinematics, URDF, optimizer, and NLP unit suite
-- `npm run build` — Type-check and build production Next.js bundle
-- `npm run cli -- help` — Print CLI reference
+MagicReach ships as a **Pixi + ROS 2** workspace (`pixi.toml` + `ros2_ws/src/magicreach_ros`). Agents operating in a live ROS 2 graph can also interact directly over ROS 2 interfaces:
+
+- **One-shot ROS 2 30-second brief:** `pixi run ros-brief`
+- **Topics:** subscribe to `/magicreach/brief` (`std_msgs/String`) or `/magicreach/analysis_json` (`std_msgs/String`); publish a `geometry_msgs/PoseStamped` to `/magicreach/target_pose` to solve live IK and update `/joint_states`; publish `TaskConstraintSpec` JSON to `/magicreach/task_json` to re-analyze dynamically.
+- **Service:** call `/magicreach/reanalyze` (`std_srvs/Trigger`) to re-evaluate and get the updated 30-second brief in `response.message`.
+- **URDF export for MoveIt 2 / Gazebo:** `pixi run cli export-urdf --arm <id>`
+
+## 6. Development & Verification Commands
+
+- `pixi run build-ros` — Build `magicreach_ros` with `colcon`
+- `pixi run dev` — Start ROS 2 `magicreach_ros` + 3D Web Studio at `http://localhost:3000`
+- `pixi run test` — Run both Vitest (TypeScript) and Pytest (ROS 2 bridge) test suites
+- `pixi run web-build` — Type-check and build production Next.js bundle
+- `pixi run cli help` — Print CLI reference

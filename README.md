@@ -26,6 +26,7 @@ Every guide opens with a **30-second executive summary** followed by full techni
 
 | Guide | What You'll Learn | Audience |
 | --- | --- | --- |
+| **[Pixi & ROS 2 Guide](./docs/pixi-and-ros2.md)** | `pixi.toml` (RoboStack Jazzy / Kilted / RViz2), `magicreach_ros` topics, services, launch files, `colcon` workflow | ROS 2 & Pixi Users |
 | **[Architecture & Coordinate Frames](./docs/architecture.md)** | System topology, Web Worker pipeline, ROS Z-up ↔ Three.js Y-up basis math, file map | Engineers & Contributors |
 | **[Kinematics, Workspace & Scoring Math](./docs/kinematics-math.md)** | URDF transforms, 6×N Jacobian, Yoshikawa manipulability ellipsoids, DLS IK, static gravity torque, Go/No-Go thresholds | Robotics Engineers |
 | **[12-Arm Catalog & Custom URDF/ZIP Guide](./docs/robot-catalog-and-urdf.md)** | Full specs for all 12 Industrial, Medical, and Hobbyist arms + uploading `.urdf` / `.zip` mesh bundles | Hardware & Sim Users |
@@ -50,34 +51,42 @@ flowchart LR
 
 ---
 
-## Quick Start
+## Quick Start (Pixi + ROS 2)
 
-### 1. Run the Interactive 3D Web Studio
+MagicReach is a unified **Pixi + ROS 2** workspace (`pixi.toml`) using RoboStack ROS 2 Jazzy (default) or Kilted (`-e kilted`) alongside Node.js 22 — zero Docker required.
+
+### 1. Provision Everything with Pixi
 ```bash
-npm install
-npm run dev
+pixi install             # Installs ROS 2 Jazzy + Node.js 22 + Python 3.12 + colcon
+pixi run web-install     # Installs 3D web studio packages
+pixi run build-ros       # Builds ros2_ws/src/magicreach_ros with colcon
 ```
-Open [http://localhost:3000](http://localhost:3000). Everything works immediately with **zero API keys required**.
 
-### 2. Optional: Enable Gemini, OpenAI, or Anthropic for Richer NL Chat
+### 2. Run the 3D Web Studio + ROS 2 Together
+```bash
+pixi run dev             # Launches ROS 2 magicreach_ros node + http://localhost:3000
+# Or run them individually:
+pixi run web-dev         # 3D Web Studio only (works with zero API keys)
+pixi run ros-brief       # One-shot ROS 2 node printing the 30-Second Decision Brief
+pixi run -e desktop ros-rviz   # Launch ROS 2 + robot_state_publisher + RViz2
+```
+
+### 3. Optional: Enable Gemini, OpenAI, or Anthropic for Richer NL Chat
 Copy `.env.example` to `.env.local` and set any provider key (or paste a session key in the in-app **Settings** modal):
 ```bash
 cp .env.example .env.local
 ```
 
-### 3. Run the Headless CLI (30-Second Brief or Full JSON)
+### 4. Run the Headless CLI (30-Second Brief or Full JSON)
 ```bash
 # Instant 30-second decision brief for Seeed reBot Arm B601
-npm run cli -- optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
+pixi run brief
 
 # Full structured JSON workspace analysis for KUKA LBR Med 7
-npm run cli -- analyze --arm kuka-lbr-med-7 --center 0.45,0,0.22 --size 0.36,0.32,0.20 --approach top-down --payload 3.5
+pixi run cli analyze --arm kuka-lbr-med-7 --center 0.45,0,0.22 --size 0.36,0.32,0.20 --approach top-down --payload 3.5
 
-# List all 12 curated arms
-npm run cli -- list-arms
-
-# Validate a custom URDF or ZIP mesh bundle
-npm run cli -- validate-urdf --urdf ./my_robot.urdf
+# Export any built-in arm as a ROS 2 / MoveIt 2 URDF
+pixi run cli export-urdf --arm seeed-rebot-b601 > rebot.urdf
 ```
 
 ---
@@ -97,7 +106,8 @@ npm run cli -- validate-urdf --urdf ./my_robot.urdf
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Start Next.js 15 dev server at `http://localhost:3000` |
-| `npm test` | Run Vitest unit suite (`tests/kinematics.test.ts`) |
-| `npm run build` | Type-check, lint, and build production bundle |
-| `npm run cli -- help` | Display full headless CLI reference |
+| `pixi run dev` | Start both ROS 2 `magicreach_ros` node and Next.js 3D Studio |
+| `pixi run build-ros` | Compile `ros2_ws/src/magicreach_ros` via `colcon` |
+| `pixi run test` | Run BOTH Vitest (TS) and Pytest (ROS 2) test suites |
+| `pixi run web-build` | Type-check, lint, and build production Next.js bundle |
+| `pixi run cli help` | Display full headless CLI reference |

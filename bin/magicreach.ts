@@ -135,6 +135,7 @@ Commands:
   compare-arms                        Benchmark all library arms (or a category) against a task
   check-pose                          Solve IK, manipulability, torque, and collision for one 3D target point
   validate-urdf --urdf <file>         Validate a .urdf or .zip file and inspect its kinematic chain
+  export-urdf --arm <id>              Print the valid ROS 2 URDF XML of a built-in arm to stdout
 
 Common Options:
   --arm <id>                          Built-in robot ID (default: ur5e)
@@ -179,6 +180,12 @@ async function main() {
       tags: r.tags,
     }));
     console.log(JSON.stringify({ count: arms.length, arms }, null, 2));
+    return;
+  }
+
+  if (cmd === "export-urdf") {
+    const robot = await loadRobot(flags);
+    process.stdout.write(robot.urdfXml + "\n");
     return;
   }
 
