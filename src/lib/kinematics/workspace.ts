@@ -231,6 +231,8 @@ export function analyzeWorkspace(
       task.targetZone.center,
       [bp[0] + R * 0.52, bp[1], bp[2] + R * 0.42],
       [bp[0] - R * 0.52, bp[1], bp[2] + R * 0.42],
+      [bp[0] - R * 0.44, bp[1] + R * 0.26, bp[2] + R * 0.42],
+      [bp[0] - R * 0.44, bp[1] - R * 0.26, bp[2] + R * 0.42],
       [bp[0], bp[1] + R * 0.52, bp[2] + R * 0.42],
       [bp[0], bp[1] - R * 0.52, bp[2] + R * 0.42],
     ];
