@@ -26,6 +26,8 @@ Before you screw the arm onto the table and record 100 teleoperation episodes, y
 3. Click the **Hobbyist / AI** filter pill, then select **Seeed reBot Arm B601** (`6-DOF • 620 mm reach • 2.0 kg payload`).
 4. Notice the 3D viewport immediately updates to show the dark carbon-slate reBot arm with emerald joint rings, surrounded by its live 3D workspace cloud.
 
+![Seeed reBot Arm B601 loaded in MagicReach with Dexterity Heatmap and XZ Slicer](../assets/02-arms-and-dexterity.png)
+
 ---
 
 ## Step 2: Describe Your Task in Plain English (and Answer Clarifying Questions)

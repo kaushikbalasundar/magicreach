@@ -279,9 +279,12 @@ export async function runTaskAssistant(
     }
   }
 
-  // Track fields already discussed in history so deterministic assistant progresses smoothly
+  // Track fields already provided by the user in history so clarifying questions progress smoothly
   const answeredFields = new Set<string>();
-  const combinedHistory = req.history.map((h) => h.content.toLowerCase()).join(" ");
+  const combinedHistory = req.history
+    .filter((h) => h.role === "user")
+    .map((h) => h.content.toLowerCase())
+    .join(" ");
   if (/\bkg\b|\bgram\b|\bpayload\b/.test(combinedHistory)) answeredFields.add("payload");
   if (/\btop-down\b|\bhorizontal\b|\bvertical\b|\bany orientation\b|\bapproach\b/.test(combinedHistory))
     answeredFields.add("approach");

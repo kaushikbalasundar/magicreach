@@ -1,5 +1,7 @@
 # MagicReach
 
+![MagicReach 3D Robotic Workspace Studio](./docs/assets/02-arms-and-dexterity.png)
+
 > **Understand MagicReach in 30 Seconds**
 >
 > **What it is:** A 3D robotic workspace studio and headless kinematic CLI that answers one engineering question fast: *"Can this robot arm actually perform my task—and what mount or arm maximizes its useful workspace?"*

@@ -24,41 +24,74 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser. No API 
 
 ---
 
-## 2. A 60-Second Guided Tour of the 3D Studio
+## 2. A 60-Second Visual Tour of the 3D Studio
 
-When MagicReach opens, you will see three main areas:
+MagicReach is organized into **three visual zones** so you can go from a plain-English task to a verified robot mount in under a minute:
 
-### A. Top Header Bar
-- **Active Arm Pill:** Shows which robot is loaded (default: *Universal Robots UR5e*), its degrees of freedom (DOF), reach, and rated payload.
-- **Live Verdict Badge:** Shows at a glance whether your current setup is `OPTIMAL` (green), `VIABLE` (blue), `MARGINAL` (amber), or `INFEASIBLE` (red), along with the exact target coverage percentage.
-- **Action Buttons:**
-  - **Envision Configs** — Jumps straight to mount & alternative-arm suggestions (and shows a green `+XX%` badge whenever MagicReach spots an easy coverage boost!).
-  - **Kinematic Report** — Opens the interactive engineering report drawer with the 30-Second Decision Brief and HTML/Markdown/JSON export buttons.
-  - **.URDF** — Downloads the currently loaded robot as a valid ROS 2 / MoveIt 2 `.urdf` file.
-  - **AI Settings** — Optional modal to connect Google Gemini, OpenAI, or Anthropic Claude (or keep the zero-key Built-in Engine).
-
-### B. Left Control Studio (3 Tabs)
-1. **Task AI:** Type what you want the robot to do in everyday English (e.g., *"Pick 1.5 kg parts from a 45×35 cm tray from above"*). MagicReach updates the 3D scene immediately and asks **clickable clarifying questions** for anything you left out (such as payload weight, approach tilt angle, or surrounding walls). You can also open the **Active Task Constraints** drawer at the bottom of the chat to tweak sliders directly.
-2. **Arms & URDF:** Switch between **12 built-in arms** across *Industrial*, *Medical* (KUKA LBR Med 7 & 14), and *Hobbyist / Embodied AI* (Seeed reBot B601, LeRobot SO-101, WidowX 250, xArm 6, OpenManipulator-X), or drag-and-drop your own `.urdf` or `.zip` (URDF + STL/OBJ/DAE meshes). Includes quick mount presets (*Tabletop*, *Pedestal*, *Ceiling*, *Wall*, *Tilted*) and base/TCP offset sliders.
-3. **Envision:** Shows ranked physical mountings and alternative arms that increase useful workspace for your exact task. **Hover or click `Ghost`** on any card to overlay a glowing purple 3D ghost of that configuration right beside your current arm, then click **`Apply`** to adopt it.
-
-### C. Interactive 3D Viewport
-- **Orbit / Pan / Zoom:** Left-drag to rotate, right-drag to pan, scroll to zoom.
-- **5 Visualization Modes (Top-Left):**
-  - `Useful` — Green points pass *every* constraint; blue points are reachable geometrically but fail approach/dexterity; dark slate points are blocked or overloaded.
-  - `Dexterity` — Color heatmap from deep blue (near singularity) to emerald/gold (peak Yoshikawa manipulability).
-  - `Torque` — Green (<65% motor load), amber (65–100%), red (static torque overload).
-  - `Voxels` — Semi-transparent 3D volumetric cubes showing the shape and volume (in Liters) of the useful envelope.
-  - `Target Grid` — Focuses purely on the IK probe spheres inside your target box so you can see exactly which corners pass or fail.
-- **Click-to-IK + 3D Ellipsoid (Top-Right):** With `Click-to-IK Active` on, click any spot on the cyan target box or workspace cloud. The arm solves Inverse Kinematics immediately, moves to that pose, and displays its **3D Manipulability Ellipsoid** at the gripper tip alongside live position error, tilt error, isotropy, torque %, and collision status.
-- **Cross-Section Slicer (Bottom-Left):** Switch from `3D` to `XY` (horizontal), `XZ` (side), or `YZ` (front) and drag the slider to slice cleanly through the interior of the workspace like an MRI scan.
-- **Joint Jogger (Bottom-Right `Joints` button):** Manually move any joint slider within its URDF limits or reset to the neutral `Home` pose.
+```mermaid
+flowchart TB
+    TOP["① Top Command Bar — Active Arm • Live Verdict Badge • Envision (+XX%) • Kinematic Report • .URDF • AI Settings"]
+    subgraph MAIN["Interactive Studio"]
+      direction LR
+      LEFT["② Left Control Studio<br/>• Task AI (NL Chat + Clarifying Chips)<br/>• Arms & URDF (12 Arms + .URDF/.ZIP)<br/>• Envision (Mounts + 3D Ghost Overlay)"]
+      VIEW["③ Live 3D WebGL Viewport<br/>• 5 Heatmap/Voxel Modes<br/>• Click-to-IK + 3D Ellipsoid<br/>• XY/XZ/YZ Cross-Section Slicer"]
+    end
+    TOP --> MAIN
+```
 
 ---
 
+### ① Studio Overview & Natural-Language Task AI
+
+Describe your worktray, payload, approach direction, or surrounding walls in plain English. MagicReach highlights the extracted constraints as green badges, resizes the cyan 3D target volume immediately, and shows live reachability probes inside the box.
+
+![MagicReach 3D Studio Overview with UR5e, Task AI, and Useful Workspace Cloud](./assets/01-studio-overview.png)
+
+| What You're Seeing | How to Use It |
+| --- | --- |
+| **Top Header Bar** | Shows your loaded robot (`UR5e • 6-DOF • 850mm • 5kg`), live verdict badge, and a purple **`Envision Configs +73%`** badge whenever MagicReach spots a better mount. |
+| **Left Panel — Task AI** | Chat in everyday English or open **Active Task Constraints** at the bottom to tweak distance, size, tilt cone, payload, and obstacles with sliders. |
+| **3D Scene — Cyan Target Box** | Colored IK probe spheres show which exact spots pass (**green**), fail orientation/dexterity (**amber**), or fall out of reach (**red**), with a yellow arrow indicating your desired tool approach. |
+| **3D Manipulability Ellipsoid** | The wireframe egg at the gripper tip visualizes dexterity in real time — notice the flat red disc above when the arm stands near its overhead shoulder singularity! |
+
+---
+
+### ② 12-Arm Catalog, Custom URDF/ZIP Upload & Cross-Section Slicer
+
+Switch between **12 built-in Industrial, Medical (KUKA LBR Med), and Hobbyist/Embodied-AI arms** (like the **Seeed reBot Arm B601** and **LeRobot SO-101**) or drop in your own `.urdf` / `.zip` bundle. Toggle **Dexterity**, **Torque**, or **Voxels**, and slice through the interior of the workspace with the **Cross-Section Slicer**.
+
+![MagicReach Arms & URDF Catalog with Seeed reBot Arm B601, Dexterity Heatmap, and XZ Cross-Section Slicer](./assets/02-arms-and-dexterity.png)
+
+| Visual Tool | What It Reveals |
+| --- | --- |
+| **Upload `.URDF` or `.ZIP`** | Drop any URDF file (rendered cleanly with procedural links) or `.zip` bundle with `.stl`/`.obj`/`.dae` meshes. |
+| **5 Viewport Modes (Top-Left)** | Switch instantaneously between `Useful`, `Dexterity` (Yoshikawa heatmap), `Torque` (motor load safety), `Voxels` (3D shell in Liters), and `Target Grid`. |
+| **Cross-Section Slicer (Bottom-Left)** | Click `XY`, `XZ`, or `YZ` and drag the plane slider (`Y=0.15m`) to inspect interior dead zones and high-dexterity sweet spots like an MRI scan. |
+| **Click-to-IK + Ellipsoid (Top-Right)** | Click any point in 3D to pose the arm live — here the reBot B601 shows a balanced **green** manipulability ellipsoid right above the worktray. |
+
+---
+
+### ③ Envision Configurations & 3D Ghost Comparison
+
+When your default tabletop placement leaves dead zones, open **Envision** to see ranked mountings (*Optimized Tabletop*, *Elevated Pedestal*, *35° Forward-Tilted Pedestal*, *Overhead Ceiling Inverted*, *Rear Wall*, *45° Angled Wrist TCP*) plus alternative arms from the catalog.
+
+![MagicReach Envision Tab ranking mount upgrades with +28% coverage gain](./assets/03-envision-configs.png)
+
+- **Scan the gain badges:** Immediately spot upgrades like **`#1 35° Forward-Tilted Pedestal — 92.6% (+28%)`** or **`#2 Rear Wall Horizontal Mount — 92.6% (+28%)`** alongside Dexterity, Torque %, and composite Score.
+- **Click `Ghost`:** Pins a glowing translucent purple 3D ghost of that candidate mount directly in the viewport so you can compare physical clearance visually before committing.
+- **Click `Apply`:** Adopts the mount (or alternative arm) in one click and re-runs the full workspace analysis.
+
+---
+
+### ④ Interactive Kinematic Report & 30-Second Decision Brief
+
+Click **Kinematic Report** in the top header bar to open the slide-over engineering report — built so anyone can understand the verdict in under 30 seconds and export standalone **HTML**, **Markdown**, or **JSON** reports.
+
+![MagicReach Interactive Kinematic Analysis Report showing the 30-Second Decision Brief](./assets/04-kinematic-report-30s.png)
+
 ## 3. How to Read the 30-Second Decision Brief
 
-Click **Kinematic Report** in the top bar (or pass `--brief` to the CLI) to read the **30-Second Decision Brief** at the top of the report:
+Right at the top of the report drawer (and via `pixi run cli ... --brief`):
 
 1. **Decision Badge (`GO` / `CONDITIONAL` / `NO-GO`):**
    - **`GO` (≥ 88% useful coverage):** Your current arm and mount cleanly cover the task—you are ready for motion planning or physical build.
