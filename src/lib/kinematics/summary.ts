@@ -31,7 +31,7 @@ export interface ExecutiveSummary30s {
 }
 
 /**
- * Generates a "30-Second Decision Brief" from any workspace analysis + envisioned candidates.
+ * Generates a concise Decision Brief from any workspace analysis + envisioned candidates.
  * Designed so an engineer or AI agent understands Go/No-Go, root cause, and #1 fix immediately.
  */
 export function buildExecutiveSummary30s(

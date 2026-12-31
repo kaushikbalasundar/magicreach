@@ -153,7 +153,7 @@ Common Options:
   --target <x,y,z>                    Single target point for check-pose
   --category <cat>                    Filter for compare-arms: industrial | medical | hobbyist | all
   --samples <n>                       Monte Carlo sample count (default: 2000)
-  --brief                             Print a 30-second human-readable executive brief instead of full JSON
+  --brief                             Print a concise human-readable Decision Brief instead of full JSON
 `);
 }
 

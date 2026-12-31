@@ -1,10 +1,10 @@
 # Headless CLI & AI Agent Integration Guide
 
-> **30-Second Agent Quickstart**
+> **Agent Quickstart**
 >
 > Run two commands to decide whether a robot can do a task and find the optimal mount/arm:
 > ```bash
-> # 1. Get an instant 30-second Go/No-Go brief + top fix
+> # 1. Get an instant Go/No-Go brief + top fix
 > pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
 >
 > # 2. Or omit --brief to get full machine-readable JSON (includes summary30s + ranked candidates)
@@ -29,7 +29,7 @@ Invoke via `pixi run cli <command> [flags]` (powered by `tsx bin/magicreach.ts`)
 
 ---
 
-## 2. Understanding the 30-Second Output (`--brief` & `summary30s`)
+## 2. Understanding the Decision Brief Output (`--brief` & `summary30s`)
 
 Every `analyze` and `optimize-config` response includes a `summary30s` object (and `--brief` prints its 4-line terminal summary):
 

@@ -1,6 +1,6 @@
 # AI Task Assistant & Configuration Envisioner
 
-> **30-Second Workflow Summary**
+> **Workflow Summary**
 >
 > Type your task in plain English (e.g., *"Scan a 35×30 cm patient torso with a 2.5 kg ultrasound probe"*). MagicReach extracts 3D target bounds, approach cones, payloads, and keep-out obstacles, **asks clickable clarifying questions** for any missing parameters, maps the 3D useful workspace, and **envisions 6 mount archetypes + 11 alternative arms** that you can preview as translucent 3D ghosts and apply in one click.
 
@@ -23,7 +23,7 @@ sequenceDiagram
     UI->>Worker: Re-analyze 3D workspace & envision configs
     User->>UI: Clicks chip "1.5 kg (Standard Gripper + Part)"
     UI->>API: Refines task spec & closes ambiguity
-    Worker-->>UI: Updated 3D heatmap + 30-Second Decision Brief
+    Worker-->>UI: Updated 3D heatmap + Decision Brief
 ```
 
 ### What the Built-in Robotics NLP Engine Understands (Zero API Keys Required)
@@ -65,4 +65,4 @@ When a standard tabletop mount fails due to collisions, approach limits, or sing
 ### Comparing Visually with 3D Ghost Overlays
 - **Hover** any candidate card in the **Envision** tab to project a translucent purple holographic ghost of that arm + mount directly in the 3D scene alongside your current arm.
 - Click **Ghost** to pin the comparison while orbiting/slicing the 3D viewport.
-- Click **Apply** (or **Apply Top Fix** in the 30-Second Decision Brief) to immediately switch arm/mount and recompute the full high-resolution workspace.
+- Click **Apply** (or **Apply Top Fix** in the Decision Brief) to immediately switch arm/mount and recompute the full high-resolution workspace.

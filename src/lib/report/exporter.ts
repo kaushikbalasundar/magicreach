@@ -45,7 +45,7 @@ export function exportReportMarkdown(
   const lines: string[] = [
     `# MagicReach Kinematic Workspace Report — ${robot.name}`,
     ``,
-    `## 30-Second Decision Brief`,
+    `## Decision Brief`,
     `> **Decision:** \`${brief.decision}\` — ${brief.headline}`,
     `>`,
     `> - **Why:** ${brief.diagnosis}`,
@@ -171,7 +171,7 @@ export function exportReportHtml(
   </div>
 
   <div class="card" style="border-color:${verdictColor}66;margin-bottom:24px;background:linear-gradient(135deg, ${verdictColor}18, #0f172a)">
-    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:${verdictColor}">30-Second Decision Brief • ${escapeHtml(brief.decision)}</div>
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:${verdictColor}">Decision Brief • ${escapeHtml(brief.decision)}</div>
     <div style="font-size:18px;font-weight:700;color:#f8fafc;margin:6px 0 8px">${escapeHtml(brief.headline)}</div>
     <div style="font-size:13px;color:#cbd5e1;margin-bottom:6px"><strong>Why:</strong> ${escapeHtml(brief.diagnosis)}</div>
     <div style="font-size:13px;color:#7dd3fc"><strong>Recommended Next Step:</strong> ${escapeHtml(brief.topAction)}</div>

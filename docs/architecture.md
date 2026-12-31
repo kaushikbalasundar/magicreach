@@ -1,6 +1,6 @@
 # Architecture & System Design
 
-> **30-Second Architecture Summary**
+> **Architecture Summary**
 >
 > MagicReach uses a **single pure-TypeScript kinematics core** (`src/lib/kinematics/`) that executes identically in three places: (1) a browser **Web Worker** keeping Three.js at 60 fps, (2) **Next.js** client components for live Click-to-IK, and (3) a **Node.js CLI** (`bin/magicreach.ts`) for AI agents and CI. All physics and geometry live in **ROS Z-up meters**, converted cleanly to **Three.js Y-up** strictly at the rendering boundary.
 
@@ -87,7 +87,7 @@ Because $B$ is a pure $+90^\circ$ rotation around $+X$ ($\det(B) = +1$), handedn
 | `src/lib/kinematics/fk-ik.ts` | Forward kinematics, segment-vs-AABB obstacle collision checking, multi-start damped-least-squares (DLS) IK |
 | `src/lib/kinematics/workspace.ts` | Seeded Monte Carlo workspace envelope sampling, 3D voxel volume estimator, structured target-zone IK grid, joint utilization & bottleneck diagnostics |
 | `src/lib/kinematics/optimizer.ts` | Configuration Envisioner generating 6 mount/TCP proposals + cross-arm benchmark ranking |
-| `src/lib/kinematics/summary.ts` | **30-Second Decision Brief** generator (`GO` / `CONDITIONAL` / `NO-GO`, diagnosis, top fix, 4-glance checks) |
+| `src/lib/kinematics/summary.ts` | **Decision Brief** generator (`GO` / `CONDITIONAL` / `NO-GO`, diagnosis, top fix, 4 health checks) |
 | `src/lib/robots/urdf-builder.ts` | Parametric URDF XML generator ensuring every prebuilt arm is a valid downloadable URDF |
 | `src/lib/robots/catalog.ts` | 12 curated arms (5 Industrial, 2 Medical KUKA LBR Med, 5 Hobbyist/Embodied-AI) |
 | `src/lib/assistant/fallback-parser.ts` | Deterministic robotics NLP parser & contextual clarifying-question engine |

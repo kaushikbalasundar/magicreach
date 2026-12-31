@@ -24,7 +24,7 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser. No API 
 
 ---
 
-## 2. A 60-Second Visual Tour of the 3D Studio
+## 2. Visual Tour of the 3D Studio
 
 MagicReach is organized into **three visual zones** so you can go from a plain-English task to a verified robot mount in under a minute:
 
@@ -83,13 +83,13 @@ When your default tabletop placement leaves dead zones, open **Envision** to see
 
 ---
 
-### ④ Interactive Kinematic Report & 30-Second Decision Brief
+### ④ Interactive Kinematic Report & Decision Brief
 
-Click **Kinematic Report** in the top header bar to open the slide-over engineering report — built so anyone can understand the verdict in under 30 seconds and export standalone **HTML**, **Markdown**, or **JSON** reports.
+Click **Kinematic Report** in the top header bar to open the slide-over engineering report — giving you an instant Go/No-Go verdict, root-cause diagnosis, one-click fix, and standalone **HTML**, **Markdown**, or **JSON** exports.
 
-![MagicReach Interactive Kinematic Analysis Report showing the 30-Second Decision Brief](./assets/04-kinematic-report-30s.png)
+![MagicReach Interactive Kinematic Analysis Report showing the Decision Brief](./assets/04-kinematic-report-30s.png)
 
-## 3. How to Read the 30-Second Decision Brief
+## 3. How to Read the Decision Brief
 
 Right at the top of the report drawer (and via `pixi run cli ... --brief`):
 

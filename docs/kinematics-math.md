@@ -1,6 +1,6 @@
 # Kinematics, Workspace & Scoring Math Reference
 
-> **30-Second Metric Cheat Sheet**
+> **Metric Cheat Sheet**
 >
 > | Metric | Plain-English Meaning | Healthy Target |
 > | --- | --- | --- |
@@ -85,7 +85,7 @@ $$
 
 ---
 
-## 6. Configuration Scoring & 30-Second Verdict Thresholds
+## 6. Configuration Scoring & Verdict Thresholds
 
 Each envisioned mount or alternative arm candidate receives a composite score in $[0, 100]$:
 
@@ -93,7 +93,7 @@ $$
 \text{Score} = 0.68 \cdot \text{Coverage\%} + 17 \cdot \bar{w}_{\text{norm}} + 15 \cdot \bar{\kappa}^{-1} - \text{TorqueOverloadPenalty}
 $$
 
-| Target Coverage % | Technical Verdict | 30-Second Decision Badge | Recommended Engineering Action |
+| Target Coverage % | Technical Verdict | Decision Badge | Recommended Engineering Action |
 | --- | --- | --- | --- |
 | **$\ge 88\%$** | `optimal` | **`GO`** | Ready for trajectory planning & deployment |
 | **$65\% - 87.9\%$** | `viable` | **`CONDITIONAL`** | Check Envision Configs — a pedestal or mount shift typically reaches >95% |

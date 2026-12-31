@@ -18,7 +18,7 @@ setup(
     zip_safe=True,
     maintainer="MagicReach Maintainers",
     maintainer_email="maintainers@magicreach.dev",
-    description="ROS 2 workspace analysis, 30-second decision brief, live IK, and RViz2 marker bridge for MagicReach.",
+    description="ROS 2 workspace analysis, Decision Brief, live IK, and RViz2 marker bridge for MagicReach.",
     license="MIT",
     entry_points={
         "console_scripts": [

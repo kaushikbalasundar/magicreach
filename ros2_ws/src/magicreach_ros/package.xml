@@ -3,7 +3,7 @@
 <package format="3">
   <name>magicreach_ros</name>
   <version>0.2.0</version>
-  <description>ROS 2 workspace analysis, 30-second decision brief, live IK, and RViz2 marker bridge for MagicReach.</description>
+  <description>ROS 2 workspace analysis, Decision Brief, live IK, and RViz2 marker bridge for MagicReach.</description>
   <maintainer email="maintainers@magicreach.dev">MagicReach Maintainers</maintainer>
   <license>MIT</license>
 

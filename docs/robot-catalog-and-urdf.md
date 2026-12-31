@@ -1,6 +1,6 @@
 # 12-Arm Robot Catalog & Custom URDF / ZIP Guide
 
-> **30-Second Arm Picker Cheat Sheet**
+> **Arm Picker Cheat Sheet**
 >
 > - **General Industrial Pick & Place / Cobot:** Start with **`ur5e`** (850 mm, 5 kg) or **`ur10e`** (1300 mm, 12.5 kg).
 > - **Cluttered Cells / Obstacle Avoidance:** Pick a **7-DOF redundant arm** — **`franka-panda`** (research/assembly) or **`kuka-lbr-med-7` / `kuka-lbr-med-14`** (medical/surgical/clinical).

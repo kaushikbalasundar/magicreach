@@ -1,7 +1,7 @@
 """ROS 2 Workspace Analysis & Live IK Node for MagicReach.
 
 Publishes:
-  - /magicreach/brief (std_msgs/String): 30-Second Decision Brief
+  - /magicreach/brief (std_msgs/String): Concise Decision Brief
   - /magicreach/analysis_json (std_msgs/String): Full metrics + envisioned configs JSON
   - /magicreach/ik_result (std_msgs/String): Latest live IK pose check result JSON
   - /magicreach/workspace_markers (visualization_msgs/MarkerArray): Target zone, obstacles,
@@ -253,7 +253,7 @@ class MagicReachWorkspaceNode(Node):
                 om.color = ColorRGBA(r=0.94, g=0.27, b=0.27, a=0.35)
             arr.markers.append(om)
 
-        # 4. Floating 30-Second Brief Headline Text in RViz2
+        # 4. Floating Decision Brief Headline Text in RViz2
         txt = Marker()
         txt.header.frame_id = frame_id
         txt.header.stamp = now

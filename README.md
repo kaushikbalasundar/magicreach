@@ -2,14 +2,14 @@
 
 ![MagicReach 3D Robotic Workspace Studio](./docs/assets/02-arms-and-dexterity.png)
 
-> **Understand MagicReach in 30 Seconds**
+> **Overview**
 >
 > **What it is:** A 3D robotic workspace studio and headless kinematic CLI that answers one engineering question fast: *"Can this robot arm actually perform my task—and what mount or arm maximizes its useful workspace?"*
 >
 > **How it works in 3 steps:**
 > 1. **Pick or Upload an Arm:** Choose from **12 built-in arms** (Industrial, Medical KUKA LBR Med, Hobbyist/Embodied-AI incl. Seeed reBot B601 & LeRobot SO-101) or drop a custom `.urdf` / `.zip` (with STL/OBJ/DAE meshes).
 > 2. **Describe Constraints in Plain English:** Type your task (zone size, payload, approach angle, obstacles). MagicReach asks clickable clarifying questions and maps the **3D useful workspace** in real time.
-> 3. **Envision & Decide in 30 Seconds:** Preview optimal mounts (tabletop, pedestal, overhead ceiling, rear-wall, 35° tilted, angled wrist TCP) and alternative arms as live **3D holographic ghosts**, read the **30-Second Decision Brief** (`GO` / `CONDITIONAL` / `NO-GO`), and export HTML/Markdown/JSON reports.
+> 3. **Envision & Decide Fast:** Preview optimal mounts (tabletop, pedestal, overhead ceiling, rear-wall, 35° tilted, angled wrist TCP) and alternative arms as live **3D holographic ghosts**, read the **Decision Brief** (`GO` / `CONDITIONAL` / `NO-GO`), and export HTML/Markdown/JSON reports.
 
 ```text
 $ pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
@@ -28,12 +28,12 @@ New to MagicReach? Start with the **[Documentation Home](./docs/README.md)** (in
 
 | Guide | What You'll Learn | Audience |
 | --- | --- | --- |
-| **[Getting Started Guide](./docs/getting-started.md)** | Install in 2 minutes, guided tour of every 3D Studio button, and how to read the 30-Second Decision Brief | Everyone *(Start here!)* |
+| **[Getting Started Guide](./docs/getting-started.md)** | Install with Pixi, visual tour of the 3D Studio, and how to read the Decision Brief | Everyone *(Start here!)* |
 | **[Step-by-Step Tutorials](./docs/tutorials/README.md)** | 3 real worked examples: [Seeed reBot Pick-and-Place](./docs/tutorials/01-desktop-pick-and-place-rebot.md), [KUKA LBR Med 7 + ROS 2](./docs/tutorials/02-medical-ultrasound-kuka-lbr-med.md), and [Custom URDFs & AI Agents](./docs/tutorials/03-custom-urdf-and-ai-agents.md) | Hands-On Learners |
 | **[Pixi & ROS 2 Guide](./docs/pixi-and-ros2.md)** | `pixi.toml` (RoboStack Jazzy / Kilted / RViz2), `magicreach_ros` topics, services, launch files, `colcon` workflow | ROS 2 & Pixi Users |
 | **[12-Arm Catalog & Custom URDF/ZIP Guide](./docs/robot-catalog-and-urdf.md)** | Full specs for all 12 Industrial, Medical, and Hobbyist arms + uploading `.urdf` / `.zip` mesh bundles | Hardware & Sim Users |
 | **[AI Task Assistant & Configuration Envisioner](./docs/ai-assistant-and-optimizer.md)** | Natural-language constraint extraction, clarifying questions, BYOK Gemini/OpenAI/Anthropic setup, 6 mount archetypes | End Users & Product Teams |
-| **[Headless CLI & AI Agent Integration](./docs/cli-and-agents.md)** | All 6 CLI commands, `--brief` 30-second output, JSON schemas, CI/CD usage | AI Agents & Automation |
+| **[Headless CLI & AI Agent Integration](./docs/cli-and-agents.md)** | All 6 CLI commands, `--brief` output, JSON schemas, CI/CD usage | AI Agents & Automation |
 | **[Architecture & Coordinate Frames](./docs/architecture.md)** | System topology, Web Worker pipeline, ROS Z-up ↔ Three.js Y-up basis math, file map | Engineers & Contributors |
 | **[Kinematics, Workspace & Scoring Math](./docs/kinematics-math.md)** | URDF transforms, 6×N Jacobian, Yoshikawa manipulability ellipsoids, DLS IK, static gravity torque, Go/No-Go thresholds | Robotics Engineers |
 | **[AGENTS.md](./AGENTS.md)** | Direct decision playbook for autonomous coding/robotics agents choosing mounts and arms | Autonomous AI Agents |
@@ -50,7 +50,7 @@ flowchart LR
     URDF --> WK
     WK -->|FK, DLS IK, Jacobian,<br/>Torque & Collisions| VIZ[3D Workspace Studio<br/>Three.js WebGL]
     WK -->|6 Mount Archetypes +<br/>12-Arm Benchmark| OPT[Configuration Envisioner<br/>Live 3D Ghost Overlay]
-    WK --> BRIEF[30-Second Decision Brief<br/>UI Report / HTML / MD / JSON / CLI]
+    WK --> BRIEF[Decision Brief<br/>UI Report / HTML / MD / JSON / CLI]
 ```
 
 ---
@@ -71,7 +71,7 @@ pixi run build-ros       # Builds ros2_ws/src/magicreach_ros with colcon
 pixi run dev             # Launches ROS 2 magicreach_ros node + http://localhost:3000
 # Or run them individually:
 pixi run web-dev         # 3D Web Studio only (works with zero API keys)
-pixi run ros-brief       # One-shot ROS 2 node printing the 30-Second Decision Brief
+pixi run ros-brief       # One-shot ROS 2 node printing the Decision Brief
 pixi run -e desktop ros-rviz   # Launch ROS 2 + robot_state_publisher + RViz2
 ```
 
@@ -81,9 +81,9 @@ Copy `.env.example` to `.env.local` and set any provider key (or paste a session
 cp .env.example .env.local
 ```
 
-### 4. Run the Headless CLI (30-Second Brief or Full JSON)
+### 4. Run the Headless CLI (Decision Brief or Full JSON)
 ```bash
-# Instant 30-second decision brief for Seeed reBot Arm B601
+# Instant Go/No-Go decision brief for Seeed reBot Arm B601
 pixi run brief
 
 # Full structured JSON workspace analysis for KUKA LBR Med 7
@@ -102,7 +102,7 @@ pixi run cli export-urdf --arm seeed-rebot-b601 > rebot.urdf
   - **Medical / Certified 7-DOF (2):** KUKA LBR Med 7 R800, KUKA LBR Med 14 R820
   - **Hobbyist & Embodied AI (5):** Seeed reBot Arm B601, LeRobot SO-101, Interbotix WidowX 250 6DOF, uFactory xArm 6, ROBOTIS OpenManipulator-X
 - **Interactive 3D Studio:** 5 visualization modes (`Useful`, `Dexterity`, `Torque`, `Voxels`, `Target Grid`), `XY`/`XZ`/`YZ` cross-section slicer, Click-to-IK posing with 3D Yoshikawa manipulability ellipsoid, live joint jogger, and translucent 3D Ghost mount/arm comparison.
-- **30-Second Executive Brief Everywhere:** Instant `GO` / `CONDITIONAL` / `NO-GO` verdict, 1-sentence root cause, #1 highest-leverage fix (with one-click **Apply Top Fix**), and a 4-metric health strip (`Task Coverage`, `Dexterity`, `Torque Safety`, `Obstacle Clearance`) across the UI, exported HTML/Markdown/JSON reports, and CLI `--brief` output.
+- **At-a-Glance Decision Brief Everywhere:** Instant `GO` / `CONDITIONAL` / `NO-GO` verdict, 1-sentence root cause, #1 highest-leverage fix (with one-click **Apply Top Fix**), and a 4-metric health strip (`Task Coverage`, `Dexterity`, `Torque Safety`, `Obstacle Clearance`) across the UI, exported HTML/Markdown/JSON reports, and CLI `--brief` output.
 
 ---
 

@@ -1,7 +1,7 @@
 # Tutorial 1: Desktop Pick-and-Place with the Seeed reBot Arm B601
 
 **Time:** ~8 minutes  
-**What you'll learn:** How to go from a plain-English task idea to a verified **100% coverage** hardware layout using MagicReach's **Task AI**, **Clarifying Questions**, **3D Workspace Visualizer**, **Configuration Envisioner (Ghost Overlay)**, **30-Second Decision Brief**, and **Headless CLI**.
+**What you'll learn:** How to go from a plain-English task idea to a verified **100% coverage** hardware layout using MagicReach's **Task AI**, **Clarifying Questions**, **3D Workspace Visualizer**, **Configuration Envisioner (Ghost Overlay)**, **Decision Brief**, and **Headless CLI**.
 
 ---
 
@@ -44,9 +44,9 @@ Every time you click a chip or answer a question, the Web Worker silently recomp
 
 ---
 
-## Step 3: Read the 30-Second Decision Brief
+## Step 3: Read the Decision Brief
 
-Click **Kinematic Report** in the top header bar. Right at the top of the report drawer, you will see the **30-Second Decision Brief**:
+Click **Kinematic Report** in the top header bar. Right at the top of the report drawer, you will see the **Decision Brief**:
 
 - **Decision Badge:** `CONDITIONAL` *(74.1% useful coverage)*
 - **Why:** *"26% of target points sit near kinematic singularities or joint stops (low manipulability)."*
@@ -96,7 +96,7 @@ Now let MagicReach solve the problem for you:
 ## Step 6: Export Your Engineering Report & URDF
 
 1. Open **Kinematic Report** again:
-   - Confirm the **30-Second Decision Brief** now shows **`GO`**.
+   - Confirm the **Decision Brief** now shows **`GO`**.
    - Click **`HTML`** to download a standalone shareable interactive report (`magicreach-seeed-rebot-b601-report.html`), **`MD`** to paste into a GitHub issue or team wiki, or **`JSON`** for downstream scripts.
 2. Click **`.URDF`** in the top header bar if you want to drop the exact robot model into ROS 2, MoveIt 2, or MuJoCo.
 

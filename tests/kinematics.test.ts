@@ -141,7 +141,7 @@ describe("Workspace Analysis, Configuration Optimizer & Report Exporters", () =>
     expect(candidates.length).toBeGreaterThanOrEqual(6);
     expect(candidates[0].score).toBeGreaterThanOrEqual(candidates[candidates.length - 1].score);
 
-    // 30-Second Executive Brief & Exporters produce valid non-empty HTML, Markdown, and JSON
+    // Decision Brief & Exporters produce valid non-empty HTML, Markdown, and JSON
     const brief = buildExecutiveSummary30s(rebot, res, candidates);
     expect(["GO", "CONDITIONAL", "NO-GO"]).toContain(brief.decision);
     expect(brief.checks.length).toBe(4);
@@ -150,8 +150,8 @@ describe("Workspace Analysis, Configuration Optimizer & Report Exporters", () =>
     const html = exportReportHtml(rebot, res, candidates);
     const md = exportReportMarkdown(rebot, res, candidates);
     const json = exportReportJson(rebot, res, candidates);
-    expect(html).toContain("30-Second Decision Brief");
-    expect(md).toContain("30-Second Decision Brief");
+    expect(html).toContain("Decision Brief");
+    expect(md).toContain("## Decision Brief");
     expect(md).toContain("Seeed reBot Arm B601");
     expect(JSON.parse(json).summary30s.decision).toBe(brief.decision);
   });

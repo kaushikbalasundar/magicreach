@@ -30,7 +30,7 @@ Your clinical constraints:
 
 1. Switch to **Task AI** and type:
    > *"Surgical ultrasound scan over a 36x30x18 cm volume at 48 cm distance and 24 cm height, top-down within 25 degrees, 3 kg probe"*
-2. Click **Kinematic Report** to read the **30-Second Decision Brief** (or run the exact CLI command below):
+2. Click **Kinematic Report** to read the **Decision Brief** (or run the exact CLI command below):
 
 ```bash
 pixi run cli optimize-config \

@@ -159,7 +159,7 @@ export function ReportDrawer({
 
         {/* Report Body */}
         <div className="flex-1 space-y-6 overflow-y-auto p-6">
-          {/* 30-Second Executive Decision Brief */}
+          {/* Executive Decision Brief */}
           <div
             className={`rounded-2xl border p-4 shadow-lg ${
               brief.decision === "GO"
@@ -173,7 +173,7 @@ export function ReportDrawer({
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                    30-Second Decision Brief
+                    Decision Brief
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tracking-wider ${

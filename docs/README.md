@@ -37,4 +37,4 @@ You will see a handful of robotics terms inside the MagicReach 3D Studio and rep
   - *Manipulability* measures how easily and smoothly the arm can move around a point. Higher is better.
   - *Isotropy* measures how balanced that movement is in all directions (shown visually as a glowing 3D egg/sphere around the gripper tip: a round green sphere means smooth motion in every direction; a flat red pancake means you are dangerously close to a singularity).
 - **Static Torque Safety:** Measures how hard gravity is pulling down on the arm + payload when holding still, as a percentage of each motor's rated torque limit. Staying under **80%** leaves comfortable margin for real-world acceleration.
-- **30-Second Decision Brief (`GO` / `CONDITIONAL` / `NO-GO`):** The summary card at the top of every report and CLI run that tells you immediately whether your layout works, why any points failed, and the single best fix to try next.
+- **Decision Brief (`GO` / `CONDITIONAL` / `NO-GO`):** The concise summary card at the top of every report and CLI run that tells you immediately whether your layout works, why any points failed, and the single best fix to try next.

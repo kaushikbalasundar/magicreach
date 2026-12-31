@@ -75,7 +75,7 @@ pixi run ros-node
 ```
 
 ```bash
-# Terminal 2: Read the latched 30-Second Decision Brief
+# Terminal 2: Read the latched Decision Brief
 pixi run bash -c "source ros2_ws/install/setup.bash && ros2 topic echo /magicreach/brief --once"
 
 # Solve live IK for a new 3D target point (moves the arm in RViz2 & publishes /magicreach/ik_result)
