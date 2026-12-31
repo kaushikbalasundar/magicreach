@@ -1,11 +1,11 @@
 # 12-Arm Robot Catalog & Custom URDF / ZIP Guide
 
-> **Arm Picker Cheat Sheet**
->
-> - **General Industrial Pick & Place / Cobot:** Start with **`ur5e`** (850 mm, 5 kg) or **`ur10e`** (1300 mm, 12.5 kg).
-> - **Cluttered Cells / Obstacle Avoidance:** Pick a **7-DOF redundant arm** — **`franka-panda`** (research/assembly) or **`kuka-lbr-med-7` / `kuka-lbr-med-14`** (medical/surgical/clinical).
-> - **Embodied AI / LeRobot / Hobbyist Desktop:** Pick **`seeed-rebot-b601`** (6-DOF, 620 mm, 2 kg), **`lerobot-so101`** (low-cost 5-DOF), or **`widowx-250-6dof`** (ALOHA benchmark).
-> - **Custom Hardware:** Drag & drop any `.urdf` file (uses clean procedural link rendering) or a `.zip` containing your `.urdf` + `.stl`/`.obj`/`.dae` meshes.
+## Arm Picker Cheat Sheet
+
+- **General Industrial Pick & Place / Cobot:** Start with **`ur5e`** (850 mm, 5 kg) or **`ur10e`** (1300 mm, 12.5 kg).
+- **Cluttered Cells / Obstacle Avoidance:** Pick a **7-DOF redundant arm** — **`franka-panda`** (research/assembly) or **`kuka-lbr-med-7` / `kuka-lbr-med-14`** (medical/surgical/clinical).
+- **Embodied AI / LeRobot / Hobbyist Desktop:** Pick **`seeed-rebot-b601`** (6-DOF, 620 mm, 2 kg), **`lerobot-so101`** (low-cost 5-DOF), or **`widowx-250-6dof`** (ALOHA benchmark).
+- **Custom Hardware:** Drag & drop any `.urdf` file (uses clean procedural link rendering) or a `.zip` containing your `.urdf` + `.stl`/`.obj`/`.dae` meshes.
 
 ---
 

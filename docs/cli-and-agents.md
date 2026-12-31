@@ -1,16 +1,16 @@
 # Headless CLI & AI Agent Integration Guide
 
-> **Agent Quickstart**
->
-> Run two commands to decide whether a robot can do a task and find the optimal mount/arm:
-> ```bash
-> # 1. Get an instant Go/No-Go brief + top fix
-> pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
->
-> # 2. Or omit --brief to get full machine-readable JSON (includes summary30s + ranked candidates)
-> pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8
-> ```
-> For full autonomous decision rules (when to switch mounts vs switch arms), see [`AGENTS.md`](../AGENTS.md).
+## Agent Quickstart
+
+Run two commands to decide whether a robot can do a task and find the optimal mount/arm:
+```bash
+# 1. Get an instant Go/No-Go brief + top fix
+pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
+
+# 2. Or omit --brief to get full machine-readable JSON (includes summary30s + ranked candidates)
+pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8
+```
+For full autonomous decision rules (when to switch mounts vs switch arms), see [`AGENTS.md`](../AGENTS.md).
 
 ---
 

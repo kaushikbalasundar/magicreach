@@ -1,16 +1,16 @@
 # Pixi & ROS 2 Integration Guide
 
-> **Quickstart**
->
-> Run MagicReach natively with **ROS 2 Jazzy (default)** or **ROS 2 Kilted** on Linux, macOS, or Windows — zero Docker, zero system apt installs:
-> ```bash
-> pixi install             # Provisions RoboStack ROS 2 + Node.js 22 + Python 3.12 + colcon
-> pixi run web-install     # Installs web studio npm packages
-> pixi run build-ros       # Compiles ros2_ws/src/magicreach_ros with colcon
-> pixi run ros-brief       # Runs ROS 2 workspace_node once & prints the Decision Brief
-> pixi run dev             # Launches ROS 2 node + robot_state_publisher + 3D Web Studio together
-> ```
-> Want RViz2 or ROS 2 Kilted? Use `pixi run -e desktop ros-rviz` or `pixi run -e kilted ros-brief`.
+## Quickstart
+
+Run MagicReach natively with **ROS 2 Jazzy (default)** or **ROS 2 Kilted** on Linux, macOS, or Windows — zero Docker, zero system apt installs:
+```bash
+pixi install             # Provisions RoboStack ROS 2 + Node.js 22 + Python 3.12 + colcon
+pixi run web-install     # Installs web studio npm packages
+pixi run build-ros       # Compiles ros2_ws/src/magicreach_ros with colcon
+pixi run ros-brief       # Runs ROS 2 workspace_node once & prints the Decision Brief
+pixi run dev             # Launches ROS 2 node + robot_state_publisher + 3D Web Studio together
+```
+Want RViz2 or ROS 2 Kilted? Use `pixi run -e desktop ros-rviz` or `pixi run -e kilted ros-brief`.
 
 ---
 

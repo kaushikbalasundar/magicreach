@@ -2,14 +2,14 @@
 
 ![MagicReach 3D Robotic Workspace Studio](./docs/assets/02-arms-and-dexterity.png)
 
-> **Overview**
->
-> **What it is:** A 3D robotic workspace studio and headless kinematic CLI that answers one engineering question fast: *"Can this robot arm actually perform my task—and what mount or arm maximizes its useful workspace?"*
->
-> **How it works in 3 steps:**
-> 1. **Pick or Upload an Arm:** Choose from **12 built-in arms** (Industrial, Medical KUKA LBR Med, Hobbyist/Embodied-AI incl. Seeed reBot B601 & LeRobot SO-101) or drop a custom `.urdf` / `.zip` (with STL/OBJ/DAE meshes).
-> 2. **Describe Constraints in Plain English:** Type your task (zone size, payload, approach angle, obstacles). MagicReach asks clickable clarifying questions and maps the **3D useful workspace** in real time.
-> 3. **Envision & Decide Fast:** Preview optimal mounts (tabletop, pedestal, overhead ceiling, rear-wall, 35° tilted, angled wrist TCP) and alternative arms as live **3D holographic ghosts**, read the **Decision Brief** (`GO` / `CONDITIONAL` / `NO-GO`), and export HTML/Markdown/JSON reports.
+## Overview
+
+**MagicReach** is a 3D robotic workspace studio and headless kinematic CLI that answers one engineering question fast: *"Can this robot arm actually perform my task—and what mount or arm maximizes its useful workspace?"*
+
+### How It Works in 3 Steps
+1. **Pick or Upload an Arm:** Choose from **12 built-in arms** (Industrial, Medical KUKA LBR Med, Hobbyist/Embodied-AI incl. Seeed reBot B601 & LeRobot SO-101) or drop a custom `.urdf` / `.zip` (with STL/OBJ/DAE meshes).
+2. **Describe Constraints in Plain English:** Type your task (zone size, payload, approach angle, obstacles) or edit exact dimensions directly in the CAD controls. MagicReach asks clickable clarifying questions and maps the **3D useful workspace** in real time.
+3. **Optimize & Decide Fast:** Compare optimal mounts (tabletop, pedestal, overhead ceiling, rear-wall, 35° tilted, angled wrist TCP) and alternative arms with live **3D ghost previews**, read the **Decision Brief** (`GO` / `CONDITIONAL` / `NO-GO`), and export HTML/Markdown/JSON reports.
 
 ```text
 $ pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief

@@ -1,8 +1,8 @@
 # Architecture & System Design
 
-> **Architecture Summary**
->
-> MagicReach uses a **single pure-TypeScript kinematics core** (`src/lib/kinematics/`) that executes identically in three places: (1) a browser **Web Worker** keeping Three.js at 60 fps, (2) **Next.js** client components for live Click-to-IK, and (3) a **Node.js CLI** (`bin/magicreach.ts`) for AI agents and CI. All physics and geometry live in **ROS Z-up meters**, converted cleanly to **Three.js Y-up** strictly at the rendering boundary.
+## Architecture Summary
+
+MagicReach uses a **single pure-TypeScript kinematics core** (`src/lib/kinematics/`) that executes identically in three places: (1) a browser **Web Worker** keeping Three.js at 60 fps, (2) **Next.js** client components for live Click-to-IK, and (3) a **Node.js CLI** (`bin/magicreach.ts`) for AI agents and CI. All physics and geometry live in **ROS Z-up meters**, converted cleanly to **Three.js Y-up** strictly at the rendering boundary.
 
 ---
 

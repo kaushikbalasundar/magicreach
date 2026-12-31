@@ -1,8 +1,8 @@
 # AI Task Assistant & Configuration Envisioner
 
-> **Workflow Summary**
->
-> Type your task in plain English (e.g., *"Scan a 35×30 cm patient torso with a 2.5 kg ultrasound probe"*). MagicReach extracts 3D target bounds, approach cones, payloads, and keep-out obstacles, **asks clickable clarifying questions** for any missing parameters, maps the 3D useful workspace, and **envisions 6 mount archetypes + 11 alternative arms** that you can preview as translucent 3D ghosts and apply in one click.
+## Workflow Summary
+
+Type your task in plain English (e.g., *"Scan a 35×30 cm patient torso with a 2.5 kg ultrasound probe"*). MagicReach extracts 3D target bounds, approach cones, payloads, and keep-out obstacles, **asks clickable clarifying questions** for any missing parameters, maps the 3D useful workspace, and **envisions 6 mount archetypes + 11 alternative arms** that you can preview as translucent 3D ghosts and apply in one click.
 
 ---
 

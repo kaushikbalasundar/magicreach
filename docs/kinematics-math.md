@@ -1,15 +1,15 @@
 # Kinematics, Workspace & Scoring Math Reference
 
-> **Metric Cheat Sheet**
->
-> | Metric | Plain-English Meaning | Healthy Target |
-> | --- | --- | --- |
-> | **Useful Target Coverage (%)** | % of points inside your task box passing **every** constraint (reach + approach angle + collision + torque + dexterity) | **≥ 88%** (`GO`) |
-> | **Raw Reach (%)** | % of task points the TCP can physically touch if orientation/obstacles/torque were ignored | ≥ 95% |
-> | **Yoshikawa Manipulability** | How freely the end-effector can move in all 3D directions (0 = locked at a singularity) | ≥ 30% normalized |
-> | **Isotropy ($\sigma_{\min}/\sigma_{\max}$)** | Roundness of the 3D manipulability ellipsoid (1.0 = sphere; < 0.15 = flattened pancake near singularity) | ≥ 20% |
-> | **Peak Static Torque (%)** | Highest holding torque across all joints divided by URDF rated `effort` limit | **≤ 80%** (leaves dynamic margin) |
-> | **Useful Volume (Liters)** | 3D volume of the arm's reachable envelope that satisfies all active constraints | Larger = more layout flexibility |
+## Metric Cheat Sheet
+
+| Metric | Plain-English Meaning | Healthy Target |
+| --- | --- | --- |
+| **Useful Target Coverage (%)** | % of points inside your task box passing **every** constraint (reach + approach angle + collision + torque + dexterity) | **≥ 88%** (`GO`) |
+| **Raw Reach (%)** | % of task points the TCP can physically touch if orientation/obstacles/torque were ignored | ≥ 95% |
+| **Yoshikawa Manipulability** | How freely the end-effector can move in all 3D directions (0 = locked at a singularity) | ≥ 30% normalized |
+| **Isotropy ($\sigma_{\min}/\sigma_{\max}$)** | Roundness of the 3D manipulability ellipsoid (1.0 = sphere; < 0.15 = flattened pancake near singularity) | ≥ 20% |
+| **Peak Static Torque (%)** | Highest holding torque across all joints divided by URDF rated `effort` limit | **≤ 80%** (leaves dynamic margin) |
+| **Useful Volume (Liters)** | 3D volume of the arm's reachable envelope that satisfies all active constraints | Larger = more layout flexibility |
 
 ---
 
