@@ -217,19 +217,22 @@ export function analyzeWorkspace(
     const maxJumpRad = 45 * DEG2RAD;
     const posTolBfs = Math.max(0.016, robot.maxReachM * 0.02);
 
-    // Find a clean single-branch seed pose
+    // Find a clean single-branch seed pose covering all 4 quadrants & along the requested approach direction
+    const R = robot.maxReachM;
+    const bp = mount.basePosition;
+    const appDir = task.approach.axis;
     const seedTargets: Vec3[] = [
+      // Prioritize a seed point aligned with the requested approach direction (essential for -X, -Y, +Y, Custom)
+      [
+        bp[0] + appDir[0] * R * 0.54,
+        bp[1] + appDir[1] * R * 0.54,
+        bp[2] + Math.max(R * 0.25, R * 0.42 + appDir[2] * R * 0.2),
+      ],
       task.targetZone.center,
-      [
-        mount.basePosition[0] + robot.maxReachM * 0.52,
-        mount.basePosition[1],
-        mount.basePosition[2] + robot.maxReachM * 0.42,
-      ],
-      [
-        mount.basePosition[0] + robot.maxReachM * 0.4,
-        mount.basePosition[1] + robot.maxReachM * 0.25,
-        mount.basePosition[2] + robot.maxReachM * 0.35,
-      ],
+      [bp[0] + R * 0.52, bp[1], bp[2] + R * 0.42],
+      [bp[0] - R * 0.52, bp[1], bp[2] + R * 0.42],
+      [bp[0], bp[1] + R * 0.52, bp[2] + R * 0.42],
+      [bp[0], bp[1] - R * 0.52, bp[2] + R * 0.42],
     ];
 
     let seedQ: number[] = [...robot.homeAngles];
