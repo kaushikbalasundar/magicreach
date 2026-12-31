@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   analyzeWorkspace,
+  buildExecutiveSummary30s,
   DEFAULT_MOUNT,
   DEFAULT_TASK,
   envisionConfigurations,
@@ -151,6 +152,7 @@ Common Options:
   --target <x,y,z>                    Single target point for check-pose
   --category <cat>                    Filter for compare-arms: industrial | medical | hobbyist | all
   --samples <n>                       Monte Carlo sample count (default: 2000)
+  --brief                             Print a 30-second human-readable executive brief instead of full JSON
 `);
 }
 
@@ -253,9 +255,15 @@ async function main() {
     const sampleCount =
       typeof flags.samples === "string" ? Number.parseInt(flags.samples, 10) || 2000 : 2000;
     const res = analyzeWorkspace(robot, mount, task, { sampleCount });
+    const summary30s = buildExecutiveSummary30s(robot, res);
+    if (flags.brief) {
+      console.log(summary30s.plainTextBrief);
+      return;
+    }
     console.log(
       JSON.stringify(
         {
+          summary30s,
           robotId: res.robotId,
           robotName: res.robotName,
           mount: res.mount,
@@ -284,9 +292,15 @@ async function main() {
       libraryArms: getRobotCatalog(),
       includeArmComparison: flags["no-arm-compare"] !== true,
     });
+    const summary30s = buildExecutiveSummary30s(robot, baseline, candidates);
+    if (flags.brief) {
+      console.log(summary30s.plainTextBrief);
+      return;
+    }
     console.log(
       JSON.stringify(
         {
+          summary30s,
           baseline: {
             robotId: robot.id,
             mount: mount.label,

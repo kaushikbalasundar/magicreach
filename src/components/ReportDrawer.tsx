@@ -11,10 +11,11 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type {
-  ConfigCandidate,
-  RobotModel,
-  WorkspaceAnalysisResult,
+import {
+  buildExecutiveSummary30s,
+  type ConfigCandidate,
+  type RobotModel,
+  type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 import {
   exportReportHtml,
@@ -52,6 +53,8 @@ export function ReportDrawer({
   if (!open || !analysis) return null;
 
   const m = analysis.metrics;
+  const brief = buildExecutiveSummary30s(robot, analysis, candidates);
+  const topCandidate = candidates[0] ?? null;
   const maxHist = Math.max(1, ...m.manipulabilityHistogram.map((b) => b.count));
 
   // Target Grid failure breakdown
@@ -156,6 +159,94 @@ export function ReportDrawer({
 
         {/* Report Body */}
         <div className="flex-1 space-y-6 overflow-y-auto p-6">
+          {/* 30-Second Executive Decision Brief */}
+          <div
+            className={`rounded-2xl border p-4 shadow-lg ${
+              brief.decision === "GO"
+                ? "border-emerald-500/40 bg-gradient-to-br from-emerald-500/12 via-slate-900/90 to-slate-950"
+                : brief.decision === "CONDITIONAL"
+                ? "border-sky-500/40 bg-gradient-to-br from-sky-500/12 via-slate-900/90 to-slate-950"
+                : "border-amber-500/40 bg-gradient-to-br from-amber-500/12 via-slate-900/90 to-slate-950"
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                    30-Second Decision Brief
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tracking-wider ${
+                      brief.decision === "GO"
+                        ? "bg-emerald-500 text-slate-950"
+                        : brief.decision === "CONDITIONAL"
+                        ? "bg-sky-400 text-slate-950"
+                        : "bg-rose-500 text-white"
+                    }`}
+                  >
+                    {brief.decision}
+                  </span>
+                </div>
+                <h3 className="text-sm font-bold text-white">{brief.headline}</h3>
+              </div>
+
+              {topCandidate && brief.potentialGainPct >= 5 && (
+                <button
+                  onClick={() => {
+                    onApplyCandidate(topCandidate);
+                    onClose();
+                  }}
+                  className="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 shadow transition hover:bg-emerald-400"
+                >
+                  Apply Top Fix (+{brief.potentialGainPct}%)
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3 space-y-1.5 text-xs leading-relaxed">
+              <p className="text-slate-300">
+                <span className="font-semibold text-slate-100">Why: </span>
+                {brief.diagnosis}
+              </p>
+              <p className="text-sky-200">
+                <span className="font-semibold text-sky-300">Next Step: </span>
+                {brief.topAction}
+              </p>
+            </div>
+
+            <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {brief.checks.map((chk) => {
+                const badgeCls =
+                  chk.status === "pass"
+                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                    : chk.status === "warn"
+                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                    : "bg-rose-500/20 text-rose-300 border-rose-500/40";
+                return (
+                  <div
+                    key={chk.label}
+                    className="rounded-xl border border-slate-800/90 bg-slate-950/70 p-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-semibold uppercase text-slate-400">
+                        {chk.label}
+                      </span>
+                      <span
+                        className={`rounded border px-1.5 py-0.2 text-[9px] font-bold uppercase ${badgeCls}`}
+                      >
+                        {chk.status}
+                      </span>
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-white">
+                      {chk.value}
+                    </div>
+                    <div className="text-[10px] text-slate-500">{chk.detail}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* 4 KPI Cards */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">

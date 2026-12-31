@@ -1,18 +1,21 @@
-import type {
-  ConfigCandidate,
-  RobotModel,
-  WorkspaceAnalysisResult,
-} from "../kinematics/types";
+import {
+  buildExecutiveSummary30s,
+  type ConfigCandidate,
+  type RobotModel,
+  type WorkspaceAnalysisResult,
+} from "../kinematics";
 
 export function exportReportJson(
   robot: RobotModel,
   analysis: WorkspaceAnalysisResult,
   candidates: ConfigCandidate[]
 ): string {
+  const summary30s = buildExecutiveSummary30s(robot, analysis, candidates);
   return JSON.stringify(
     {
       generatedAt: new Date().toISOString(),
       generator: "MagicReach Kinematic Workspace Studio",
+      summary30s,
       robot: {
         id: robot.id,
         name: robot.name,
@@ -38,8 +41,21 @@ export function exportReportMarkdown(
   candidates: ConfigCandidate[]
 ): string {
   const m = analysis.metrics;
+  const brief = buildExecutiveSummary30s(robot, analysis, candidates);
   const lines: string[] = [
     `# MagicReach Kinematic Workspace Report — ${robot.name}`,
+    ``,
+    `## 30-Second Decision Brief`,
+    `> **Decision:** \`${brief.decision}\` — ${brief.headline}`,
+    `>`,
+    `> - **Why:** ${brief.diagnosis}`,
+    `> - **Recommended Next Step:** ${brief.topAction}`,
+    ``,
+    `| Check | Value | Status | Detail |`,
+    `| --- | --- | --- | --- |`,
+    ...brief.checks.map(
+      (c) => `| ${c.label} | **${c.value}** | \`${c.status.toUpperCase()}\` | ${c.detail} |`
+    ),
     ``,
     `**Verdict:** \`${m.verdict.toUpperCase()}\` | **Target Coverage:** **${m.targetCoveragePct}%** (Pure Reach: ${m.targetReachOnlyPct}%) | **Useful Volume:** ${m.usefulVolumeLiters} L / ${m.totalReachableVolumeLiters} L`,
     ``,
@@ -100,6 +116,7 @@ export function exportReportHtml(
   candidates: ConfigCandidate[]
 ): string {
   const m = analysis.metrics;
+  const brief = buildExecutiveSummary30s(robot, analysis, candidates);
   const maxHist = Math.max(1, ...m.manipulabilityHistogram.map((b) => b.count));
 
   const verdictColor =
@@ -151,6 +168,13 @@ export function exportReportHtml(
       <div style="color:#94a3b8;font-size:14px">${escapeHtml(analysis.task.summary)}</div>
     </div>
     <span class="badge">${escapeHtml(m.verdict)}</span>
+  </div>
+
+  <div class="card" style="border-color:${verdictColor}66;margin-bottom:24px;background:linear-gradient(135deg, ${verdictColor}18, #0f172a)">
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:${verdictColor}">30-Second Decision Brief • ${escapeHtml(brief.decision)}</div>
+    <div style="font-size:18px;font-weight:700;color:#f8fafc;margin:6px 0 8px">${escapeHtml(brief.headline)}</div>
+    <div style="font-size:13px;color:#cbd5e1;margin-bottom:6px"><strong>Why:</strong> ${escapeHtml(brief.diagnosis)}</div>
+    <div style="font-size:13px;color:#7dd3fc"><strong>Recommended Next Step:</strong> ${escapeHtml(brief.topAction)}</div>
   </div>
 
   <div class="grid">
