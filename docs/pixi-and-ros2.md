@@ -2,15 +2,15 @@
 
 ## Quickstart
 
-Run MagicReach natively with **ROS 2 Jazzy (default)** or **ROS 2 Kilted** on Linux, macOS, or Windows — zero Docker, zero system apt installs:
+Run MagicReach natively with **ROS 2 Lyrical** on Linux, macOS, or Windows — zero Docker, zero system apt installs:
 ```bash
-pixi install             # Provisions RoboStack ROS 2 + Node.js 22 + Python 3.12 + colcon
+pixi install             # Provisions RoboStack ROS 2 Lyrical + Node.js 22 + Python 3.14 + colcon
 pixi run web-install     # Installs web studio npm packages
 pixi run build-ros       # Compiles magicreach_ros with colcon
 pixi run ros-brief       # Runs ROS 2 workspace_node once & prints the Decision Brief
 pixi run dev             # Launches ROS 2 node + robot_state_publisher + 3D Web Studio together
 ```
-Want RViz2 or ROS 2 Kilted? Use `pixi run -e desktop ros-rviz` or `pixi run -e kilted ros-brief`.
+Want RViz2 as well? Use `pixi run -e desktop ros-rviz`.
 
 ---
 
@@ -18,9 +18,8 @@ Want RViz2 or ROS 2 Kilted? Use `pixi run -e desktop ros-rviz` or `pixi run -e k
 
 | Environment | Flag | ROS 2 Distro | Included Extras |
 | --- | --- | --- | --- |
-| **`default`** | *(default)* | ROS 2 **Jazzy** (`robostack-jazzy`) | `ros-base`, `robot_state_publisher`, `joint_state_publisher`, `tf2_ros`, `xacro`, `colcon`, `nodejs 22`, `pytest` |
-| **`desktop`** | `-e desktop` | ROS 2 **Jazzy** | Everything in `default` + `ros-jazzy-rviz2` |
-| **`kilted`** | `-e kilted` | ROS 2 **Kilted** (`robostack-kilted`) | Full ROS 2 Kilted `ros-base` + `robot_state_publisher` + `tf2_ros` + `xacro` |
+| **`default`** | *(default)* | ROS 2 **Lyrical** (`robostack-lyrical`) | `ros-base`, `robot_state_publisher`, `joint_state_publisher`, `tf2_ros`, `xacro`, `colcon`, `nodejs 22`, `pytest` |
+| **`desktop`** | `-e desktop` | ROS 2 **Lyrical** | Everything in `default` + `ros-lyrical-rviz2` |
 
 ---
 

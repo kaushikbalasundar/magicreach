@@ -6,13 +6,13 @@ This guide walks you from a fresh checkout to your first 3D workspace analysis, 
 
 ## 1. Install & Launch with Pixi
 
-MagicReach is managed end-to-end by **[Pixi](https://pixi.sh)**, which automatically provisions ROS 2 Jazzy (via RoboStack), Node.js 22, Python 3.12, and `colcon` on Linux, macOS, and Windows—no manual system setup or Docker needed.
+MagicReach is managed end-to-end by **[Pixi](https://pixi.sh)**, which automatically provisions ROS 2 Lyrical (via RoboStack), Node.js 22, Python 3.14, and `colcon` on Linux, macOS, and Windows—no manual system setup or Docker needed.
 
 ```bash
 git clone git@github.com:kaushikbalasundar/magicreach.git
 cd magicreach
 
-pixi install             # Installs ROS 2 Jazzy + Node.js 22 + Python 3.12 + colcon
+pixi install             # Installs ROS 2 Lyrical + Node.js 22 + Python 3.14 + colcon
 pixi run web-install     # Installs 3D web studio packages
 pixi run build-ros       # Compiles the ROS 2 magicreach_ros package
 pixi run web-dev         # Opens the 3D Studio at http://localhost:3000

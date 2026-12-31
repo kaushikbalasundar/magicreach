@@ -19,7 +19,7 @@ flowchart TB
     end
 
     subgraph Pixi["Unified Pixi Workspace (pixi.toml)"]
-        ENV["RoboStack ROS 2 Jazzy / Kilted • Node.js 22 • Python 3.12 • colcon"]
+        ENV["RoboStack ROS 2 Lyrical • Node.js 22 • Python 3.14 • colcon"]
     end
 
     subgraph WebApp["Browser 3D CAD Workbench (Next.js 15 + React 19 + Three.js)"]

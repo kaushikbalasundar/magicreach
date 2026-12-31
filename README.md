@@ -33,7 +33,7 @@ New to MagicReach? Start with the **[Documentation Home](./docs/README.md)** (in
 | **[Getting Started Guide](./docs/getting-started.md)** | Install with Pixi, visual tour of the 3D Studio, and how to read the Decision Brief | Everyone *(Start here!)* |
 | **[Robotics Reach & Manipulability Fundamentals](./docs/robotics-fundamentals.md)** | Plain-English visual guide to DOF, useful workspace, FK/IK, the Jacobian, singularities, ellipsoids, and torque | Beginners & Engineers |
 | **[Step-by-Step Tutorials](./docs/tutorials/README.md)** | 3 real worked examples: [Seeed reBot Pick-and-Place](./docs/tutorials/01-desktop-pick-and-place-rebot.md), [KUKA LBR Med 7 + ROS 2](./docs/tutorials/02-medical-ultrasound-kuka-lbr-med.md), and [Custom URDFs & AI Agents](./docs/tutorials/03-custom-urdf-and-ai-agents.md) | Hands-On Learners |
-| **[Pixi & ROS 2 Guide](./docs/pixi-and-ros2.md)** | `pixi.toml` (RoboStack Jazzy / Kilted / RViz2), `magicreach_ros` topics, services, launch files, `colcon` workflow | ROS 2 & Pixi Users |
+| **[Pixi & ROS 2 Guide](./docs/pixi-and-ros2.md)** | `pixi.toml` (RoboStack ROS 2 Lyrical / RViz2), `magicreach_ros` topics, services, launch files, `colcon` workflow | ROS 2 & Pixi Users |
 | **[12-Arm Catalog & Custom URDF/ZIP Guide](./docs/robot-catalog-and-urdf.md)** | Full specs for all 12 Industrial, Medical, and Hobbyist arms + uploading `.urdf` / `.zip` mesh bundles | Hardware & Sim Users |
 | **[AI Task Assistant & Configuration Envisioner](./docs/ai-assistant-and-optimizer.md)** | Natural-language constraint extraction, clarifying questions, BYOK Gemini/OpenAI/Anthropic setup, 6 mount archetypes | End Users & Product Teams |
 | **[Headless CLI & AI Agent Integration](./docs/cli-and-agents.md)** | All 6 CLI commands, `--brief` output, JSON schemas, CI/CD usage | AI Agents & Automation |
@@ -60,11 +60,11 @@ flowchart LR
 
 ## Quick Start (Pixi + ROS 2)
 
-MagicReach is a unified **Pixi + ROS 2** workspace (`pixi.toml`) using RoboStack ROS 2 Jazzy (default) or Kilted (`-e kilted`) alongside Node.js 22 — zero Docker required.
+MagicReach is a unified **Pixi + ROS 2** workspace (`pixi.toml`) using RoboStack **ROS 2 Lyrical** alongside Node.js 22 — zero Docker required.
 
 ### 1. Provision Everything with Pixi
 ```bash
-pixi install             # Installs ROS 2 Jazzy + Node.js 22 + Python 3.12 + colcon
+pixi install             # Installs ROS 2 Lyrical + Node.js 22 + Python 3.14 + colcon
 pixi run web-install     # Installs 3D web studio packages
 pixi run build-ros       # Builds the magicreach_ros package with colcon
 ```

@@ -85,7 +85,7 @@ pixi run bash -c "source install/setup.bash && ros2 topic echo /magicreach/brief
 # Solve live IK for a new 3D target point (moves the arm in RViz2 & publishes /magicreach/ik_result)
 pixi run bash -c "source install/setup.bash && ros2 topic pub --once /magicreach/target_pose geometry_msgs/msg/PoseStamped '{header: {frame_id: base_link}, pose: {position: {x: 0.45, y: 0.12, z: 0.28}}}'"
 
-# Trigger a fresh workspace analysis + get the updated 30s brief via ROS 2 service
+# Trigger a fresh workspace analysis + get the updated Decision Brief via ROS 2 service
 pixi run bash -c "source install/setup.bash && ros2 service call /magicreach/reanalyze std_srvs/srv/Trigger '{}'"
 ```
 
@@ -95,4 +95,4 @@ pixi run bash -c "source install/setup.bash && ros2 service call /magicreach/rea
 
 - Browse all 12 built-in robot specs in the **[12-Arm Catalog Guide](../robot-catalog-and-urdf.md)**.
 - Read every equation behind Yoshikawa manipulability, DLS IK, and static torque in the **[Kinematics Math Reference](../kinematics-math.md)**.
-- Explore all Pixi environments (`default` Jazzy, `desktop` RViz2, `kilted`) in the **[Pixi & ROS 2 Guide](../pixi-and-ros2.md)**.
+- Explore all Pixi environments (`default` Lyrical and `desktop` RViz2) in the **[Pixi & ROS 2 Guide](../pixi-and-ros2.md)**.

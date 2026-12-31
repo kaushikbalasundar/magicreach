@@ -1,56 +1,41 @@
 [workspace]
 name = "magicreach"
 version = "0.2.0"
-description = "AI-powered 3D robotic workspace analysis studio, configuration optimizer, and native ROS 2 / Pixi kinematic engine."
+description = "AI-powered 3D robotic workspace analysis studio, configuration optimizer, and native ROS 2 Lyrical / Pixi kinematic engine."
 channels = ["https://prefix.dev/conda-forge"]
 platforms = ["linux-64", "osx-arm64", "win-64"]
 
 [dependencies]
-python = ">=3.11,<3.13"
+python = ">=3.11"
 nodejs = ">=22,<23"
 numpy = ">=1.26,<3"
 pytest = ">=8.0"
 colcon-common-extensions = ">=0.3"
-setuptools = ">=68,<76"
+setuptools = ">=68,<80"
 
-[feature.jazzy]
-channels = ["https://prefix.dev/robostack-jazzy", "https://prefix.dev/conda-forge"]
+[feature.lyrical]
+channels = ["https://prefix.dev/robostack-lyrical", "https://prefix.dev/conda-forge"]
 
-[feature.jazzy.dependencies]
-ros-jazzy-ros-base = "*"
-ros-jazzy-robot-state-publisher = "*"
-ros-jazzy-joint-state-publisher = "*"
-ros-jazzy-xacro = "*"
-ros-jazzy-tf2-ros = "*"
-ros-jazzy-visualization-msgs = "*"
-ros-jazzy-sensor-msgs = "*"
-ros-jazzy-geometry-msgs = "*"
-ros-jazzy-std-srvs = "*"
+[feature.lyrical.dependencies]
+ros-lyrical-ros-base = "*"
+ros-lyrical-robot-state-publisher = "*"
+ros-lyrical-joint-state-publisher = "*"
+ros-lyrical-xacro = "*"
+ros-lyrical-tf2-ros = "*"
+ros-lyrical-visualization-msgs = "*"
+ros-lyrical-sensor-msgs = "*"
+ros-lyrical-geometry-msgs = "*"
+ros-lyrical-std-srvs = "*"
 
 [feature.desktop]
-channels = ["https://prefix.dev/robostack-jazzy", "https://prefix.dev/conda-forge"]
+channels = ["https://prefix.dev/robostack-lyrical", "https://prefix.dev/conda-forge"]
 
 [feature.desktop.dependencies]
-ros-jazzy-rviz2 = "*"
-
-[feature.kilted]
-channels = ["https://prefix.dev/robostack-kilted", "https://prefix.dev/conda-forge"]
-
-[feature.kilted.dependencies]
-ros-kilted-ros-base = "*"
-ros-kilted-robot-state-publisher = "*"
-ros-kilted-joint-state-publisher = "*"
-ros-kilted-xacro = "*"
-ros-kilted-tf2-ros = "*"
-ros-kilted-visualization-msgs = "*"
-ros-kilted-sensor-msgs = "*"
-ros-kilted-geometry-msgs = "*"
-ros-kilted-std-srvs = "*"
+ros-lyrical-rviz2 = "*"
 
 [environments]
-default = { features = ["jazzy"], solve-group = "jazzy" }
-desktop = { features = ["jazzy", "desktop"], solve-group = "jazzy" }
-kilted = { features = ["kilted"], solve-group = "kilted" }
+default = { features = ["lyrical"], solve-group = "lyrical" }
+desktop = { features = ["lyrical", "desktop"], solve-group = "lyrical" }
 
 [activation.env]
 MAGICREACH_ROOT = "$PIXI_PROJECT_ROOT"
