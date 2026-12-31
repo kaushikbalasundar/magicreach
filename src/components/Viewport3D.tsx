@@ -26,7 +26,7 @@ import {
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 
-export type VizMode = "bubbles" | "useful" | "roll" | "manipulability" | "torque" | "voxels" | "target-grid";
+export type VizMode = "bubbles" | "useful" | "roll" | "manipulability" | "torque" | "velocity" | "voxels" | "target-grid";
 export type SliceAxis = "none" | "xy" | "xz" | "yz";
 export type InteractionMode = "ik" | "waypoint";
 
@@ -1394,9 +1394,13 @@ export function Viewport3D({
       return;
     }
 
-    // Point cloud rendering (useful / manipulability / torque)
+    // Point cloud rendering (useful / manipulability / torque / velocity / roll)
     const positions = new Float32Array(filtered.length * 3);
     const colors = new Float32Array(filtered.length * 3);
+    const maxVRef =
+      vizMode === "velocity"
+        ? Math.max(0.2, ...filtered.map((s) => s.maxLinearSpeedMs))
+        : 1;
 
     filtered.forEach((s, i) => {
       const p3 = rosToThreeVec(s.position);
@@ -1423,6 +1427,14 @@ export function Viewport3D({
           c = new THREE.Color("#f59e0b");
         } else {
           c = new THREE.Color("#ef4444");
+        }
+      } else if (vizMode === "velocity") {
+        if (!s.collisionFree) {
+          c = new THREE.Color("#272b34");
+        } else if (!s.velocityFeasible) {
+          c = new THREE.Color("#ef4444");
+        } else {
+          c = heatColor(Math.min(1, s.maxLinearSpeedMs / maxVRef));
         }
       } else if (vizMode === "manipulability") {
         c = heatColor(s.manipulabilityNorm);

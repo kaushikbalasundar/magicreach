@@ -194,6 +194,7 @@ export function StudioApp() {
       vizParam === "roll" ||
       vizParam === "manipulability" ||
       vizParam === "torque" ||
+      vizParam === "velocity" ||
       vizParam === "voxels" ||
       vizParam === "target-grid"
     ) {

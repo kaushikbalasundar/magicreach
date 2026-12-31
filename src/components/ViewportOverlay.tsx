@@ -49,14 +49,11 @@ interface ViewportOverlayProps {
   isComputing: boolean;
 }
 
-const VIZ_OPTIONS: Array<{ id: VizMode; label: string }> = [
-  { id: "bubbles", label: "Envelope" },
-  { id: "roll", label: "Tool Rz" },
-  { id: "useful", label: "Samples" },
-  { id: "manipulability", label: "Manipulability" },
-  { id: "torque", label: "Torque τ" },
-  { id: "voxels", label: "Voxels" },
-  { id: "target-grid", label: "Target Grid" },
+const POINT_COLOR_MODES: Array<{ id: VizMode; label: string }> = [
+  { id: "useful", label: "Feasible" },
+  { id: "manipulability", label: "Dexterity" },
+  { id: "torque", label: "Torque" },
+  { id: "velocity", label: "Speed" },
 ];
 
 const BUBBLE_SHAPES: Array<{ id: BubbleShape; label: string }> = [
@@ -95,25 +92,58 @@ export function ViewportOverlay({
   isComputing,
 }: ViewportOverlayProps) {
   const [showJoints, setShowJoints] = useState(false);
+  const [lastPointMode, setLastPointMode] = useState<VizMode>("useful");
+
+  const isPointCloud =
+    vizMode === "useful" ||
+    vizMode === "manipulability" ||
+    vizMode === "torque" ||
+    vizMode === "velocity" ||
+    vizMode === "roll";
+  const hasSpinConstraint = (analysis?.task.requiredEeRollDeg ?? 0) > 0;
+  const activePointColorModes = hasSpinConstraint
+    ? [...POINT_COLOR_MODES, { id: "roll" as VizMode, label: "Spin Δθz" }]
+    : POINT_COLOR_MODES;
 
   return (
     <>
       {/* Top viewport CAD controls */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
         <div className="pointer-events-auto flex items-center rounded border border-[#272b34] bg-[#13151a]/95 p-0.5">
-          {VIZ_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              onClick={() => onVizModeChange(opt.id)}
-              className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
-                vizMode === opt.id
-                  ? "bg-[#252a35] text-white"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+          <button
+            onClick={() => onVizModeChange("bubbles")}
+            className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
+              vizMode === "bubbles"
+                ? "bg-[#252a35] text-white"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Envelope
+          </button>
+          <button
+            onClick={() => {
+              const target =
+                lastPointMode === "roll" && !hasSpinConstraint ? "useful" : lastPointMode;
+              onVizModeChange(target);
+            }}
+            className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
+              isPointCloud
+                ? "bg-[#252a35] text-white"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Point Cloud
+          </button>
+          <button
+            onClick={() => onVizModeChange("target-grid")}
+            className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
+              vizMode === "target-grid"
+                ? "bg-[#252a35] text-white"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Target Grid
+          </button>
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1">
@@ -267,13 +297,33 @@ export function ViewportOverlay({
               )}
             </>
           )}
+          {isPointCloud && (
+            <div className="flex items-center gap-0.5 rounded bg-[#0e1014] p-0.5">
+              {activePointColorModes.map((pm) => (
+                <button
+                  key={pm.id}
+                  onClick={() => {
+                    setLastPointMode(pm.id);
+                    onVizModeChange(pm.id);
+                  }}
+                  className={`rounded-sm px-1.5 py-0.5 text-[10px] transition ${
+                    vizMode === pm.id
+                      ? "bg-[#252a35] font-semibold text-white"
+                      : "text-zinc-500 hover:text-zinc-200"
+                  }`}
+                >
+                  {pm.label}
+                </button>
+              ))}
+            </div>
+          )}
           {vizMode === "useful" && (
             <>
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Feasible SE(3)
+                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Feasible
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-blue-500" /> Kinematic reach only
+                <span className="h-2 w-2 rounded-full bg-blue-500" /> Reach only
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-zinc-600" /> Collision / torque fail
@@ -282,13 +332,9 @@ export function ViewportOverlay({
           )}
           {vizMode === "roll" && (
             <>
-              <span className="font-mono text-zinc-400">Δθz about ẑ_TCP:</span>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 ≥±{Math.max(180, analysis?.task.requiredEeRollDeg || 180)}°
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-sky-400" /> ±180°+
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-amber-500" /> ±90–179°
@@ -296,12 +342,14 @@ export function ViewportOverlay({
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-red-500" /> &lt;±90°
               </span>
-              {analysis && (
-                <span className="font-mono text-zinc-300">
-                  · Feasible: {analysis.metrics.usefulVolumeLiters} L ({analysis.metrics.rollPassPct}% Rz pass)
-                </span>
-              )}
             </>
+          )}
+          {vizMode === "velocity" && (
+            <div className="flex items-center gap-2">
+              <span>Slow / blocked</span>
+              <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-blue-500 via-emerald-400 to-yellow-300" />
+              <span>Fast v_max</span>
+            </div>
           )}
           {vizMode === "manipulability" && (
             <div className="flex items-center gap-2">
@@ -322,11 +370,6 @@ export function ViewportOverlay({
                 <span className="h-2 w-2 rounded-full bg-red-500" /> Overload
               </span>
             </>
-          )}
-          {vizMode === "voxels" && (
-            <span className="font-mono text-zinc-300">
-              Useful volume: {analysis?.metrics.usefulVolumeLiters ?? 0} L
-            </span>
           )}
           {vizMode === "target-grid" && (
             <>
