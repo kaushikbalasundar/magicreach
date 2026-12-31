@@ -1,6 +1,8 @@
 # MagicReach
 
-![MagicReach 3D Robotic Workspace Studio](./docs/assets/02-arms-and-dexterity.png)
+![MagicReach 3D Robotic Workspace Studio Walkthrough](./docs/assets/magicreach-demo.gif)
+
+*[Download full 1280×800 walkthrough video (.mp4)](./docs/assets/magicreach-demo.mp4)*
 
 ## Overview
 
