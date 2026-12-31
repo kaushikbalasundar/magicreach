@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js";
@@ -10,6 +11,7 @@ import {
   buildFreeformIsoSurface,
   computeForwardKinematics,
   computeManipulabilityEllipsoid,
+  DEG2RAD,
   getApproachAxis,
   mat4FromOrigin,
   mat4Mul,
@@ -26,6 +28,18 @@ import {
 
 export type VizMode = "bubbles" | "useful" | "roll" | "manipulability" | "torque" | "voxels" | "target-grid";
 export type SliceAxis = "none" | "xy" | "xz" | "yz";
+export type InteractionMode = "ik" | "waypoint";
+
+export interface PinnedWaypoint {
+  id: string;
+  label: string;
+  position: Vec3;
+  reachable: boolean;
+  feasible: boolean;
+  reason?: string;
+  achievableRzDeg?: number;
+  jointAngles?: number[];
+}
 
 interface Viewport3DProps {
   robot: RobotModel;
@@ -44,8 +58,14 @@ interface Viewport3DProps {
   showEllipsoid: boolean;
   showObstacles: boolean;
   clickToIkEnabled: boolean;
+  interactionMode: InteractionMode;
   ikTarget: Vec3 | null;
   onSelectIkTarget: (worldRosPoint: Vec3) => void;
+  waypoints: PinnedWaypoint[];
+  onAddWaypoint: (worldRosPoint: Vec3) => void;
+  selectedObstacleId: string | null;
+  onSelectObstacle: (id: string | null) => void;
+  onMoveObstacle: (id: string, newCenterRos: Vec3) => void;
 }
 
 /**
@@ -463,8 +483,14 @@ export function Viewport3D({
   showEllipsoid,
   showObstacles,
   clickToIkEnabled,
+  interactionMode,
   ikTarget,
   onSelectIkTarget,
+  waypoints,
+  onAddWaypoint,
+  selectedObstacleId,
+  onSelectObstacle,
+  onMoveObstacle,
 }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [meshVersion, setMeshVersion] = React.useState(0);
@@ -472,18 +498,32 @@ export function Viewport3D({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const transformControlsRef = useRef<TransformControls | null>(null);
+  const obstacleMeshMapRef = useRef<Map<string, THREE.Object3D>>(new Map());
+  const isDraggingObstacleRef = useRef<boolean>(false);
 
   const robotLayerRef = useRef<THREE.Group | null>(null);
   const ghostLayerRef = useRef<THREE.Group | null>(null);
   const workspaceLayerRef = useRef<THREE.Group | null>(null);
   const sceneObjectsLayerRef = useRef<THREE.Group | null>(null);
   const ellipsoidLayerRef = useRef<THREE.Group | null>(null);
+  const waypointLayerRef = useRef<THREE.Group | null>(null);
   const clickableTargetsRef = useRef<THREE.Object3D[]>([]);
 
   const clickToIkRef = useRef(clickToIkEnabled);
   clickToIkRef.current = clickToIkEnabled;
   const onSelectRef = useRef(onSelectIkTarget);
   onSelectRef.current = onSelectIkTarget;
+  const onAddWaypointRef = useRef(onAddWaypoint);
+  onAddWaypointRef.current = onAddWaypoint;
+  const onSelectObstacleRef = useRef(onSelectObstacle);
+  onSelectObstacleRef.current = onSelectObstacle;
+  const onMoveObstacleRef = useRef(onMoveObstacle);
+  onMoveObstacleRef.current = onMoveObstacle;
+  const interactionModeRef = useRef(interactionMode);
+  interactionModeRef.current = interactionMode;
+  const selectedObsIdRef = useRef(selectedObstacleId);
+  selectedObsIdRef.current = selectedObstacleId;
 
   // 1. Initialize Three.js Studio Scene once
   useEffect(() => {
@@ -560,15 +600,37 @@ export function Viewport3D({
     const workspaceLayer = new THREE.Group();
     const sceneObjectsLayer = new THREE.Group();
     const ellipsoidLayer = new THREE.Group();
-    scene.add(sceneObjectsLayer, workspaceLayer, ghostLayer, robotLayer, ellipsoidLayer);
+    const waypointLayer = new THREE.Group();
+    scene.add(sceneObjectsLayer, workspaceLayer, ghostLayer, robotLayer, ellipsoidLayer, waypointLayer);
 
     robotLayerRef.current = robotLayer;
     ghostLayerRef.current = ghostLayer;
     workspaceLayerRef.current = workspaceLayer;
     sceneObjectsLayerRef.current = sceneObjectsLayer;
     ellipsoidLayerRef.current = ellipsoidLayer;
+    waypointLayerRef.current = waypointLayer;
 
-    // Click-to-IK raycasting (distinguish click from orbit drag)
+    // 3D TransformControls for dragging scene obstacles directly in the viewport
+    const tControls = new TransformControls(camera, renderer.domElement);
+    tControls.setMode("translate");
+    tControls.setSize(0.75);
+    tControls.addEventListener("dragging-changed", (ev) => {
+      const dragging = Boolean(ev.value);
+      isDraggingObstacleRef.current = dragging;
+      controls.enabled = !dragging;
+      if (!dragging && tControls.object && selectedObsIdRef.current) {
+        const pRos = threeToRosVec(tControls.object.position);
+        onMoveObstacleRef.current(selectedObsIdRef.current, [
+          Number(pRos[0].toFixed(3)),
+          Number(pRos[1].toFixed(3)),
+          Number(pRos[2].toFixed(3)),
+        ]);
+      }
+    });
+    scene.add(tControls.getHelper());
+    transformControlsRef.current = tControls;
+
+    // Click-to-IK / Pin Waypoint / Select Obstacle raycasting
     const raycaster = new THREE.Raycaster();
     raycaster.params.Points.threshold = 0.035;
     let pointerDownPos = { x: 0, y: 0 };
@@ -578,7 +640,7 @@ export function Viewport3D({
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (!clickToIkRef.current) return;
+      if (isDraggingObstacleRef.current) return;
       const dx = e.clientX - pointerDownPos.x;
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 5) return; // was an orbit drag
@@ -590,10 +652,35 @@ export function Viewport3D({
       );
       raycaster.setFromCamera(mouse, camera);
 
+      const obsObjs = Array.from(obstacleMeshMapRef.current.values());
+      if (obsObjs.length > 0 && interactionModeRef.current !== "waypoint") {
+        const obsHits = raycaster.intersectObjects(obsObjs, true);
+        if (obsHits.length > 0) {
+          let cur: THREE.Object3D | null = obsHits[0].object;
+          while (cur && !cur.userData?.obstacleId) cur = cur.parent;
+          if (cur?.userData?.obstacleId) {
+            onSelectObstacleRef.current(cur.userData.obstacleId);
+            return;
+          }
+        }
+      }
+
+      if (!clickToIkRef.current && interactionModeRef.current !== "waypoint") return;
+
       const hits = raycaster.intersectObjects(clickableTargetsRef.current, true);
       if (hits.length > 0) {
-        const ptThree = hits[0].point;
-        onSelectRef.current(threeToRosVec(ptThree));
+        const ptRos = threeToRosVec(hits[0].point);
+        if (interactionModeRef.current === "waypoint") {
+          onAddWaypointRef.current(ptRos);
+        } else {
+          onSelectRef.current(ptRos);
+        }
+      } else if (interactionModeRef.current === "waypoint") {
+        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.25);
+        const pt = new THREE.Vector3();
+        if (raycaster.ray.intersectPlane(plane, pt)) {
+          onAddWaypointRef.current(threeToRosVec(pt));
+        }
       }
     };
 
@@ -624,6 +711,8 @@ export function Viewport3D({
       ro.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      tControls.detach();
+      tControls.dispose();
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -696,6 +785,109 @@ export function Viewport3D({
       eLayer.add(ellGroup);
     }
 
+    // Direct 3D Visual Constraint Gizmos on the active tool0 TCP frame!
+    const tcpThree = rosToThreeVec(fk.tcpPosition);
+    const toolDirThree = rosToThreeVec(fk.toolAxis).normalize();
+
+    // A. Approach Cone Gizmo around TCP when approach vector â_d is constrained
+    const appAxis = getApproachAxis(task.approach);
+    if (appAxis) {
+      const targetDir = rosToThreeVec(appAxis).normalize();
+      const coneH = 0.14;
+      const halfAngleRad = Math.max(5, Math.min(82, task.approach.maxTiltDeg)) * DEG2RAD;
+      const coneR = Math.min(0.24, Math.tan(halfAngleRad) * coneH);
+      const coneGeo = new THREE.ConeGeometry(coneR, coneH, 28, 1, true);
+      coneGeo.translate(0, -coneH * 0.5, 0);
+      coneGeo.rotateX(Math.PI);
+      const coneMesh = new THREE.Mesh(
+        coneGeo,
+        new THREE.MeshBasicMaterial({
+          color: "#f59e0b",
+          transparent: true,
+          opacity: 0.18,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      const rimGeo = new THREE.RingGeometry(Math.max(0.005, coneR - 0.004), coneR, 32);
+      rimGeo.rotateX(Math.PI / 2);
+      rimGeo.translate(0, coneH, 0);
+      const rimMesh = new THREE.Mesh(
+        rimGeo,
+        new THREE.MeshBasicMaterial({
+          color: "#fbbf24",
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+        })
+      );
+      const coneGroup = new THREE.Group();
+      coneGroup.position.copy(tcpThree);
+      coneGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), targetDir);
+      coneGroup.add(coneMesh, rimMesh);
+      coneGroup.add(
+        new THREE.ArrowHelper(
+          new THREE.Vector3(0, 1, 0),
+          new THREE.Vector3(0, 0, 0),
+          coneH + 0.03,
+          0xfbbf24,
+          0.025,
+          0.015
+        )
+      );
+      eLayer.add(coneGroup);
+    }
+
+    // B. Glowing 3D Helical Spin Spiral wrapped directly around tool0 +Z shaft when Δθz > 0
+    const reqRz = task.requiredEeRollDeg ?? 0;
+    if (reqRz > 0) {
+      const totalRad = reqRz * 2 * DEG2RAD;
+      const spiralRadius = 0.052;
+      const spiralLen = Math.min(0.11, 0.045 + (reqRz / 360) * 0.06);
+      const segs = Math.max(24, Math.round((reqRz / 15) * 4));
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs;
+        const ang = (u - 0.5) * totalRad;
+        const y = -spiralLen * 0.5 + u * spiralLen;
+        pts.push(new THREE.Vector3(Math.cos(ang) * spiralRadius, y, Math.sin(ang) * spiralRadius));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const tubeGeo = new THREE.TubeGeometry(curve, segs, 0.0042, 8, false);
+      const tubeMat = new THREE.MeshStandardMaterial({
+        color: "#38bdf8",
+        emissive: "#0ea5e9",
+        emissiveIntensity: 0.9,
+        roughness: 0.25,
+      });
+      const spiralGroup = new THREE.Group();
+      spiralGroup.position.copy(tcpThree).addScaledVector(toolDirThree, -0.02);
+      spiralGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), toolDirThree);
+      spiralGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
+
+      const arrowHeadGeo = new THREE.ConeGeometry(0.011, 0.024, 10);
+      const headMat = new THREE.MeshStandardMaterial({
+        color: "#34d399",
+        emissive: "#10b981",
+        emissiveIntensity: 0.9,
+      });
+      const pEnd = pts[pts.length - 1];
+      const tEnd = curve.getTangent(1).normalize();
+      const headPos = new THREE.Mesh(arrowHeadGeo, headMat);
+      headPos.position.copy(pEnd);
+      headPos.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tEnd);
+      spiralGroup.add(headPos);
+
+      const pStart = pts[0];
+      const tStart = curve.getTangent(0).negate().normalize();
+      const headNeg = new THREE.Mesh(arrowHeadGeo.clone(), headMat);
+      headNeg.position.copy(pStart);
+      headNeg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tStart);
+      spiralGroup.add(headNeg);
+
+      eLayer.add(spiralGroup);
+    }
+
     // Render active click-to-IK marker if set
     if (ikTarget) {
       const mPos = rosToThreeVec(ikTarget);
@@ -710,7 +902,7 @@ export function Viewport3D({
       ring.position.copy(mPos);
       eLayer.add(ring);
     }
-  }, [robot, mount, jointAngles, showEllipsoid, ikTarget, meshVersion]);
+  }, [robot, mount, jointAngles, showEllipsoid, ikTarget, meshVersion, task.approach, task.requiredEeRollDeg]);
 
   // 3. Update Ghost Comparison Candidate Arm
   useEffect(() => {
@@ -787,34 +979,47 @@ export function Viewport3D({
       }
     }
 
-    // Obstacles
+    // Obstacles (clickable & draggable in 3D via TransformControls)
+    obstacleMeshMapRef.current.clear();
+    if (transformControlsRef.current) {
+      transformControlsRef.current.detach();
+    }
     if (showObstacles) {
       for (const obs of task.obstacles) {
         const geo = new THREE.BoxGeometry(obs.size[0], obs.size[2], obs.size[1]);
         const isTable = obs.kind === "table";
+        const isSelected = obs.id === selectedObstacleId;
+        const obsGroup = new THREE.Group();
+        obsGroup.position.copy(rosToThreeVec(obs.center));
+        obsGroup.userData.obstacleId = obs.id;
+
         const mat = new THREE.MeshStandardMaterial({
-          color: isTable ? "#1e293b" : obs.kind === "ceiling" ? "#312e81" : "#7f1d1d",
-          transparent: !isTable,
-          opacity: isTable ? 0.92 : 0.28,
+          color: isSelected ? "#1d4ed8" : isTable ? "#1e293b" : obs.kind === "ceiling" ? "#312e81" : "#7f1d1d",
+          transparent: !isTable || isSelected,
+          opacity: isSelected ? 0.55 : isTable ? 0.92 : 0.3,
           roughness: 0.65,
           metalness: 0.2,
-          depthWrite: isTable,
+          depthWrite: isTable && !isSelected,
         });
         const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.copy(rosToThreeVec(obs.center));
         mesh.receiveShadow = isTable;
-        sLayer.add(mesh);
+        obsGroup.add(mesh);
 
         const edge = new THREE.LineSegments(
           new THREE.EdgesGeometry(geo),
           new THREE.LineBasicMaterial({
-            color: isTable ? "#334155" : "#f87171",
+            color: isSelected ? "#60a5fa" : isTable ? "#334155" : "#f87171",
             transparent: true,
-            opacity: isTable ? 0.6 : 0.7,
+            opacity: isSelected ? 1.0 : isTable ? 0.6 : 0.75,
           })
         );
-        edge.position.copy(mesh.position);
-        sLayer.add(edge);
+        obsGroup.add(edge);
+        sLayer.add(obsGroup);
+        obstacleMeshMapRef.current.set(obs.id, obsGroup);
+
+        if (isSelected && transformControlsRef.current) {
+          transformControlsRef.current.attach(obsGroup);
+        }
       }
     }
 
@@ -845,7 +1050,45 @@ export function Viewport3D({
     }
 
     clickableTargetsRef.current = clickTargets;
-  }, [task, showObstacles, sliceAxis, slicePosition, vizMode]);
+  }, [task, showObstacles, sliceAxis, slicePosition, vizMode, selectedObstacleId]);
+
+  // 4b. Render Pinned Must-Reach 3D Waypoints
+  useEffect(() => {
+    const wpLayer = waypointLayerRef.current;
+    if (!wpLayer) return;
+    while (wpLayer.children.length) {
+      const c = wpLayer.children[0];
+      wpLayer.remove(c);
+      disposeObject3D(c);
+    }
+    for (const wp of waypoints) {
+      const color = wp.feasible ? "#10b981" : wp.reachable ? "#f59e0b" : "#ef4444";
+      const p3 = rosToThreeVec(wp.position);
+      const marker = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.026, 0),
+        new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: 0.75,
+        })
+      );
+      marker.position.copy(p3);
+      wpLayer.add(marker);
+
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.032, 0.04, 24),
+        new THREE.MeshBasicMaterial({
+          color,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.7,
+        })
+      );
+      halo.position.copy(p3);
+      halo.rotation.x = -Math.PI / 2;
+      wpLayer.add(halo);
+    }
+  }, [waypoints]);
 
   // 5. Update 3D Solved Workspace Bubbles / Point Cloud / Voxels / Target Grid
   useEffect(() => {

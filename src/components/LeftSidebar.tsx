@@ -3,15 +3,21 @@
 import React, { useRef, useState } from "react";
 import JSZip from "jszip";
 import {
+  ArrowRight,
+  Box,
   Check,
   ChevronDown,
   ChevronRight,
+  Crosshair,
   Eye,
   FileArchive,
   HelpCircle,
+  MapPin,
+  Move,
   Plus,
   RefreshCw,
   RotateCw,
+  Sliders,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -24,17 +30,18 @@ import type {
   RobotCategory,
   RobotModel,
   SolvedWorkspaceVolume,
-  TargetZone,
   TaskConstraintSpec,
   Vec3,
 } from "@/lib/kinematics";
 import { DEG2RAD, RAD2DEG } from "@/lib/kinematics";
+import type { InteractionMode, PinnedWaypoint } from "./Viewport3D";
 
-export type SidebarTab = "task" | "robots" | "envision";
+export type SidebarStep = "motion" | "scene" | "workspace";
+export type MotionArchetype = "free" | "spin" | "top-down" | "horizontal" | "custom";
 
 interface LeftSidebarProps {
-  activeTab: SidebarTab;
-  onTabChange: (t: SidebarTab) => void;
+  activeStep: SidebarStep;
+  onStepChange: (s: SidebarStep) => void;
   robots: RobotModel[];
   activeRobot: RobotModel;
   onSelectRobot: (r: RobotModel) => void;
@@ -50,20 +57,20 @@ interface LeftSidebarProps {
   bubbleShape: BubbleShape;
   onBubbleShapeChange: (s: BubbleShape) => void;
   onSelectPresetViz?: (viz: "bubbles" | "useful" | "roll") => void;
+  interactionMode: InteractionMode;
+  onInteractionModeChange: (m: InteractionMode) => void;
+  waypoints: PinnedWaypoint[];
+  onPoseToWaypoint: (wp: PinnedWaypoint) => void;
+  onDeleteWaypoint: (id: string) => void;
+  onClearWaypoints: () => void;
+  selectedObstacleId: string | null;
+  onSelectObstacle: (id: string | null) => void;
   candidates: ConfigCandidate[];
   isEnvisioning: boolean;
   ghostCandidateId: string | null;
   onHoverGhost: (candidate: ConfigCandidate | null) => void;
   onApplyCandidate: (candidate: ConfigCandidate) => void;
   onRunEnvision: () => void;
-}
-
-interface TaskTemplate {
-  id: string;
-  label: string;
-  desc: string;
-  build: (robot: RobotModel) => TaskConstraintSpec;
-  preferredViz?: "bubbles" | "useful" | "roll";
 }
 
 const WORKTABLE_OBS = {
@@ -74,136 +81,6 @@ const WORKTABLE_OBS = {
   size: [1.4, 1.2, 0.05] as Vec3,
 };
 
-const TASK_TEMPLATES: TaskTemplate[] = [
-  {
-    id: "ee-roll-270",
-    label: "±270° Tool-Z Spin",
-    desc: "540° continuous Rz(θz) about ẑ_TCP",
-    preferredViz: "bubbles",
-    build: (robot) => ({
-      id: "ee-roll-270",
-      summary: "Continuous ±270° (540° total) axial rotation Rz(θz) about tool0 +Z axis",
-      targetZone: {
-        label: "Continuous Roll Zone",
-        shape: "box",
-        center: [Number(Math.min(0.48, robot.maxReachM * 0.56).toFixed(2)), 0, 0.28],
-        size: [0.44, 0.36, 0.24],
-      },
-      approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
-      obstacles: [],
-      payloadKg: Math.min(1.5, Number((robot.payloadKg * 0.5).toFixed(1))),
-      minManipulability: 0.12,
-      minJointMargin: 0.03,
-      torqueSafetyFactor: 1.15,
-      requiredEeRollDeg: 270,
-    }),
-  },
-  {
-    id: "pick-place",
-    label: "Pick & Place",
-    desc: "Tabletop top-down tray",
-    preferredViz: "useful",
-    build: (robot) => ({
-      id: "pick-place",
-      summary: "Tabletop pick-and-place over worktray with top-down approach",
-      targetZone: {
-        label: "Worktray Zone",
-        shape: "box",
-        center: [Number(Math.min(0.46, robot.maxReachM * 0.56).toFixed(2)), 0, 0.2],
-        size: [0.42, 0.34, 0.16],
-      },
-      approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 35 },
-      obstacles: [WORKTABLE_OBS],
-      payloadKg: Math.min(1.2, Number((robot.payloadKg * 0.5).toFixed(1))),
-      minManipulability: 0.12,
-      minJointMargin: 0.03,
-      torqueSafetyFactor: 1.15,
-      requiredEeRollDeg: 0,
-    }),
-  },
-  {
-    id: "deep-bin",
-    label: "Deep Bin",
-    desc: "Bin rim + strict top-down",
-    preferredViz: "useful",
-    build: (robot) => {
-      const cx = Number(Math.min(0.44, robot.maxReachM * 0.55).toFixed(2));
-      return {
-        id: "deep-bin",
-        summary: "Deep bin picking with front rim keep-out and strict vertical approach",
-        targetZone: {
-          label: "Deep Bin Interior",
-          shape: "box",
-          center: [cx, 0, 0.14],
-          size: [0.36, 0.28, 0.22],
-        },
-        approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 20 },
-        obstacles: [
-          WORKTABLE_OBS,
-          {
-            id: "bin-rim",
-            label: "Bin Front Rim Wall",
-            kind: "fixture",
-            center: [Number((cx - 0.2).toFixed(2)), 0, 0.12],
-            size: [0.03, 0.34, 0.24],
-          },
-        ],
-        payloadKg: Math.min(1.0, Number((robot.payloadKg * 0.4).toFixed(1))),
-        minManipulability: 0.14,
-        minJointMargin: 0.03,
-        torqueSafetyFactor: 1.2,
-        requiredEeRollDeg: 0,
-      };
-    },
-  },
-  {
-    id: "shelf-cnc",
-    label: "Shelf / CNC",
-    desc: "Horizontal +X insertion",
-    preferredViz: "useful",
-    build: (robot) => ({
-      id: "shelf-cnc",
-      summary: "Horizontal shelf or CNC bay insertion along +X",
-      targetZone: {
-        label: "Shelf / Machine Bay",
-        shape: "box",
-        center: [Number(Math.min(0.55, robot.maxReachM * 0.6).toFixed(2)), 0, 0.38],
-        size: [0.32, 0.44, 0.34],
-      },
-      approach: { mode: "horizontal-x", axis: [1, 0, 0], maxTiltDeg: 25 },
-      obstacles: [WORKTABLE_OBS],
-      payloadKg: Math.min(2.0, Number((robot.payloadKg * 0.5).toFixed(1))),
-      minManipulability: 0.14,
-      minJointMargin: 0.03,
-      torqueSafetyFactor: 1.2,
-      requiredEeRollDeg: 0,
-    }),
-  },
-  {
-    id: "full-envelope",
-    label: "Full Envelope",
-    desc: "Open air, any angle",
-    preferredViz: "useful",
-    build: (robot) => ({
-      id: "full-envelope",
-      summary: "Full open-air reachable envelope scan",
-      targetZone: {
-        label: "Full Envelope Probe",
-        shape: "cylinder",
-        center: [Number((robot.maxReachM * 0.45).toFixed(2)), 0, 0.35],
-        size: [Number((robot.maxReachM * 0.9).toFixed(2)), Number((robot.maxReachM * 0.9).toFixed(2)), 0.5],
-      },
-      approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 45 },
-      obstacles: [],
-      payloadKg: 1.0,
-      minManipulability: 0.1,
-      minJointMargin: 0.02,
-      torqueSafetyFactor: 1.1,
-      requiredEeRollDeg: 0,
-    }),
-  },
-];
-
 const SAMPLE_ASCII_STL = `solid link_box
   facet normal 0 0 1
     outer loop
@@ -212,81 +89,11 @@ const SAMPLE_ASCII_STL = `solid link_box
       vertex 0.025 0.025 0.12
     endloop
   endfacet
-  facet normal 0 0 1
-    outer loop
-      vertex -0.025 -0.025 0.12
-      vertex 0.025 0.025 0.12
-      vertex -0.025 0.025 0.12
-    endloop
-  endfacet
   facet normal 0 0 -1
     outer loop
       vertex -0.025 -0.025 0.0
       vertex 0.025 0.025 0.0
       vertex 0.025 -0.025 0.0
-    endloop
-  endfacet
-  facet normal 0 0 -1
-    outer loop
-      vertex -0.025 -0.025 0.0
-      vertex -0.025 0.025 0.0
-      vertex 0.025 0.025 0.0
-    endloop
-  endfacet
-  facet normal 1 0 0
-    outer loop
-      vertex 0.025 -0.025 0.0
-      vertex 0.025 0.025 0.0
-      vertex 0.025 0.025 0.12
-    endloop
-  endfacet
-  facet normal 1 0 0
-    outer loop
-      vertex 0.025 -0.025 0.0
-      vertex 0.025 0.025 0.12
-      vertex 0.025 -0.025 0.12
-    endloop
-  endfacet
-  facet normal -1 0 0
-    outer loop
-      vertex -0.025 -0.025 0.0
-      vertex -0.025 0.025 0.12
-      vertex -0.025 0.025 0.0
-    endloop
-  endfacet
-  facet normal -1 0 0
-    outer loop
-      vertex -0.025 -0.025 0.0
-      vertex -0.025 -0.025 0.12
-      vertex -0.025 0.025 0.12
-    endloop
-  endfacet
-  facet normal 0 1 0
-    outer loop
-      vertex -0.025 0.025 0.0
-      vertex 0.025 0.025 0.12
-      vertex 0.025 0.025 0.0
-    endloop
-  endfacet
-  facet normal 0 1 0
-    outer loop
-      vertex -0.025 0.025 0.0
-      vertex -0.025 0.025 0.12
-      vertex 0.025 0.025 0.12
-    endloop
-  endfacet
-  facet normal 0 -1 0
-    outer loop
-      vertex -0.025 -0.025 0.0
-      vertex 0.025 -0.025 0.0
-      vertex 0.025 -0.025 0.12
-    endloop
-  endfacet
-  facet normal 0 -1 0
-    outer loop
-      vertex -0.025 -0.025 0.0
-      vertex 0.025 -0.025 0.12
-      vertex -0.025 -0.025 0.12
     endloop
   endfacet
 endsolid link_box`;
@@ -295,68 +102,16 @@ async function downloadSampleZip() {
   const zip = new JSZip();
   const urdf = `<?xml version="1.0"?>
 <robot name="sample_4dof_arm">
-  <link name="base_link">
-    <visual>
-      <origin xyz="0 0 0.06" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.06" length="0.12"/></geometry>
-      <material name="dark"><color rgba="0.2 0.22 0.27 1"/></material>
-    </visual>
-    <inertial><mass value="1.5"/></inertial>
-  </link>
-  <joint name="joint_1" type="revolute">
-    <parent link="base_link"/><child link="link_1"/>
-    <origin xyz="0 0 0.12" rpy="0 0 0"/><axis xyz="0 0 1"/>
-    <limit lower="-2.8" upper="2.8" effort="25" velocity="2.5"/>
-  </joint>
-  <link name="link_1">
-    <visual>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
-      <geometry><mesh filename="package://sample_arm/meshes/link_box.stl" scale="1 1 1.6"/></geometry>
-      <material name="silver"><color rgba="0.78 0.82 0.88 1"/></material>
-    </visual>
-    <inertial><origin xyz="0 0 0.1" rpy="0 0 0"/><mass value="0.9"/></inertial>
-  </link>
-  <joint name="joint_2" type="revolute">
-    <parent link="link_1"/><child link="link_2"/>
-    <origin xyz="0 0 0.20" rpy="0 0 0"/><axis xyz="0 1 0"/>
-    <limit lower="-1.9" upper="1.9" effort="25" velocity="2.5"/>
-  </joint>
-  <link name="link_2">
-    <visual>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
-      <geometry><mesh filename="package://sample_arm/meshes/link_box.stl" scale="0.85 0.85 2.0"/></geometry>
-      <material name="accent"><color rgba="0.23 0.51 0.96 1"/></material>
-    </visual>
-    <inertial><origin xyz="0 0 0.12" rpy="0 0 0"/><mass value="0.7"/></inertial>
-  </link>
-  <joint name="joint_3" type="revolute">
-    <parent link="link_2"/><child link="link_3"/>
-    <origin xyz="0 0 0.24" rpy="0 0 0"/><axis xyz="0 1 0"/>
-    <limit lower="-2.2" upper="2.2" effort="15" velocity="3.0"/>
-  </joint>
-  <link name="link_3">
-    <visual>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
-      <geometry><mesh filename="package://sample_arm/meshes/link_box.stl" scale="0.7 0.7 1.6"/></geometry>
-      <material name="silver2"><color rgba="0.85 0.88 0.92 1"/></material>
-    </visual>
-    <inertial><origin xyz="0 0 0.09" rpy="0 0 0"/><mass value="0.5"/></inertial>
-  </link>
-  <joint name="joint_4" type="revolute">
-    <parent link="link_3"/><child link="tool0"/>
-    <origin xyz="0 0 0.19" rpy="0 0 0"/><axis xyz="0 1 0"/>
-    <limit lower="-2.0" upper="2.0" effort="8" velocity="3.5"/>
-  </joint>
-  <link name="tool0">
-    <visual>
-      <origin xyz="0 0 0.02" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.022" length="0.04"/></geometry>
-      <material name="tip"><color rgba="0.96 0.62 0.04 1"/></material>
-    </visual>
-    <inertial><mass value="0.2"/></inertial>
-  </link>
+  <link name="base_link"><visual><origin xyz="0 0 0.06" rpy="0 0 0"/><geometry><cylinder radius="0.06" length="0.12"/></geometry><material name="dark"><color rgba="0.2 0.22 0.27 1"/></material></visual><inertial><mass value="1.5"/></inertial></link>
+  <joint name="joint_1" type="revolute"><parent link="base_link"/><child link="link_1"/><origin xyz="0 0 0.12" rpy="0 0 0"/><axis xyz="0 0 1"/><limit lower="-2.8" upper="2.8" effort="25" velocity="2.5"/></joint>
+  <link name="link_1"><visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="package://sample_arm/meshes/link_box.stl" scale="1 1 1.6"/></geometry><material name="silver"><color rgba="0.78 0.82 0.88 1"/></material></visual><inertial><origin xyz="0 0 0.1" rpy="0 0 0"/><mass value="0.9"/></inertial></link>
+  <joint name="joint_2" type="revolute"><parent link="link_1"/><child link="link_2"/><origin xyz="0 0 0.20" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1.9" upper="1.9" effort="25" velocity="2.5"/></joint>
+  <link name="link_2"><visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="package://sample_arm/meshes/link_box.stl" scale="0.85 0.85 2.0"/></geometry><material name="accent"><color rgba="0.23 0.51 0.96 1"/></material></visual><inertial><origin xyz="0 0 0.12" rpy="0 0 0"/><mass value="0.7"/></inertial></link>
+  <joint name="joint_3" type="revolute"><parent link="link_2"/><child link="link_3"/><origin xyz="0 0 0.24" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-2.2" upper="2.2" effort="15" velocity="3.0"/></joint>
+  <link name="link_3"><visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="package://sample_arm/meshes/link_box.stl" scale="0.7 0.7 1.6"/></geometry><material name="silver2"><color rgba="0.85 0.88 0.92 1"/></material></visual><inertial><origin xyz="0 0 0.09" rpy="0 0 0"/><mass value="0.5"/></inertial></link>
+  <joint name="joint_4" type="revolute"><parent link="link_3"/><child link="tool0"/><origin xyz="0 0 0.19" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-2.0" upper="2.0" effort="8" velocity="3.5"/></joint>
+  <link name="tool0"><visual><origin xyz="0 0 0.02" rpy="0 0 0"/><geometry><cylinder radius="0.022" length="0.04"/></geometry><material name="tip"><color rgba="0.96 0.62 0.04 1"/></material></visual><inertial><mass value="0.2"/></inertial></link>
 </robot>`;
-
   zip.file("urdf/sample_4dof_arm.urdf", urdf);
   zip.file("meshes/link_box.stl", SAMPLE_ASCII_STL);
   const blob = await zip.generateAsync({ type: "blob" });
@@ -368,9 +123,18 @@ async function downloadSampleZip() {
   URL.revokeObjectURL(url);
 }
 
+function inferArchetype(task: TaskConstraintSpec): MotionArchetype {
+  const rz = task.requiredEeRollDeg ?? 0;
+  if (rz > 0 && task.approach.mode === "any") return "spin";
+  if (rz === 0 && task.approach.mode === "any") return "free";
+  if (rz === 0 && task.approach.mode === "top-down") return "top-down";
+  if (rz === 0 && task.approach.mode === "horizontal-x") return "horizontal";
+  return "custom";
+}
+
 export function LeftSidebar({
-  activeTab,
-  onTabChange,
+  activeStep,
+  onStepChange,
   robots,
   activeRobot,
   onSelectRobot,
@@ -386,6 +150,14 @@ export function LeftSidebar({
   bubbleShape,
   onBubbleShapeChange,
   onSelectPresetViz,
+  interactionMode,
+  onInteractionModeChange,
+  waypoints,
+  onPoseToWaypoint,
+  onDeleteWaypoint,
+  onClearWaypoints,
+  selectedObstacleId,
+  onSelectObstacle,
   candidates,
   isEnvisioning,
   ghostCandidateId,
@@ -393,63 +165,49 @@ export function LeftSidebar({
   onApplyCandidate,
   onRunEnvision,
 }: LeftSidebarProps) {
+  const [showArmPicker, setShowArmPicker] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<"all" | RobotCategory>("all");
-  const [envisionFilter, setEnvisionFilter] = useState<"all" | "current-arm" | "other-arms">("all");
   const [showZipHelp, setShowZipHelp] = useState(false);
-  const [showManualTarget, setShowManualTarget] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [showMathDetails, setShowMathDetails] = useState(false);
+  const [envisionFilter, setEnvisionFilter] = useState<"all" | "current-arm" | "other-arms">("all");
+  const [manualArchetype, setManualArchetype] = useState<MotionArchetype | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const applyMountPreset = (type: MountType) => {
-    const presets: Record<MountType, MountConfig> = {
-      tabletop: {
-        ...mount,
-        type: "tabletop",
-        label: "Tabletop",
-        basePosition: [0, 0, 0],
-        baseRpy: [0, 0, 0],
-      },
-      pedestal: {
-        ...mount,
-        type: "pedestal",
-        label: "Pedestal (+25cm)",
-        basePosition: [0, 0, 0.25],
-        baseRpy: [0, 0, 0],
-      },
-      ceiling: {
-        ...mount,
-        type: "ceiling",
-        label: "Ceiling Inverted",
-        basePosition: [task.targetZone.center[0] * 0.5, 0, 0.82],
-        baseRpy: [Math.PI, 0, 0],
-      },
-      wall: {
-        ...mount,
-        type: "wall",
-        label: "Wall Mount",
-        basePosition: [-0.08, 0, 0.42],
-        baseRpy: [0, 90 * DEG2RAD, 0],
-      },
-      tilted: {
-        ...mount,
-        type: "tilted",
-        label: "35° Tilted",
-        basePosition: [0, 0, 0.18],
-        baseRpy: [0, 35 * DEG2RAD, 0],
-      },
-    };
-    onMountChange(presets[type]);
+  const archetype = manualArchetype ?? inferArchetype(task);
+  const requiredRzDeg = task.requiredEeRollDeg ?? 0;
+
+  const selectArchetype = (a: MotionArchetype) => {
+    setManualArchetype(a);
+    if (a === "free") {
+      onTaskChange({
+        ...task,
+        approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
+        requiredEeRollDeg: 0,
+      });
+    } else if (a === "spin") {
+      onTaskChange({
+        ...task,
+        approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
+        requiredEeRollDeg: requiredRzDeg > 0 ? requiredRzDeg : 270,
+      });
+      onSelectPresetViz?.("bubbles");
+    } else if (a === "top-down") {
+      onTaskChange({
+        ...task,
+        approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 30 },
+        requiredEeRollDeg: 0,
+      });
+      onSelectPresetViz?.("bubbles");
+    } else if (a === "horizontal") {
+      onTaskChange({
+        ...task,
+        approach: { mode: "horizontal-x", axis: [1, 0, 0], maxTiltDeg: 25 },
+        requiredEeRollDeg: 0,
+      });
+      onSelectPresetViz?.("bubbles");
+    }
   };
-
-  const filteredRobots = robots.filter(
-    (r) => categoryFilter === "all" || r.category === categoryFilter
-  );
-
-  const filteredCandidates = candidates.filter((c) => {
-    if (envisionFilter === "current-arm") return c.isCurrentArm;
-    if (envisionFilter === "other-arms") return !c.isCurrentArm;
-    return true;
-  });
 
   const setApproachMode = (mode: ApproachMode) => {
     const axes: Record<ApproachMode, Vec3> = {
@@ -466,65 +224,792 @@ export function LeftSidebar({
     });
   };
 
-  const requiredRollDeg = task.requiredEeRollDeg ?? 0;
+  const applyMountPreset = (type: MountType) => {
+    const presets: Record<MountType, MountConfig> = {
+      tabletop: { ...mount, type: "tabletop", label: "Tabletop", basePosition: [0, 0, 0], baseRpy: [0, 0, 0] },
+      pedestal: { ...mount, type: "pedestal", label: "Pedestal (+25cm)", basePosition: [0, 0, 0.25], baseRpy: [0, 0, 0] },
+      ceiling: { ...mount, type: "ceiling", label: "Ceiling Inverted", basePosition: [0.25, 0, 0.85], baseRpy: [Math.PI, 0, 0] },
+      wall: { ...mount, type: "wall", label: "Wall Mount", basePosition: [-0.08, 0, 0.42], baseRpy: [0, 90 * DEG2RAD, 0] },
+      tilted: { ...mount, type: "tilted", label: "35° Tilted", basePosition: [0, 0, 0.18], baseRpy: [0, 35 * DEG2RAD, 0] },
+    };
+    onMountChange(presets[type]);
+  };
+
+  const filteredRobots = robots.filter(
+    (r) => categoryFilter === "all" || r.category === categoryFilter
+  );
+
+  const filteredCandidates = candidates.filter((c) => {
+    if (envisionFilter === "current-arm") return c.isCurrentArm;
+    if (envisionFilter === "other-arms") return !c.isCurrentArm;
+    return true;
+  });
+
   const lastJoint = activeRobot.activeJoints[activeRobot.activeJoints.length - 1];
   const flangeLimitText =
     activeRobot.dof < 5
-      ? `${activeRobot.dof}-DOF arm has no independent wrist roll`
+      ? `${activeRobot.dof}-DOF arm (no independent tool-Z spin)`
       : lastJoint?.type === "continuous"
       ? `${lastJoint.name}: continuous (±360°+)`
       : lastJoint
       ? `${lastJoint.name}: ${Math.round(lastJoint.limit.lower * RAD2DEG)}°..+${Math.round(lastJoint.limit.upper * RAD2DEG)}°`
       : "";
 
+  const feasibleWpCount = waypoints.filter((w) => w.feasible).length;
+
   return (
-    <aside className="flex h-full w-[368px] shrink-0 flex-col border-r border-[#252830] bg-[#13151a] text-xs">
-      {/* Clean CAD Segmented Inspector Tabs */}
-      <div className="grid grid-cols-3 border-b border-[#252830] bg-[#101216] p-1">
+    <aside className="flex h-full w-[364px] shrink-0 flex-col border-r border-[#252830] bg-[#13151a] text-xs">
+      {/* 3-Step Visual Workflow Stepper */}
+      <div className="grid grid-cols-3 border-b border-[#252830] bg-[#101216] p-1 gap-1">
         {(
           [
-            { id: "task", label: "Task" },
-            { id: "robots", label: "Robot & URDF" },
-            { id: "envision", label: "Optimize" },
+            { id: "motion", num: "1", label: "Arm & Motion" },
+            { id: "scene", num: "2", label: "Scene" },
+            { id: "workspace", num: "3", label: "Workspace" },
           ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => onTabChange(tab.id)}
-            className={`rounded-sm py-1.5 text-[11px] font-medium transition ${
-              activeTab === tab.id
-                ? "bg-[#222630] text-white"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+        ).map((st) => {
+          const active = activeStep === st.id;
+          return (
+            <button
+              key={st.id}
+              onClick={() => onStepChange(st.id)}
+              className={`flex items-center justify-center gap-1.5 rounded-sm py-1.5 text-[11px] font-medium transition ${
+                active
+                  ? "bg-[#222630] text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <span
+                className={`flex h-4 w-4 items-center justify-center rounded-full font-mono text-[9px] ${
+                  active
+                    ? "bg-blue-500 text-white"
+                    : "bg-[#1c2028] text-zinc-400"
+                }`}
+              >
+                {st.num}
+              </span>
+              <span>{st.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* ==================== TAB 1: STRUCTURED CAD TASK & VOLUME SOLVER ==================== */}
-      {activeTab === "task" && (
+      {/* ==================== STEP 1: ARM & TOOL MOTION ==================== */}
+      {activeStep === "motion" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
-          {/* Section 0: Feasible Task-Space Volume (Iso-Reachability ρ(p) + Envelope Geometry) */}
-          <div className="p-3 space-y-2.5 bg-[#151820]">
+          {/* Active Arm Card + Collapsible Switcher / URDF Import */}
+          <div className="p-3 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span
-                className="text-[11px] font-semibold text-zinc-100"
-                title="Solved 3D task-space volume V(ρ) where local SE(3) pose feasibility density ρ(p) ≥ threshold"
+              <span className="text-[11px] font-semibold text-zinc-200">Robot Arm</span>
+              <button
+                onClick={() => setShowArmPicker((v) => !v)}
+                className="flex items-center gap-1 text-[10px] font-medium text-blue-400 hover:text-blue-300"
               >
-                Feasible Task-Space Volume
-              </span>
-              <span className="font-mono text-xs font-semibold text-emerald-400 tabular">
-                {solvedVolume ? `${solvedVolume.shapes[bubbleShape].volumeLiters} L` : "—"}
+                {showArmPicker ? "Done" : "Change / Upload URDF"}
+                {showArmPicker ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between rounded border border-[#272b34] bg-[#101216] px-2.5 py-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: activeRobot.accentColor }}
+                  />
+                  <span className="truncate font-medium text-zinc-100">{activeRobot.name}</span>
+                </div>
+                <div className="mt-0.5 pl-4.5 font-mono text-[10px] text-zinc-400">
+                  {activeRobot.dof} DOF · {(activeRobot.maxReachM * 1000).toFixed(0)} mm · {activeRobot.payloadKg} kg
+                </div>
+              </div>
+              <span className="rounded bg-[#1a1e26] px-1.5 py-0.5 text-[9px] uppercase text-zinc-400">
+                {activeRobot.category}
               </span>
             </div>
 
-            {/* 0-100% Iso-Reachability Density Slider */}
-            <div className="space-y-1.5 rounded border border-[#272b34] bg-[#101216] p-2.5">
-              <div className="flex items-center justify-between font-mono text-[10px]">
-                <span className="text-zinc-300">Reachability Density ρ(p)</span>
-                <span className="font-semibold text-sky-300 tabular">
-                  ≥ {minReachabilityPct}% SE(3) poses
+            {showArmPicker && (
+              <div className="space-y-2.5 pt-1">
+                {/* URDF / ZIP Import */}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".urdf,.xml,.zip"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUploadFile(file);
+                    e.target.value = "";
+                  }}
+                />
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingFile(true);
+                  }}
+                  onDragLeave={() => setIsDraggingFile(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingFile(false);
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) onUploadFile(file);
+                  }}
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`cursor-pointer rounded border border-dashed p-2.5 text-center transition ${
+                    isDraggingFile
+                      ? "border-blue-500 bg-blue-500/10"
+                      : "border-[#323846] bg-[#101216] hover:border-zinc-500"
+                  }`}
+                >
+                  <div className="flex items-center justify-center gap-1.5 text-[11px] text-zinc-200">
+                    <Upload className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Upload .URDF or .ZIP bundle</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setShowZipHelp((v) => !v)}
+                    className="flex items-center gap-1 text-zinc-400 hover:text-zinc-200"
+                  >
+                    <HelpCircle className="h-3 w-3" />
+                    .ZIP layout
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadSampleZip()}
+                    className="flex items-center gap-1 text-blue-400 hover:text-blue-300"
+                  >
+                    <FileArchive className="h-3 w-3" />
+                    Sample .ZIP
+                  </button>
+                </div>
+
+                {showZipHelp && (
+                  <pre className="rounded border border-[#272b34] bg-[#0e1014] p-2 font-mono text-[10px] leading-snug text-zinc-300">{`my_robot.zip
+├── urdf/my_robot.urdf
+└── meshes/*.stl|.obj|.dae`}</pre>
+                )}
+
+                {uploadError && (
+                  <div className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-[10px] text-red-300">
+                    {uploadError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    Library ({robots.length})
+                  </span>
+                  <div className="flex gap-1">
+                    {(
+                      [
+                        { id: "all", label: "All" },
+                        { id: "medical", label: "Med" },
+                        { id: "industrial", label: "Ind" },
+                        { id: "hobbyist", label: "Hobby" },
+                      ] as const
+                    ).map((cat) => (
+                      <button
+                        key={cat.id}
+                        onClick={() => setCategoryFilter(cat.id)}
+                        className={`rounded-sm px-1.5 py-0.5 text-[10px] ${
+                          categoryFilter === cat.id
+                            ? "bg-[#252a35] text-white"
+                            : "text-zinc-500 hover:text-zinc-300"
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="max-h-48 overflow-y-auto divide-y divide-[#20232c] rounded border border-[#252830] bg-[#101216]">
+                  {filteredRobots.map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => {
+                        onSelectRobot(r);
+                        setShowArmPicker(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left transition ${
+                        r.id === activeRobot.id
+                          ? "bg-blue-500/15 text-white"
+                          : "hover:bg-[#171a21] text-zinc-300"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: r.accentColor }}
+                        />
+                        <span className="truncate text-[11px]">{r.name}</span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                        {r.dof}D · {(r.maxReachM * 1000).toFixed(0)}mm
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Visual Motion Archetype Selector — Shows ONLY relevant 3D gizmos & controls */}
+          <div className="p-3 space-y-2.5">
+            <div>
+              <div className="text-[11px] font-semibold text-zinc-200">
+                What is your end-effector doing?
+              </div>
+              <div className="text-[10px] text-zinc-500">
+                Constraint gizmos appear directly on the tool in 3D
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  {
+                    id: "spin",
+                    title: "Axial Spin / Probe",
+                    sub: "Continuous tool-Z rotation (e.g. ±270°)",
+                  },
+                  {
+                    id: "top-down",
+                    title: "Top-Down Pick",
+                    sub: "Vertical cone (-Z approach)",
+                  },
+                  {
+                    id: "horizontal",
+                    title: "Side / Shelf Insert",
+                    sub: "Horizontal cone (+X entry)",
+                  },
+                  {
+                    id: "free",
+                    title: "Free Reach",
+                    sub: "Position only, any orientation",
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => selectArchetype(item.id)}
+                  className={`rounded border p-2 text-left transition ${
+                    archetype === item.id
+                      ? "border-blue-500 bg-blue-500/15 text-white"
+                      : "border-[#272b34] bg-[#101216] text-zinc-200 hover:border-zinc-500"
+                  }`}
+                >
+                  <div className="text-[11px] font-medium">{item.title}</div>
+                  <div className="mt-0.5 text-[9px] leading-snug text-zinc-400">{item.sub}</div>
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => selectArchetype("custom")}
+              className={`w-full rounded border px-2.5 py-1.5 text-left text-[10px] transition ${
+                archetype === "custom"
+                  ? "border-blue-500 bg-blue-500/15 text-blue-200"
+                  : "border-[#252830] bg-[#101216] text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Custom SE(3) Orientation — combine approach cone + continuous tool-Z spin
+            </button>
+
+            {/* Conditional Controls — ONLY what's needed for the chosen motion! */}
+            {(archetype === "spin" || archetype === "custom") && (
+              <div className="space-y-2 rounded border border-sky-500/30 bg-[#101216] p-2.5">
+                <div className="flex items-center justify-between font-mono text-[10px]">
+                  <span
+                    className="flex items-center gap-1.5 text-sky-300"
+                    title="Continuous uninterrupted rotation Rz(θz) about the tool0 +Z axis with TCP position & axis fixed"
+                  >
+                    <RotateCw className="h-3 w-3" />
+                    Tool-Z Spin (Δθz)
+                  </span>
+                  <span className="font-semibold text-emerald-400">
+                    {requiredRzDeg === 0
+                      ? "Free"
+                      : `±${requiredRzDeg}° (${(requiredRzDeg / 180).toFixed(1)} turns)`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-5 gap-1">
+                  {[0, 90, 180, 270, 360].map((deg) => (
+                    <button
+                      key={deg}
+                      onClick={() => {
+                        onTaskChange({ ...task, requiredEeRollDeg: deg });
+                        onSelectPresetViz?.("bubbles");
+                      }}
+                      className={`rounded border py-1 font-mono text-[10px] transition ${
+                        requiredRzDeg === deg
+                          ? "border-emerald-500 bg-emerald-500/15 font-semibold text-emerald-300"
+                          : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {deg === 0 ? "Off" : `±${deg}°`}
+                    </button>
+                  ))}
+                </div>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  step={15}
+                  value={requiredRzDeg}
+                  onChange={(e) =>
+                    onTaskChange({ ...task, requiredEeRollDeg: Number(e.target.value) })
+                  }
+                  className="w-full"
+                />
+
+                <div className="text-[10px] leading-snug text-zinc-500">
+                  Shown as the <span className="text-sky-400">cyan spiral</span> around the tool shaft in 3D.{" "}
+                  {flangeLimitText && <span className="font-mono text-zinc-400">{flangeLimitText}</span>}
+                </div>
+              </div>
+            )}
+
+            {(archetype === "top-down" || archetype === "horizontal" || archetype === "custom") && (
+              <div className="space-y-2 rounded border border-amber-500/30 bg-[#101216] p-2.5">
+                {archetype === "custom" && (
+                  <div className="grid grid-cols-5 gap-1">
+                    {(
+                      [
+                        { id: "any", label: "Free" },
+                        { id: "top-down", label: "-Z" },
+                        { id: "horizontal-x", label: "+X" },
+                        { id: "horizontal-y", label: "+Y" },
+                        { id: "bottom-up", label: "+Z" },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => setApproachMode(m.id)}
+                        className={`rounded border py-1 font-mono text-[10px] transition ${
+                          task.approach.mode === m.id
+                            ? "border-amber-500 bg-amber-500/15 text-amber-200"
+                            : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {task.approach.mode !== "any" && (
+                  <>
+                    <div className="flex justify-between font-mono text-[10px]">
+                      <span
+                        className="text-amber-300"
+                        title="Maximum allowed angle ∠(ẑ_TCP, â_d) between the tool axis and desired approach vector"
+                      >
+                        Allowed Approach Cone
+                      </span>
+                      <span className="text-zinc-200 tabular">±{task.approach.maxTiltDeg}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={80}
+                      step={5}
+                      value={task.approach.maxTiltDeg}
+                      onChange={(e) =>
+                        onTaskChange({
+                          ...task,
+                          approach: { ...task.approach, maxTiltDeg: Number(e.target.value) },
+                        })
+                      }
+                      className="w-full"
+                    />
+                    <div className="text-[10px] text-zinc-500">
+                      Shown as the <span className="text-amber-400">amber cone</span> at the gripper tip in 3D.
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Tool Payload & Length */}
+          <div className="p-3 space-y-2.5">
+            <span className="block text-[11px] font-semibold text-zinc-200">
+              End-Effector Tool
+            </span>
+            <div className="grid grid-cols-2 gap-3">
+              <label
+                className="space-y-1"
+                title="Combined tool + object mass used for static gravity torque check τ_g = -Jv^T f_g"
+              >
+                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                  <span>Payload</span>
+                  <span className="text-zinc-200 tabular">{task.payloadKg.toFixed(1)} kg</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={15}
+                  step={0.2}
+                  value={task.payloadKg}
+                  onChange={(e) =>
+                    onTaskChange({ ...task, payloadKg: Number(e.target.value) })
+                  }
+                  className="w-full"
+                />
+              </label>
+
+              <label
+                className="space-y-1"
+                title="Axial offset along tool0 +Z from mounting flange to TCP"
+              >
+                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                  <span>Tool Length</span>
+                  <span className="text-zinc-200 tabular">
+                    {(mount.tcpOffset[2] * 1000).toFixed(0)} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.25}
+                  step={0.01}
+                  value={mount.tcpOffset[2]}
+                  onChange={(e) =>
+                    onMountChange({
+                      ...mount,
+                      tcpOffset: [mount.tcpOffset[0], mount.tcpOffset[1], Number(e.target.value)],
+                    })
+                  }
+                  className="w-full"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Next Step CTA */}
+          <div className="mt-auto p-3">
+            <button
+              onClick={() => onStepChange("scene")}
+              className="flex w-full items-center justify-center gap-1.5 rounded bg-blue-600 py-2 text-[11px] font-medium text-white transition hover:bg-blue-500"
+            >
+              <span>Next: Place Scene &amp; Waypoints</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== STEP 2: SCENE (OBSTACLES, MOUNT & 3D WAYPOINTS) ==================== */}
+      {activeStep === "scene" && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
+          {/* Draggable 3D Obstacles */}
+          <div className="p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-zinc-200">
+                  Scene Obstacles ({task.obstacles.length})
+                </div>
+                <div className="text-[10px] text-zinc-500">
+                  Click any obstacle in 3D or below to drag it
+                </div>
+              </div>
+              {task.obstacles.length > 0 && (
+                <button
+                  onClick={() => {
+                    onSelectObstacle(null);
+                    onTaskChange({ ...task, obstacles: [] });
+                  }}
+                  className="text-[10px] text-zinc-500 hover:text-red-400"
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                onClick={() => {
+                  const id = "worktable";
+                  onTaskChange({
+                    ...task,
+                    obstacles: [...task.obstacles.filter((o) => o.id !== id), WORKTABLE_OBS],
+                  });
+                  onSelectObstacle(id);
+                }}
+                className="flex items-center justify-center gap-1 rounded border border-[#2d323e] bg-[#181b22] py-1.5 text-[10px] text-zinc-200 hover:border-zinc-500"
+              >
+                <Plus className="h-3 w-3" /> Workbench
+              </button>
+              <button
+                onClick={() => {
+                  const id = `wall-${Date.now()}`;
+                  onTaskChange({
+                    ...task,
+                    obstacles: [
+                      ...task.obstacles,
+                      { id, label: "Rear Wall", kind: "wall", center: [-0.28, 0, 0.5], size: [0.06, 1.4, 1.1] },
+                    ],
+                  });
+                  onSelectObstacle(id);
+                }}
+                className="flex items-center justify-center gap-1 rounded border border-[#2d323e] bg-[#181b22] py-1.5 text-[10px] text-zinc-200 hover:border-zinc-500"
+              >
+                <Plus className="h-3 w-3" /> Rear Wall
+              </button>
+              <button
+                onClick={() => {
+                  const id = `guard-${Date.now()}`;
+                  onTaskChange({
+                    ...task,
+                    obstacles: [
+                      ...task.obstacles,
+                      { id, label: "Side Guard", kind: "wall", center: [0.35, 0.34, 0.28], size: [0.65, 0.04, 0.56] },
+                    ],
+                  });
+                  onSelectObstacle(id);
+                }}
+                className="flex items-center justify-center gap-1 rounded border border-[#2d323e] bg-[#181b22] py-1.5 text-[10px] text-zinc-200 hover:border-zinc-500"
+              >
+                <Plus className="h-3 w-3" /> Side Guard
+              </button>
+              <button
+                onClick={() => {
+                  const id = `hood-${Date.now()}`;
+                  onTaskChange({
+                    ...task,
+                    obstacles: [
+                      ...task.obstacles,
+                      { id, label: "Overhead Hood", kind: "ceiling", center: [0.35, 0, 0.85], size: [1.1, 1.0, 0.05] },
+                    ],
+                  });
+                  onSelectObstacle(id);
+                }}
+                className="flex items-center justify-center gap-1 rounded border border-[#2d323e] bg-[#181b22] py-1.5 text-[10px] text-zinc-200 hover:border-zinc-500"
+              >
+                <Plus className="h-3 w-3" /> Overhead Hood
+              </button>
+            </div>
+
+            {task.obstacles.length > 0 && (
+              <div className="space-y-1">
+                {task.obstacles.map((obs) => {
+                  const selected = obs.id === selectedObstacleId;
+                  return (
+                    <div
+                      key={obs.id}
+                      onClick={() => onSelectObstacle(selected ? null : obs.id)}
+                      className={`flex cursor-pointer items-center justify-between rounded border px-2.5 py-1.5 text-[11px] transition ${
+                        selected
+                          ? "border-blue-500 bg-blue-500/15 text-white"
+                          : "border-[#252830] bg-[#101216] text-zinc-300 hover:border-zinc-600"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Move className={`h-3 w-3 shrink-0 ${selected ? "text-blue-400" : "text-zinc-500"}`} />
+                        <span className="truncate">{obs.label}</span>
+                        <span className="font-mono text-[9px] text-zinc-500">
+                          ({obs.center[0].toFixed(2)}, {obs.center[1].toFixed(2)}, {obs.center[2].toFixed(2)})
+                        </span>
+                      </div>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (selected) onSelectObstacle(null);
+                          onTaskChange({
+                            ...task,
+                            obstacles: task.obstacles.filter((o) => o.id !== obs.id),
+                          });
+                        }}
+                        className="text-zinc-500 hover:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+                {selectedObstacleId && (
+                  <div className="text-[10px] text-blue-300">
+                    Drag the RGB arrows in 3D to move the selected obstacle.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Must-Reach 3D Waypoints */}
+          <div className="p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-zinc-200">
+                  Must-Reach 3D Waypoints ({waypoints.length})
+                </div>
+                <div className="text-[10px] text-zinc-500">
+                  Pin key points in 3D to test exact pose feasibility
+                </div>
+              </div>
+              {waypoints.length > 0 && (
+                <button
+                  onClick={onClearWaypoints}
+                  className="text-[10px] text-zinc-500 hover:text-red-400"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <button
+              onClick={() =>
+                onInteractionModeChange(interactionMode === "waypoint" ? "ik" : "waypoint")
+              }
+              className={`flex w-full items-center justify-center gap-1.5 rounded border py-1.5 text-[11px] font-medium transition ${
+                interactionMode === "waypoint"
+                  ? "border-emerald-500 bg-emerald-500/20 text-emerald-200"
+                  : "border-[#2d323e] bg-[#181b22] text-zinc-200 hover:border-zinc-500"
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              {interactionMode === "waypoint"
+                ? "Click anywhere in 3D to pin a waypoint (Active)"
+                : "Pin Waypoints in 3D"}
+            </button>
+
+            {waypoints.length > 0 && (
+              <div className="space-y-1">
+                <div className="font-mono text-[10px] text-zinc-400">
+                  Feasible: <span className="text-emerald-400">{feasibleWpCount}/{waypoints.length}</span>
+                </div>
+                {waypoints.map((wp) => (
+                  <div
+                    key={wp.id}
+                    onClick={() => onPoseToWaypoint(wp)}
+                    className="flex cursor-pointer items-center justify-between rounded border border-[#252830] bg-[#101216] px-2.5 py-1.5 hover:border-zinc-600"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            wp.feasible ? "bg-emerald-500" : wp.reachable ? "bg-amber-400" : "bg-red-500"
+                          }`}
+                        />
+                        <span className="font-medium text-zinc-200">{wp.label}</span>
+                        <span className="font-mono text-[9px] text-zinc-500">
+                          [{wp.position.map((v) => v.toFixed(2)).join(", ")}]
+                        </span>
+                      </div>
+                      {wp.reason && (
+                        <div className="mt-0.5 pl-3.5 text-[9px] text-amber-300/90">{wp.reason}</div>
+                      )}
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteWaypoint(wp.id);
+                      }}
+                      className="text-zinc-500 hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Robot Base Mount */}
+          <div className="p-3 space-y-2.5">
+            <span className="block text-[11px] font-semibold text-zinc-200">
+              Robot Base Mount
+            </span>
+            <div className="grid grid-cols-5 gap-1">
+              {(["tabletop", "pedestal", "ceiling", "wall", "tilted"] as MountType[]).map((mt) => (
+                <button
+                  key={mt}
+                  onClick={() => applyMountPreset(mt)}
+                  className={`rounded border py-1 text-[10px] font-medium capitalize transition ${
+                    mount.type === mt
+                      ? "border-blue-500 bg-blue-500/15 text-blue-200"
+                      : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {mt === "tabletop" ? "Table" : mt}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(["X", "Y", "Z"] as const).map((axis, idx) => (
+                <label key={axis} className="space-y-1">
+                  <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                    <span>Base {axis}</span>
+                    <span className="text-zinc-200 tabular">{mount.basePosition[idx].toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={idx === 2 ? 0 : -0.6}
+                    max={idx === 2 ? 1.1 : 0.6}
+                    step={0.02}
+                    value={mount.basePosition[idx]}
+                    onChange={(e) => {
+                      const pos: Vec3 = [...mount.basePosition];
+                      pos[idx] = Number(e.target.value);
+                      onMountChange({ ...mount, basePosition: pos });
+                    }}
+                    className="w-full"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-auto p-3">
+            <button
+              onClick={() => {
+                onInteractionModeChange("ik");
+                onSelectObstacle(null);
+                onStepChange("workspace");
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded bg-blue-600 py-2 text-[11px] font-medium text-white transition hover:bg-blue-500"
+            >
+              <span>Next: Inspect Solved Workspace</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== STEP 3: SOLVED WORKSPACE & OPTIMIZER ==================== */}
+      {activeStep === "workspace" && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
+          {/* Hero Feasible Volume Card */}
+          <div className="p-3 space-y-2.5 bg-[#151820]">
+            <div className="flex items-baseline justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-zinc-100">
+                  Solved Feasible Workspace
+                </div>
+                <div className="text-[10px] text-zinc-500">
+                  {solvedVolume ? solvedVolume.shapes[bubbleShape].dimensionsLabel : "Computing..."}
+                </div>
+              </div>
+              <div className="font-mono text-lg font-semibold text-emerald-400 tabular">
+                {solvedVolume ? `${solvedVolume.shapes[bubbleShape].volumeLiters} L` : "—"}
+              </div>
+            </div>
+
+            {/* Single Clean Reliability Slider (0-100%) */}
+            <div
+              className="space-y-1.5 rounded border border-[#272b34] bg-[#101216] p-2.5"
+              title="Iso-reachability density ρ(p): minimum percentage of local SE(3) task poses that must pass all constraints"
+            >
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-zinc-300">Reliability Threshold</span>
+                <span className="font-mono font-semibold text-sky-300 tabular">
+                  ≥ {minReachabilityPct}% feasible
                 </span>
               </div>
 
@@ -541,78 +1026,53 @@ export function LeftSidebar({
                 className="w-full"
               />
 
-              <div className="grid grid-cols-5 gap-1">
-                {[0, 50, 80, 95, 100].map((pct) => (
-                  <button
-                    key={pct}
-                    onClick={() => {
-                      onMinReachabilityChange(pct);
-                      onSelectPresetViz?.("bubbles");
-                    }}
-                    className={`rounded border py-0.5 font-mono text-[10px] transition ${
-                      minReachabilityPct === pct
-                        ? "border-sky-500 bg-sky-500/15 font-semibold text-sky-200"
-                        : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {pct}%
-                  </button>
-                ))}
+              <div className="flex justify-between text-[9px] text-zinc-500">
+                <span>Loose (0%)</span>
+                <span>Balanced (50%)</span>
+                <span>Core (80%)</span>
+                <span>Guaranteed (100%)</span>
               </div>
 
-              {/* Volume vs Reachability 0-100% Curve */}
+              {/* Volume vs Reliability Sparkline */}
               {solvedVolume && solvedVolume.volumeCurve.length > 0 && (() => {
                 const maxV = Math.max(1, ...solvedVolume.volumeCurve.map((c) => c.volumeLiters));
                 return (
-                  <div className="pt-1.5">
-                    <div className="mb-1 flex justify-between text-[9px] text-zinc-500">
-                      <span>Volume V(ρ) vs. Density ρ (0–100%)</span>
-                      <span className="font-mono">max {maxV} L</span>
-                    </div>
-                    <div className="grid grid-cols-7 items-end gap-1 h-9">
-                      {solvedVolume.volumeCurve.map((pt) => {
-                        const hPct = Math.max(6, Math.round((pt.volumeLiters / maxV) * 100));
-                        const active = Math.abs(pt.thresholdPct - minReachabilityPct) <= 5;
-                        return (
-                          <button
-                            key={pt.thresholdPct}
-                            onClick={() => {
-                              onMinReachabilityChange(pt.thresholdPct);
-                              onSelectPresetViz?.("bubbles");
-                            }}
-                            title={`ρ(p) ≥ ${pt.thresholdPct}% → ${pt.volumeLiters} L`}
-                            className="flex h-full flex-col items-center justify-end gap-0.5"
-                          >
-                            <div
-                              style={{ height: `${hPct}%` }}
-                              className={`w-full rounded-t-xs transition ${
-                                active ? "bg-emerald-400" : "bg-sky-500/45 hover:bg-sky-400/70"
-                              }`}
-                            />
-                            <span className="font-mono text-[8px] text-zinc-500">
-                              {pt.thresholdPct}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="pt-1.5 grid grid-cols-7 items-end gap-1 h-9">
+                    {solvedVolume.volumeCurve.map((pt) => {
+                      const hPct = Math.max(8, Math.round((pt.volumeLiters / maxV) * 100));
+                      const active = Math.abs(pt.thresholdPct - minReachabilityPct) <= 5;
+                      return (
+                        <button
+                          key={pt.thresholdPct}
+                          onClick={() => {
+                            onMinReachabilityChange(pt.thresholdPct);
+                            onSelectPresetViz?.("bubbles");
+                          }}
+                          title={`ρ(p) ≥ ${pt.thresholdPct}% → ${pt.volumeLiters} L`}
+                          className="flex h-full flex-col items-center justify-end gap-0.5"
+                        >
+                          <div
+                            style={{ height: `${hPct}%` }}
+                            className={`w-full rounded-t-xs transition ${
+                              active ? "bg-emerald-400" : "bg-sky-500/45 hover:bg-sky-400/70"
+                            }`}
+                          />
+                          <span className="font-mono text-[8px] text-zinc-500">
+                            {pt.thresholdPct}%
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 );
               })()}
             </div>
 
-            {/* Envelope Geometry Selector + Solved Dimensions */}
+            {/* Envelope Geometry Selector */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[10px]">
-                <span className="font-medium uppercase tracking-wider text-zinc-500">
-                  Envelope Geometry
-                </span>
-                {solvedVolume && (
-                  <span className="font-mono text-zinc-300">
-                    {solvedVolume.shapes[bubbleShape].dimensionsLabel}
-                  </span>
-                )}
-              </div>
+              <span className="block text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                Envelope Shape
+              </span>
               <div className="grid grid-cols-5 gap-1">
                 {(
                   [
@@ -639,9 +1099,7 @@ export function LeftSidebar({
                     >
                       <div className="text-[10px] font-medium">{sh.label}</div>
                       {typeof vol === "number" && (
-                        <div className="font-mono text-[9px] text-zinc-400 tabular">
-                          {vol}L
-                        </div>
+                        <div className="font-mono text-[9px] text-zinc-400 tabular">{vol}L</div>
                       )}
                     </button>
                   );
@@ -650,773 +1108,113 @@ export function LeftSidebar({
             </div>
           </div>
 
-          {/* Section A: Task Templates */}
+          {/* Progressive Disclosure: Formal Engineering & Math Parameters */}
           <div className="p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-zinc-200">
-                Task Templates
-              </span>
-              <span className="text-[10px] text-zinc-500">1-click presets</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              {TASK_TEMPLATES.map((tpl) => {
-                const isActive = task.id === tpl.id;
-                return (
-                  <button
-                    key={tpl.id}
-                    onClick={() => {
-                      onTaskChange(tpl.build(activeRobot));
-                      if (tpl.preferredViz && onSelectPresetViz) {
-                        onSelectPresetViz(tpl.preferredViz);
-                      }
-                    }}
-                    className={`rounded border px-2 py-1.5 text-left transition ${
-                      isActive
-                        ? "border-blue-500 bg-blue-500/15 text-white"
-                        : "border-[#272b34] bg-[#101216] text-zinc-200 hover:border-zinc-500 hover:bg-[#171a21]"
-                    }`}
-                  >
-                    <div className="text-[11px] font-medium">{tpl.label}</div>
-                    <div className="text-[9px] text-zinc-400">{tpl.desc}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Section B: Task-Space Orientation SO(3) — Tool-Z Axial Rotation & Approach Cone */}
-          <div className="p-3 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
-                <RotateCw className="h-3.5 w-3.5 text-blue-400" />
-                Task-Space Orientation — SO(3)
-              </span>
-              <span className="font-mono text-[10px] text-zinc-500">tool0 (ẑ_TCP)</span>
-            </div>
-
-            {/* Continuous Axial Rotation Rz(θz) about tool0 +Z */}
-            <div className="space-y-2 rounded border border-[#252830] bg-[#101216] p-2.5">
-              <div className="flex items-center justify-between font-mono text-[10px]">
-                <span
-                  className="text-zinc-300"
-                  title="Uninterrupted rotation Rz(θz) about the end-effector approach axis ẑ_TCP with TCP position and ẑ_TCP held fixed"
-                >
-                  Tool-Z Axial Spin (Δθz)
-                </span>
-                <span className={requiredRollDeg > 0 ? "font-semibold text-emerald-400" : "text-zinc-500"}>
-                  {requiredRollDeg === 0
-                    ? "Free"
-                    : `±${requiredRollDeg}° (${requiredRollDeg * 2}° about ẑ_TCP)`}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-5 gap-1">
-                {[0, 90, 180, 270, 360].map((deg) => (
-                  <button
-                    key={deg}
-                    onClick={() => {
-                      onTaskChange({ ...task, requiredEeRollDeg: deg });
-                      if (deg > 0 && onSelectPresetViz) {
-                        onSelectPresetViz("bubbles");
-                      }
-                    }}
-                    className={`rounded border py-1 font-mono text-[10px] font-medium transition ${
-                      requiredRollDeg === deg
-                        ? "border-emerald-500 bg-emerald-500/15 text-emerald-300"
-                        : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {deg === 0 ? "Free" : `±${deg}°`}
-                  </button>
-                ))}
-              </div>
-
-              <input
-                type="range"
-                min={0}
-                max={360}
-                step={15}
-                value={requiredRollDeg}
-                onChange={(e) =>
-                  onTaskChange({ ...task, requiredEeRollDeg: Number(e.target.value) })
-                }
-                className="w-full"
-              />
-
-              {flangeLimitText && (
-                <div className="text-[10px] leading-snug text-zinc-500">
-                  Distal axis: <span className="font-mono text-zinc-400">{flangeLimitText}</span>
-                  {requiredRollDeg > 180 && activeRobot.dof >= 7 && (
-                    <span> · null-space (I − J⁺J) swivel active</span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Desired Approach Vector â_d (alignment of tool0 +Z axis) */}
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Approach Vector â_d (ẑ_TCP Alignment)
-              </div>
-              <div className="grid grid-cols-5 gap-1">
-                {(
-                  [
-                    { id: "any", label: "Free" },
-                    { id: "top-down", label: "-Z Down" },
-                    { id: "horizontal-x", label: "+X Fwd" },
-                    { id: "horizontal-y", label: "+Y Lat" },
-                    { id: "bottom-up", label: "+Z Up" },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => setApproachMode(m.id)}
-                    className={`rounded border py-1 text-[10px] font-medium transition ${
-                      task.approach.mode === m.id
-                        ? "border-blue-500 bg-blue-500/15 text-blue-200"
-                        : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {task.approach.mode !== "any" && (
-              <label className="block space-y-1">
-                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span>Approach Cone Half-Angle ∠(ẑ_TCP, â_d)</span>
-                  <span className="text-zinc-200 tabular">≤ {task.approach.maxTiltDeg}°</span>
-                </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={90}
-                  step={5}
-                  value={task.approach.maxTiltDeg}
-                  onChange={(e) =>
-                    onTaskChange({
-                      ...task,
-                      approach: { ...task.approach, maxTiltDeg: Number(e.target.value) },
-                    })
-                  }
-                  className="w-full"
-                />
-              </label>
-            )}
-          </div>
-
-          {/* Section C: Optional Fixed Target Box Check (Collapsible) */}
-          <div className="p-3 space-y-2.5">
             <button
               type="button"
-              onClick={() => setShowManualTarget((v) => !v)}
-              className="flex w-full items-center justify-between text-left"
+              onClick={() => setShowMathDetails((v) => !v)}
+              className="flex w-full items-center justify-between text-left text-[11px] font-medium text-zinc-300 hover:text-white"
             >
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
-                {showManualTarget ? (
-                  <ChevronDown className="h-3.5 w-3.5 text-zinc-500" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
-                )}
-                Fixed Target Probe Box (Optional)
+              <span className="flex items-center gap-1.5">
+                <Sliders className="h-3.5 w-3.5 text-zinc-500" />
+                Engineering &amp; SE(3) Math Controls
               </span>
-              <span className="font-mono text-[10px] text-zinc-500">
-                {Math.round(task.targetZone.size[0] * 100)}×{Math.round(task.targetZone.size[1] * 100)}×{Math.round(task.targetZone.size[2] * 100)} cm
-              </span>
+              {showMathDetails ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
             </button>
 
-            {showManualTarget && (
-              <div className="space-y-3 pt-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-zinc-400">Probe Shape</span>
-                  <div className="flex gap-0.5 rounded bg-[#0e1014] p-0.5">
-                    {(["box", "cylinder", "surface"] as TargetZone["shape"][]).map((sh) => (
-                      <button
-                        key={sh}
-                        onClick={() =>
-                          onTaskChange({
-                            ...task,
-                            targetZone: { ...task.targetZone, shape: sh },
-                          })
-                        }
-                        className={`rounded-sm px-2 py-0.5 text-[10px] capitalize transition ${
-                          task.targetZone.shape === sh
-                            ? "bg-[#252a35] text-white"
-                            : "text-zinc-500 hover:text-zinc-300"
-                        }`}
-                      >
-                        {sh}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Center Position (m, ROS Z-up)
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {(["X", "Y", "Z"] as const).map((axis, idx) => (
-                  <label key={axis} className="space-y-1">
-                    <div className="flex items-center justify-between font-mono text-[10px] text-zinc-400">
-                      <span>{axis}</span>
-                      <input
-                        type="number"
-                        step={0.02}
-                        min={idx === 0 ? -0.6 : idx === 1 ? -0.8 : 0.02}
-                        max={idx === 0 ? 1.4 : idx === 1 ? 0.8 : 1.2}
-                        value={Number(task.targetZone.center[idx].toFixed(2))}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (!Number.isFinite(v)) return;
-                          const c: Vec3 = [...task.targetZone.center];
-                          c[idx] = v;
-                          onTaskChange({
-                            ...task,
-                            targetZone: { ...task.targetZone, center: c },
-                          });
-                        }}
-                        className="w-13 rounded border border-[#272b34] bg-[#0e1014] px-1 py-0.5 text-right font-mono text-[10px] text-zinc-200 tabular outline-none focus:border-blue-500"
-                      />
-                    </div>
-                    <input
-                      type="range"
-                      min={idx === 0 ? 0.05 : idx === 1 ? -0.6 : 0.04}
-                      max={idx === 0 ? 1.2 : idx === 1 ? 0.6 : 1.0}
-                      step={0.02}
-                      value={task.targetZone.center[idx]}
-                      onChange={(e) => {
-                        const c: Vec3 = [...task.targetZone.center];
-                        c[idx] = Number(e.target.value);
-                        onTaskChange({
-                          ...task,
-                          targetZone: { ...task.targetZone, center: c },
-                        });
-                      }}
-                      className="w-full"
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Extents W × D × H (cm)
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {(["X", "Y", "Z"] as const).map((axis, idx) => (
-                  <label key={axis} className="space-y-1">
-                    <div className="flex items-center justify-between font-mono text-[10px] text-zinc-400">
-                      <span>{axis}</span>
-                      <input
-                        type="number"
-                        step={2}
-                        min={6}
-                        max={120}
-                        value={Math.round(task.targetZone.size[idx] * 100)}
-                        onChange={(e) => {
-                          const cm = Number(e.target.value);
-                          if (!Number.isFinite(cm) || cm <= 0) return;
-                          const sz: Vec3 = [...task.targetZone.size];
-                          sz[idx] = Math.max(0.04, Math.min(1.4, cm / 100));
-                          onTaskChange({
-                            ...task,
-                            targetZone: { ...task.targetZone, size: sz },
-                          });
-                        }}
-                        className="w-13 rounded border border-[#272b34] bg-[#0e1014] px-1 py-0.5 text-right font-mono text-[10px] text-zinc-200 tabular outline-none focus:border-blue-500"
-                      />
-                    </div>
-                    <input
-                      type="range"
-                      min={0.06}
-                      max={1.0}
-                      step={0.02}
-                      value={task.targetZone.size[idx]}
-                      onChange={(e) => {
-                        const sz: Vec3 = [...task.targetZone.size];
-                        sz[idx] = Number(e.target.value);
-                        onTaskChange({
-                          ...task,
-                          targetZone: { ...task.targetZone, size: sz },
-                        });
-                      }}
-                      className="w-full"
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
-              </div>
-            )}
-          </div>
-
-          {/* Section D: Payload & Manipulability */}
-          <div className="p-3 space-y-2.5">
-            <span className="block text-[11px] font-semibold text-zinc-200">
-              Payload &amp; Manipulability
-            </span>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span>Payload m</span>
-                  <span className="text-zinc-200 tabular">{task.payloadKg.toFixed(1)} kg</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={15}
-                  step={0.2}
-                  value={task.payloadKg}
-                  onChange={(e) =>
-                    onTaskChange({ ...task, payloadKg: Number(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </label>
-
-              <label className="space-y-1">
-                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span title="Minimum normalized Yoshikawa manipulability index w(q)/w_max = sqrt(det(Jv Jv^T)) / w_max">
-                    Min w / w_max
-                  </span>
-                  <span className="text-zinc-200 tabular">
-                    {Math.round(task.minManipulability * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.04}
-                  max={0.35}
-                  step={0.02}
-                  value={task.minManipulability}
-                  onChange={(e) =>
-                    onTaskChange({ ...task, minManipulability: Number(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </label>
-            </div>
-          </div>
-
-          {/* Section E: Scene Obstacles */}
-          <div className="p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-zinc-200">
-                Keep-Out Obstacles ({task.obstacles.length})
-              </span>
-              {task.obstacles.length > 0 && (
-                <button
-                  onClick={() => onTaskChange({ ...task, obstacles: [] })}
-                  className="text-[10px] text-zinc-500 hover:text-red-400"
-                >
-                  Clear all
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap gap-1">
-              <button
-                onClick={() =>
-                  onTaskChange({
-                    ...task,
-                    obstacles: [
-                      ...task.obstacles.filter((o) => o.id !== "worktable"),
-                      WORKTABLE_OBS,
-                    ],
-                  })
-                }
-                className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
-              >
-                <Plus className="h-3 w-3" /> Table
-              </button>
-              <button
-                onClick={() =>
-                  onTaskChange({
-                    ...task,
-                    obstacles: [
-                      ...task.obstacles,
-                      {
-                        id: `wall-${Date.now()}`,
-                        label: "Rear Wall",
-                        kind: "wall",
-                        center: [-0.28, 0, 0.5],
-                        size: [0.06, 1.4, 1.1],
-                      },
-                    ],
-                  })
-                }
-                className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
-              >
-                <Plus className="h-3 w-3" /> Rear Wall
-              </button>
-              <button
-                onClick={() =>
-                  onTaskChange({
-                    ...task,
-                    obstacles: [
-                      ...task.obstacles,
-                      {
-                        id: `guard-${Date.now()}`,
-                        label: "Side Guard",
-                        kind: "wall",
-                        center: [0.35, 0.34, 0.28],
-                        size: [0.65, 0.04, 0.56],
-                      },
-                    ],
-                  })
-                }
-                className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
-              >
-                <Plus className="h-3 w-3" /> Side Guard
-              </button>
-              <button
-                onClick={() =>
-                  onTaskChange({
-                    ...task,
-                    obstacles: [
-                      ...task.obstacles,
-                      {
-                        id: `hood-${Date.now()}`,
-                        label: "Overhead Hood",
-                        kind: "ceiling",
-                        center: [0.35, 0, 0.85],
-                        size: [1.1, 1.0, 0.05],
-                      },
-                    ],
-                  })
-                }
-                className="flex items-center gap-0.5 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500 hover:text-white"
-              >
-                <Plus className="h-3 w-3" /> Hood
-              </button>
-            </div>
-
-            {task.obstacles.length === 0 ? (
-              <div className="text-[11px] text-zinc-500">Open air — no keep-out obstacles.</div>
-            ) : (
-              <div className="space-y-1">
-                {task.obstacles.map((obs) => (
-                  <div
-                    key={obs.id}
-                    className="flex items-center justify-between rounded border border-[#252830] bg-[#101216] px-2.5 py-1.5 text-[11px]"
-                  >
-                    <div className="min-w-0 truncate">
-                      <span className="text-zinc-200">{obs.label}</span>
-                      <span className="ml-2 font-mono text-[10px] text-zinc-500">
-                        {obs.kind}
-                      </span>
-                    </div>
-                    <button
-                      onClick={() =>
-                        onTaskChange({
-                          ...task,
-                          obstacles: task.obstacles.filter((o) => o.id !== obs.id),
-                        })
-                      }
-                      className="text-zinc-500 hover:text-red-400"
-                      title="Remove obstacle"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ==================== TAB 2: ROBOT CATALOG, URDF/ZIP IMPORT & MOUNT ==================== */}
-      {activeTab === "robots" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
-          {/* Custom URDF / ZIP Import with Inline Spec & Sample ZIP Download */}
-          <div className="p-3 space-y-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".urdf,.xml,.zip"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) onUploadFile(file);
-                e.target.value = "";
-              }}
-            />
-
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDragging(false);
-                const file = e.dataTransfer.files?.[0];
-                if (file) onUploadFile(file);
-              }}
-              onClick={() => fileInputRef.current?.click()}
-              className={`cursor-pointer rounded border border-dashed p-3 text-center transition ${
-                isDragging
-                  ? "border-blue-500 bg-blue-500/10"
-                  : "border-[#323846] bg-[#101216] hover:border-zinc-500"
-              }`}
-            >
-              <div className="flex items-center justify-center gap-2 text-zinc-200">
-                <Upload className="h-4 w-4 text-zinc-400" />
-                <span className="font-medium">Import .URDF or .ZIP bundle</span>
-              </div>
-              <p className="mt-1 text-[10px] text-zinc-500">
-                Drop a standalone .urdf or a .zip containing .urdf + .stl / .obj / .dae meshes
-              </p>
-            </div>
-
-            {/* Inline ZIP format helper + Download Sample ZIP */}
-            <div className="flex items-center justify-between text-[10px]">
-              <button
-                type="button"
-                onClick={() => setShowZipHelp((v) => !v)}
-                className="flex items-center gap-1 text-zinc-400 hover:text-zinc-200"
-              >
-                {showZipHelp ? (
-                  <ChevronDown className="h-3 w-3" />
-                ) : (
-                  <ChevronRight className="h-3 w-3" />
-                )}
-                <HelpCircle className="h-3 w-3" />
-                Expected .ZIP structure
-              </button>
-
-              <button
-                type="button"
-                onClick={() => downloadSampleZip()}
-                className="flex items-center gap-1 text-blue-400 hover:text-blue-300"
-              >
-                <FileArchive className="h-3 w-3" />
-                Download Sample .ZIP
-              </button>
-            </div>
-
-            {showZipHelp && (
-              <div className="rounded border border-[#272b34] bg-[#0e1014] p-2.5 text-[10px] text-zinc-400 space-y-1.5">
-                <pre className="font-mono leading-snug text-zinc-300">{`my_robot.zip
-├── urdf/my_robot.urdf   (1 URDF file)
-└── meshes/              (optional)
-    ├── base_link.stl    (.stl / .obj / .dae)
-    └── link_1.stl`}</pre>
-                <p className="leading-snug text-zinc-500">
-                  Folder names are flexible: <code className="text-zinc-300">package://pkg/</code>{" "}
-                  prefixes are stripped and matched by path or filename. Missing meshes render as
-                  procedural links.
-                </p>
-              </div>
-            )}
-
-            {uploadError && (
-              <div className="rounded border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-300">
-                {uploadError}
-              </div>
-            )}
-          </div>
-
-          {/* Dense Scannable 12-Arm Selector */}
-          <div className="p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-zinc-200">
-                Robot Library ({robots.length})
-              </span>
-              <div className="flex gap-1">
-                {(
-                  [
-                    { id: "all", label: "All" },
-                    { id: "industrial", label: "Ind" },
-                    { id: "medical", label: "Med" },
-                    { id: "hobbyist", label: "Hobby" },
-                  ] as const
-                ).map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setCategoryFilter(cat.id)}
-                    className={`rounded-sm px-1.5 py-0.5 text-[10px] font-medium transition ${
-                      categoryFilter === cat.id
-                        ? "bg-[#252a35] text-white"
-                        : "text-zinc-500 hover:text-zinc-300"
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="divide-y divide-[#20232c] rounded border border-[#252830] bg-[#101216]">
-              {filteredRobots.map((r) => {
-                const selected = r.id === activeRobot.id;
-                return (
-                  <button
-                    key={r.id}
-                    onClick={() => onSelectRobot(r)}
-                    className={`flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition ${
-                      selected
-                        ? "bg-blue-500/15 text-white"
-                        : "hover:bg-[#171a21] text-zinc-300"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: r.accentColor }}
-                        />
-                        <span className="truncate text-[11px] font-medium">{r.name}</span>
-                      </div>
-                      <div className="mt-0.5 pl-4 text-[10px] text-zinc-500">
-                        {r.manufacturer} · {r.category}
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right font-mono text-[10px] text-zinc-400 tabular">
-                      <div className="text-zinc-200">{r.dof} DOF</div>
-                      <div>
-                        {(r.maxReachM * 1000).toFixed(0)}mm · {r.payloadKg}kg
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Base Mount & TCP Property Grid */}
-          <div className="p-3 space-y-2.5">
-            <span className="block text-[11px] font-semibold text-zinc-200">
-              Base Mount &amp; Tool Offset
-            </span>
-
-            <div className="grid grid-cols-5 gap-1">
-              {(["tabletop", "pedestal", "ceiling", "wall", "tilted"] as MountType[]).map((mt) => (
-                <button
-                  key={mt}
-                  onClick={() => applyMountPreset(mt)}
-                  className={`rounded border py-1 text-[10px] font-medium capitalize transition ${
-                    mount.type === mt
-                      ? "border-blue-500 bg-blue-500/15 text-blue-200"
-                      : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  {mt === "tabletop" ? "Table" : mt}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {(["X", "Y", "Z"] as const).map((axis, idx) => (
-                <label key={axis} className="space-y-1">
-                  <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                    <span>Base {axis}</span>
-                    <span className="text-zinc-200 tabular">
-                      {mount.basePosition[idx].toFixed(2)}
-                    </span>
+            {showMathDetails && (
+              <div className="space-y-2.5 rounded border border-[#252830] bg-[#101216] p-2.5 text-[10px]">
+                <label className="block space-y-1">
+                  <div className="flex justify-between font-mono text-zinc-400">
+                    <span>Min Yoshikawa w / w_max</span>
+                    <span className="text-zinc-200">{Math.round(task.minManipulability * 100)}%</span>
                   </div>
                   <input
                     type="range"
-                    min={idx === 2 ? 0 : -0.6}
-                    max={idx === 2 ? 1.1 : 0.6}
+                    min={0.04}
+                    max={0.35}
                     step={0.02}
-                    value={mount.basePosition[idx]}
-                    onChange={(e) => {
-                      const pos: Vec3 = [...mount.basePosition];
-                      pos[idx] = Number(e.target.value);
-                      onMountChange({ ...mount, basePosition: pos });
-                    }}
+                    value={task.minManipulability}
+                    onChange={(e) =>
+                      onTaskChange({ ...task, minManipulability: Number(e.target.value) })
+                    }
                     className="w-full"
                   />
                 </label>
+
+                <label className="block space-y-1">
+                  <div className="flex justify-between font-mono text-zinc-400">
+                    <span>Gravity Torque Safety Factor</span>
+                    <span className="text-zinc-200">{task.torqueSafetyFactor.toFixed(2)}×</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.0}
+                    max={2.0}
+                    step={0.05}
+                    value={task.torqueSafetyFactor}
+                    onChange={(e) =>
+                      onTaskChange({ ...task, torqueSafetyFactor: Number(e.target.value) })
+                    }
+                    className="w-full"
+                  />
+                </label>
+
+                <div className="border-t border-[#222630] pt-2 font-mono text-[9px] leading-relaxed text-zinc-500">
+                  <div>Frame: ROS Z-up world · tool0 approach axis ẑ_TCP</div>
+                  <div>Axial spin: Rz(Δθz) = ±{requiredRzDeg}° about ẑ_TCP</div>
+                  <div>Envelope: {"{ p ∈ ℝ³ | ρ(p) ≥ "}{minReachabilityPct}%{" }"}</div>
+                  <div>Torque: τ_g = −Jv(q)ᵀ f_g · w = √det(Jv Jvᵀ)</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Inline Mount & Arm Optimizer */}
+          <div className="p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-zinc-200">
+                  Better Mounts &amp; Arms
+                </div>
+                <div className="text-[10px] text-zinc-500">
+                  Hover or click Preview to compare in 3D
+                </div>
+              </div>
+              <button
+                onClick={onRunEnvision}
+                disabled={isEnvisioning}
+                className="flex items-center gap-1 rounded border border-[#2d323e] bg-[#1a1d24] px-2 py-1 text-[10px] text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${isEnvisioning ? "animate-spin" : ""}`} />
+                Re-run
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 rounded bg-[#101216] p-0.5">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "current-arm", label: "This Arm" },
+                  { id: "other-arms", label: "Other Arms" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setEnvisionFilter(f.id)}
+                  className={`rounded-sm py-1 text-[10px] font-medium transition ${
+                    envisionFilter === f.id
+                      ? "bg-[#252a35] text-white"
+                      : "text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  {f.label}
+                </button>
               ))}
             </div>
 
-            <label className="block space-y-1">
-              <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                <span>TCP Z Extension</span>
-                <span className="text-zinc-200 tabular">
-                  {(mount.tcpOffset[2] * 1000).toFixed(0)} mm
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={0.25}
-                step={0.01}
-                value={mount.tcpOffset[2]}
-                onChange={(e) =>
-                  onMountChange({
-                    ...mount,
-                    tcpOffset: [mount.tcpOffset[0], mount.tcpOffset[1], Number(e.target.value)],
-                  })
-                }
-                className="w-full"
-              />
-            </label>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== TAB 3: MOUNT & ARM OPTIMIZER ==================== */}
-      {activeTab === "envision" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-[11px] font-semibold text-zinc-200">
-                Mount &amp; Arm Comparison
-              </div>
-              <div className="text-[10px] text-zinc-500">
-                Hover or click Preview to overlay in 3D
-              </div>
-            </div>
-            <button
-              onClick={onRunEnvision}
-              disabled={isEnvisioning}
-              className="flex items-center gap-1 rounded border border-[#2d323e] bg-[#1a1d24] px-2 py-1 text-[10px] font-medium text-zinc-200 transition hover:border-zinc-500 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3 w-3 ${isEnvisioning ? "animate-spin" : ""}`} />
-              Re-run
-            </button>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1 rounded bg-[#101216] p-0.5">
-            {(
-              [
-                { id: "all", label: "All" },
-                { id: "current-arm", label: "This Arm" },
-                { id: "other-arms", label: "Other Arms" },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                onClick={() => setEnvisionFilter(f.id)}
-                className={`rounded-sm py-1 text-[10px] font-medium transition ${
-                  envisionFilter === f.id
-                    ? "bg-[#252a35] text-white"
-                    : "text-zinc-500 hover:text-zinc-300"
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          {isEnvisioning && candidates.length === 0 ? (
-            <div className="py-10 text-center font-mono text-[11px] text-zinc-500">
-              Evaluating mount presets &amp; arm library...
-            </div>
-          ) : (
             <div className="divide-y divide-[#222630] rounded border border-[#252830] bg-[#101216]">
-              {filteredCandidates.map((c, idx) => {
+              {filteredCandidates.slice(0, 6).map((c, idx) => {
                 const isGhosting = ghostCandidateId === c.id;
                 return (
                   <div
@@ -1425,81 +1223,46 @@ export function LeftSidebar({
                     onMouseLeave={() => {
                       if (!isGhosting) onHoverGhost(null);
                     }}
-                    className={`p-2.5 transition ${
-                      isGhosting ? "bg-blue-500/10" : "hover:bg-[#171a21]"
-                    }`}
+                    className={`p-2 transition ${isGhosting ? "bg-blue-500/10" : "hover:bg-[#171a21]"}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10px] text-zinc-500">
-                            #{idx + 1}
-                          </span>
-                          <span className="truncate text-[11px] font-medium text-zinc-100">
-                            {c.title}
-                          </span>
+                        <div className="truncate text-[11px] font-medium text-zinc-100">
+                          <span className="mr-1 font-mono text-[10px] text-zinc-500">#{idx + 1}</span>
+                          {c.title}
                         </div>
-                        <div className="mt-0.5 truncate text-[10px] text-zinc-500">
-                          {c.subtitle}
-                        </div>
+                        <div className="truncate text-[9px] text-zinc-500">{c.subtitle}</div>
                       </div>
-
-                      <div className="shrink-0 text-right font-mono tabular">
-                        <div className="text-xs font-semibold text-emerald-400">
-                          {c.targetCoveragePct}%
-                        </div>
-                        {c.deltaCoveragePct !== 0 && (
-                          <div
-                            className={`text-[10px] ${
-                              c.deltaCoveragePct > 0 ? "text-emerald-400" : "text-zinc-500"
-                            }`}
-                          >
-                            {c.deltaCoveragePct > 0 ? "+" : ""}
-                            {c.deltaCoveragePct}%
-                          </div>
-                        )}
+                      <div className="shrink-0 font-mono text-[11px] font-semibold text-emerald-400 tabular">
+                        {c.targetCoveragePct}%
                       </div>
                     </div>
 
-                    <div className="mt-2 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 font-mono text-[10px] text-zinc-400 tabular">
-                        <span>Dex {(c.meanManipulabilityNorm * 100).toFixed(0)}%</span>
-                        <span>·</span>
-                        <span
-                          className={
-                            c.maxTorqueUtilizationPct > 100 ? "text-red-400" : "text-zinc-400"
-                          }
-                        >
-                          Torque {c.maxTorqueUtilizationPct}%
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => onHoverGhost(isGhosting ? null : c)}
-                          className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium transition ${
-                            isGhosting
-                              ? "border-blue-500 bg-blue-600 text-white"
-                              : "border-[#2d323e] bg-[#181b22] text-zinc-300 hover:border-zinc-500"
-                          }`}
-                        >
-                          <Eye className="h-3 w-3" />
-                          {isGhosting ? "Pinned" : "Preview"}
-                        </button>
-                        <button
-                          onClick={() => onApplyCandidate(c)}
-                          className="flex items-center gap-1 rounded bg-[#252a35] px-2 py-0.5 text-[10px] font-medium text-white transition hover:bg-blue-600"
-                        >
-                          <Check className="h-3 w-3" />
-                          Apply
-                        </button>
-                      </div>
+                    <div className="mt-1.5 flex items-center justify-end gap-1">
+                      <button
+                        onClick={() => onHoverGhost(isGhosting ? null : c)}
+                        className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] ${
+                          isGhosting
+                            ? "border-blue-500 bg-blue-600 text-white"
+                            : "border-[#2d323e] bg-[#181b22] text-zinc-300 hover:border-zinc-500"
+                        }`}
+                      >
+                        <Eye className="h-3 w-3" />
+                        {isGhosting ? "Pinned" : "Preview"}
+                      </button>
+                      <button
+                        onClick={() => onApplyCandidate(c)}
+                        className="flex items-center gap-1 rounded bg-[#252a35] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-blue-600"
+                      >
+                        <Check className="h-3 w-3" />
+                        Apply
+                      </button>
                     </div>
                   </div>
                 );
               })}
             </div>
-          )}
+          </div>
         </div>
       )}
     </aside>

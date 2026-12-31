@@ -24,8 +24,14 @@ import {
 import { getRobotCatalog } from "@/lib/robots/catalog";
 import type { WorkerRequest, WorkerResponse } from "@/workers/kinematics.worker";
 import { HeaderBar } from "./HeaderBar";
-import { LeftSidebar, type SidebarTab } from "./LeftSidebar";
-import { Viewport3D, type SliceAxis, type VizMode } from "./Viewport3D";
+import { LeftSidebar, type SidebarStep } from "./LeftSidebar";
+import {
+  Viewport3D,
+  type InteractionMode,
+  type PinnedWaypoint,
+  type SliceAxis,
+  type VizMode,
+} from "./Viewport3D";
 import { ViewportOverlay } from "./ViewportOverlay";
 import { ReportDrawer } from "./ReportDrawer";
 
@@ -56,7 +62,7 @@ export function StudioApp() {
     return [...initial.homeAngles];
   });
 
-  const [activeTab, setActiveTab] = useState<SidebarTab>("task");
+  const [activeStep, setActiveStep] = useState<SidebarStep>("motion");
   const [analysis, setAnalysis] = useState<WorkspaceAnalysisResult | null>(null);
   const [isComputing, setIsComputing] = useState<boolean>(false);
 
@@ -70,8 +76,12 @@ export function StudioApp() {
   const [showEllipsoid, setShowEllipsoid] = useState<boolean>(true);
   const [showObstacles, setShowObstacles] = useState<boolean>(true);
   const [clickToIkEnabled, setClickToIkEnabled] = useState<boolean>(true);
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>("ik");
   const [ikTarget, setIkTarget] = useState<Vec3 | null>(null);
   const [lastIk, setLastIk] = useState<IKSolution | null>(null);
+
+  const [waypoints, setWaypoints] = useState<PinnedWaypoint[]>([]);
+  const [selectedObstacleId, setSelectedObstacleId] = useState<string | null>(null);
 
   const [reportOpen, setReportOpen] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -88,6 +98,7 @@ export function StudioApp() {
     const payloadParam = params.get("payload");
     const reachParam = params.get("reach");
     const shapeParam = params.get("shape");
+    const stepParam = params.get("step");
 
     if (armParam) {
       const found = catalog.find((r) => r.id === armParam);
@@ -96,7 +107,9 @@ export function StudioApp() {
         setJointAngles([...found.homeAngles]);
       }
     }
-
+    if (stepParam === "motion" || stepParam === "scene" || stepParam === "workspace") {
+      setActiveStep(stepParam);
+    }
     if (reachParam) {
       const pct = Number(reachParam);
       if (Number.isFinite(pct)) setMinReachabilityPct(Math.max(0, Math.min(100, pct)));
@@ -118,10 +131,6 @@ export function StudioApp() {
           const deg = Number(rollParam);
           if (Number.isFinite(deg)) {
             next.requiredEeRollDeg = Math.max(0, Math.min(360, deg));
-            if (deg === 270) {
-              next.id = "ee-roll-270";
-              next.summary = "Continuous ±270° (540° total) end-effector roll workspace study";
-            }
           }
         }
         if (
@@ -141,9 +150,7 @@ export function StudioApp() {
           };
           next.approach = { ...next.approach, mode: approachParam, axis: axisMap[approachParam] };
         }
-        if (obsParam === "none") {
-          next.obstacles = [];
-        }
+        if (obsParam === "none") next.obstacles = [];
         if (payloadParam) {
           const kg = Number(payloadParam);
           if (Number.isFinite(kg)) next.payloadKg = Math.max(0, Math.min(30, kg));
@@ -208,14 +215,13 @@ export function StudioApp() {
     return rest;
   }, []);
 
-  // Run full workspace kinematics analysis whenever activeRobot, mount, or task changes
+  // Run workspace analysis whenever activeRobot, mount, or task changes
   useEffect(() => {
     const reqId = ++reqIdRef.current;
     latestAnalyzeReqRef.current = reqId;
     setIsComputing(true);
 
     const sampleCount = (task.requiredEeRollDeg ?? 0) > 0 ? 1500 : 2400;
-
     const timer = setTimeout(() => {
       if (workerRef.current) {
         const payload: WorkerRequest = {
@@ -237,7 +243,7 @@ export function StudioApp() {
     return () => clearTimeout(timer);
   }, [activeRobot, mount, task, stripMeshes]);
 
-  // Real-time 60-fps re-solving of the useful bubble volume whenever 0-100% reachability or bubbleShape changes!
+  // Real-time 60-fps useful volume re-solver
   const solvedVolume = useMemo(() => {
     if (!analysis) return null;
     return solveUsefulWorkspaceVolume(
@@ -249,12 +255,63 @@ export function StudioApp() {
     );
   }, [analysis, activeRobot, mount, minReachabilityPct, bubbleShape]);
 
-  // Auto-pose the arm into the solved workspace center whenever analysis/mount/threshold updates
-  // so both the arm and its manipulability ellipsoid dynamically reflect every config change!
+  // Re-evaluate pinned 3D waypoints whenever arm, mount, or task constraints change
+  const evaluateWaypoint = useCallback(
+    (wp: { id: string; label: string; position: Vec3 }): PinnedWaypoint => {
+      const sol = solveInverseKinematics(activeRobot, wp.position, {
+        mount,
+        approach: task.approach,
+        obstacles: task.obstacles,
+        payloadKg: task.payloadKg,
+        multiStart: true,
+      });
+      const reqRz = task.requiredEeRollDeg ?? 0;
+      const torqueLimit = 1 / Math.max(0.5, task.torqueSafetyFactor || 1.0);
+      let achievableRzDeg: number | undefined;
+      let reason: string | undefined;
+
+      if (!sol.success) {
+        reason = "Out of kinematic reach / approach cone";
+      } else if (!sol.collisionFree) {
+        reason = `Collision: ${sol.collidingObstacle || "obstacle"}`;
+      } else if (sol.maxTorqueRatio > torqueLimit) {
+        reason = `Gravity torque ${(sol.maxTorqueRatio * 100).toFixed(0)}% exceeds limit`;
+      } else if (reqRz > 0) {
+        const rz = computeContinuousEeRollSpan(activeRobot, sol.jointAngles, {
+          mount,
+          obstacles: task.obstacles,
+          maxTotalSpanDeg: Math.max(580, reqRz * 2 + 40),
+          stepDeg: 20,
+          iterationsPerStep: 7,
+        });
+        achievableRzDeg = rz.achievableRollDeg;
+        if (rz.achievableRollDeg < reqRz - 1) {
+          reason = `Tool-Z Δθz = ±${rz.achievableRollDeg.toFixed(0)}° < ±${reqRz}°`;
+        }
+      }
+
+      return {
+        ...wp,
+        reachable: sol.success,
+        feasible: !reason,
+        reason,
+        achievableRzDeg,
+        jointAngles: sol.success ? sol.jointAngles : undefined,
+      };
+    },
+    [activeRobot, mount, task]
+  );
+
+  useEffect(() => {
+    if (waypoints.length === 0) return;
+    setWaypoints((prev) => prev.map((wp) => evaluateWaypoint(wp)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRobot.id, mount, task]);
+
+  // Auto-pose the arm into the solved workspace center so arm & ellipsoid dynamically update
   useEffect(() => {
     if (!solvedVolume?.recommendedPoseTarget) return;
-    const targetPt = solvedVolume.recommendedPoseTarget;
-    const sol = solveInverseKinematics(activeRobot, targetPt, {
+    const sol = solveInverseKinematics(activeRobot, solvedVolume.recommendedPoseTarget, {
       mount,
       approach: task.approach,
       obstacles: task.obstacles,
@@ -262,9 +319,7 @@ export function StudioApp() {
       maxIterations: 40,
       multiStart: true,
     });
-    if (sol.success) {
-      setJointAngles(sol.jointAngles);
-    }
+    if (sol.success) setJointAngles(sol.jointAngles);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeRobot.id,
@@ -283,7 +338,7 @@ export function StudioApp() {
     solvedVolume?.recommendedPoseTarget?.[2],
   ]);
 
-  // Run Configuration Optimizer
+  // Optimizer
   const runEnvision = useCallback(
     (baselineCov?: number) => {
       const reqId = ++reqIdRef.current;
@@ -330,8 +385,6 @@ export function StudioApp() {
     analysis?.task.approach.maxTiltDeg,
     analysis?.task.requiredEeRollDeg,
     analysis?.task.obstacles.length,
-    analysis?.task.targetZone.center[0],
-    analysis?.task.targetZone.size[0],
   ]);
 
   const handleSelectRobot = useCallback((r: RobotModel) => {
@@ -398,6 +451,28 @@ export function StudioApp() {
     [activeRobot, mount, task, jointAngles]
   );
 
+  const handleAddWaypoint = useCallback(
+    (worldRosPoint: Vec3) => {
+      const id = `wp-${Date.now().toString(36)}`;
+      const label = `WP ${waypoints.length + 1}`;
+      const evaluated = evaluateWaypoint({ id, label, position: worldRosPoint });
+      setWaypoints((prev) => [...prev, evaluated]);
+      if (evaluated.jointAngles) {
+        setJointAngles(evaluated.jointAngles);
+      }
+    },
+    [waypoints.length, evaluateWaypoint]
+  );
+
+  const handleMoveObstacle = useCallback((id: string, newCenterRos: Vec3) => {
+    setTask((prev) => ({
+      ...prev,
+      obstacles: prev.obstacles.map((o) =>
+        o.id === id ? { ...o, center: newCenterRos } : o
+      ),
+    }));
+  }, []);
+
   const handleApplyCandidate = useCallback(
     (c: ConfigCandidate) => {
       const targetRobot = robots.find((r) => r.id === c.robotId);
@@ -439,14 +514,14 @@ export function StudioApp() {
         bubbleShape={bubbleShape}
         bestCandidate={bestCandidate}
         onOpenReport={() => setReportOpen(true)}
-        onOpenEnvision={() => setActiveTab("envision")}
+        onOpenEnvision={() => setActiveStep("workspace")}
         onDownloadUrdf={handleDownloadUrdf}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <LeftSidebar
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
+          activeStep={activeStep}
+          onStepChange={setActiveStep}
           robots={robots}
           activeRobot={activeRobot}
           onSelectRobot={handleSelectRobot}
@@ -462,6 +537,17 @@ export function StudioApp() {
           bubbleShape={bubbleShape}
           onBubbleShapeChange={setBubbleShape}
           onSelectPresetViz={(v) => setVizMode(v)}
+          interactionMode={interactionMode}
+          onInteractionModeChange={setInteractionMode}
+          waypoints={waypoints}
+          onPoseToWaypoint={(wp) => {
+            if (wp.jointAngles) setJointAngles(wp.jointAngles);
+            setIkTarget(wp.position);
+          }}
+          onDeleteWaypoint={(id) => setWaypoints((prev) => prev.filter((w) => w.id !== id))}
+          onClearWaypoints={() => setWaypoints([])}
+          selectedObstacleId={selectedObstacleId}
+          onSelectObstacle={setSelectedObstacleId}
           candidates={candidates}
           isEnvisioning={isEnvisioning}
           ghostCandidateId={ghostCandidate?.id ?? null}
@@ -488,8 +574,14 @@ export function StudioApp() {
             showEllipsoid={showEllipsoid}
             showObstacles={showObstacles}
             clickToIkEnabled={clickToIkEnabled}
+            interactionMode={interactionMode}
             ikTarget={ikTarget}
             onSelectIkTarget={handleSelectIkTarget}
+            waypoints={waypoints}
+            onAddWaypoint={handleAddWaypoint}
+            selectedObstacleId={selectedObstacleId}
+            onSelectObstacle={setSelectedObstacleId}
+            onMoveObstacle={handleMoveObstacle}
           />
 
           <ViewportOverlay
@@ -523,6 +615,8 @@ export function StudioApp() {
             onToggleObstacles={() => setShowObstacles((v) => !v)}
             clickToIkEnabled={clickToIkEnabled}
             onToggleClickToIk={() => setClickToIkEnabled((v) => !v)}
+            interactionMode={interactionMode}
+            onInteractionModeChange={setInteractionMode}
             lastIk={lastIk}
             analysis={analysis}
             isComputing={isComputing}

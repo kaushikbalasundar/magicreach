@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Layers,
+  MapPin,
   Orbit,
   RotateCcw,
   Sliders,
@@ -18,7 +19,7 @@ import {
   type SolvedWorkspaceVolume,
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
-import type { SliceAxis, VizMode } from "./Viewport3D";
+import type { InteractionMode, SliceAxis, VizMode } from "./Viewport3D";
 
 interface ViewportOverlayProps {
   robot: RobotModel;
@@ -40,6 +41,8 @@ interface ViewportOverlayProps {
   onToggleObstacles: () => void;
   clickToIkEnabled: boolean;
   onToggleClickToIk: () => void;
+  interactionMode: InteractionMode;
+  onInteractionModeChange: (m: InteractionMode) => void;
   lastIk: IKSolution | null;
   analysis: WorkspaceAnalysisResult | null;
   isComputing: boolean;
@@ -83,6 +86,8 @@ export function ViewportOverlay({
   onToggleObstacles,
   clickToIkEnabled,
   onToggleClickToIk,
+  interactionMode,
+  onInteractionModeChange,
   lastIk,
   analysis,
   isComputing,
@@ -111,16 +116,34 @@ export function ViewportOverlay({
 
         <div className="pointer-events-auto flex items-center gap-1">
           <button
-            onClick={onToggleClickToIk}
-            title="Click anywhere on the target zone or workspace to solve live IK"
+            onClick={() => {
+              onInteractionModeChange("ik");
+              if (interactionMode === "ik") onToggleClickToIk();
+            }}
+            title="Click anywhere in 3D to pose the arm via live IK and inspect tool-Z spin Δθz"
             className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
-              clickToIkEnabled
+              interactionMode === "ik" && clickToIkEnabled
                 ? "border-blue-500/70 bg-blue-500/15 text-blue-200"
                 : "border-[#272b34] bg-[#13151a]/95 text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Crosshair className="h-3.5 w-3.5" />
             IK Probe
+          </button>
+
+          <button
+            onClick={() =>
+              onInteractionModeChange(interactionMode === "waypoint" ? "ik" : "waypoint")
+            }
+            title="Click in 3D to pin must-reach task waypoints"
+            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+              interactionMode === "waypoint"
+                ? "border-emerald-500/80 bg-emerald-500/20 text-emerald-200"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <MapPin className="h-3.5 w-3.5" />
+            Pin Waypoint
           </button>
 
           <button
