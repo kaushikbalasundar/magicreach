@@ -22,16 +22,18 @@ Checks: Task Coverage=66.7% (WARN) | Dexterity=54% (PASS) | Torque Safety=38.4% 
 
 ## Documentation Hub
 
-Every guide opens with a **30-second executive summary** followed by full technical details:
+New to MagicReach? Start with the **[Documentation Home](./docs/README.md)** (includes a plain-English robotics glossary) or jump straight into a hands-on tutorial:
 
 | Guide | What You'll Learn | Audience |
 | --- | --- | --- |
+| **[Getting Started Guide](./docs/getting-started.md)** | Install in 2 minutes, guided tour of every 3D Studio button, and how to read the 30-Second Decision Brief | Everyone *(Start here!)* |
+| **[Step-by-Step Tutorials](./docs/tutorials/README.md)** | 3 real worked examples: [Seeed reBot Pick-and-Place](./docs/tutorials/01-desktop-pick-and-place-rebot.md), [KUKA LBR Med 7 + ROS 2](./docs/tutorials/02-medical-ultrasound-kuka-lbr-med.md), and [Custom URDFs & AI Agents](./docs/tutorials/03-custom-urdf-and-ai-agents.md) | Hands-On Learners |
 | **[Pixi & ROS 2 Guide](./docs/pixi-and-ros2.md)** | `pixi.toml` (RoboStack Jazzy / Kilted / RViz2), `magicreach_ros` topics, services, launch files, `colcon` workflow | ROS 2 & Pixi Users |
-| **[Architecture & Coordinate Frames](./docs/architecture.md)** | System topology, Web Worker pipeline, ROS Z-up ↔ Three.js Y-up basis math, file map | Engineers & Contributors |
-| **[Kinematics, Workspace & Scoring Math](./docs/kinematics-math.md)** | URDF transforms, 6×N Jacobian, Yoshikawa manipulability ellipsoids, DLS IK, static gravity torque, Go/No-Go thresholds | Robotics Engineers |
 | **[12-Arm Catalog & Custom URDF/ZIP Guide](./docs/robot-catalog-and-urdf.md)** | Full specs for all 12 Industrial, Medical, and Hobbyist arms + uploading `.urdf` / `.zip` mesh bundles | Hardware & Sim Users |
 | **[AI Task Assistant & Configuration Envisioner](./docs/ai-assistant-and-optimizer.md)** | Natural-language constraint extraction, clarifying questions, BYOK Gemini/OpenAI/Anthropic setup, 6 mount archetypes | End Users & Product Teams |
 | **[Headless CLI & AI Agent Integration](./docs/cli-and-agents.md)** | All 6 CLI commands, `--brief` 30-second output, JSON schemas, CI/CD usage | AI Agents & Automation |
+| **[Architecture & Coordinate Frames](./docs/architecture.md)** | System topology, Web Worker pipeline, ROS Z-up ↔ Three.js Y-up basis math, file map | Engineers & Contributors |
+| **[Kinematics, Workspace & Scoring Math](./docs/kinematics-math.md)** | URDF transforms, 6×N Jacobian, Yoshikawa manipulability ellipsoids, DLS IK, static gravity torque, Go/No-Go thresholds | Robotics Engineers |
 | **[AGENTS.md](./AGENTS.md)** | Direct decision playbook for autonomous coding/robotics agents choosing mounts and arms | Autonomous AI Agents |
 
 ---
