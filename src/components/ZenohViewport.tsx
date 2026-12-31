@@ -41,6 +41,7 @@ interface ZenohViewportProps {
   showEllipsoid: boolean;
   showObstacles: boolean;
   publishPointActive: boolean;
+  pinGroundZ?: number;
   onPointClicked?: (pt: [number, number, number]) => void;
   onViewerReady?: (ready: boolean) => void;
 }
@@ -57,6 +58,7 @@ export function ZenohViewport({
   showEllipsoid,
   showObstacles,
   publishPointActive,
+  pinGroundZ = 0.25,
   onPointClicked,
   onViewerReady,
 }: ZenohViewportProps) {
@@ -161,6 +163,10 @@ export function ZenohViewport({
           showAxes: false,
           feedbackRate: 20,
         });
+        created.addDisplay("marker-array", {
+          topic: "/magicreach/waypoints",
+          qos: QoS.transientLocal,
+        });
 
         handlesRef.current = { envelope, gizmos, ellipsoid, grid, cloud, obstacles };
 
@@ -252,12 +258,14 @@ export function ZenohViewport({
     }
   }, [vizMode, showEllipsoid, showObstacles]);
 
-  // Toggle native zenoh-ros-web Publish Point tool for Click-to-IK
+  // Toggle native zenoh-ros-web Publish Point tool for Click-to-IK & Pin Waypoint
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
-    viewer.setTool(publishPointActive ? { type: "publish-point" } : null);
-  }, [publishPointActive]);
+    viewer.setTool(
+      publishPointActive ? { type: "publish-point", groundZ: pinGroundZ } : null
+    );
+  }, [publishPointActive, pinGroundZ]);
 
   return (
     <div className="relative h-full w-full bg-[#0e1014]">

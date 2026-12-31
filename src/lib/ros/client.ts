@@ -171,6 +171,14 @@ export interface RosConfigCandidate {
 
 export type RosConnectionState = "connecting" | "open" | "reconnecting" | "closed";
 
+export interface RosWaypointMarkerInput {
+  id: string;
+  label: string;
+  position: [number, number, number];
+  reachable: boolean;
+  feasible: boolean;
+}
+
 /**
  * First-class ROS 2 client over zenoh-ros-web communicating directly with
  * magicreach_workspace_node via rmw_zenohd (WebSocket CDR — zero HTTP bridge).
@@ -178,10 +186,16 @@ export type RosConnectionState = "connecting" | "open" | "reconnecting" | "close
 export class MagicReachRosClient {
   private session: Session;
   private node: Node;
+  private waypointPub: ReturnType<Node["createPublisher"]>;
 
   private constructor(session: Session, node: Node) {
     this.session = session;
     this.node = node;
+    this.waypointPub = node.createPublisher(
+      "/magicreach/waypoints",
+      "visualization_msgs/msg/MarkerArray",
+      { qos: QoS.transientLocal }
+    );
   }
 
   static async connect(
@@ -330,7 +344,157 @@ export class MagicReachRosClient {
     }
   }
 
+  publishWaypointMarkers(
+    waypoints: RosWaypointMarkerInput[],
+    datumPos: [number, number, number],
+    datumLabel: string
+  ) {
+    const stamp = { sec: 0, nanosec: 0 };
+    const header = { stamp, frame_id: "world" };
+    const zeroRot = { x: 0, y: 0, z: 0, w: 1 };
+    const zeroDur = { sec: 0, nanosec: 0 };
+    const markers: Array<Record<string, unknown>> = [
+      {
+        header,
+        ns: "waypoints",
+        id: 0,
+        type: 0,
+        action: 3, // DELETEALL
+        pose: { position: { x: 0, y: 0, z: 0 }, orientation: zeroRot },
+        scale: { x: 1, y: 1, z: 1 },
+        color: { r: 1, g: 1, b: 1, a: 1 },
+        lifetime: zeroDur,
+        frame_locked: false,
+        points: [],
+        colors: [],
+        text: "",
+        mesh_resource: "",
+        mesh_use_embedded_materials: false,
+      },
+    ];
+
+    if (waypoints.length > 0) {
+      // Small cyan datum marker at Robot Base / World Origin
+      markers.push({
+        header,
+        ns: "waypoint_datum",
+        id: 1,
+        type: 1, // CUBE
+        action: 0, // ADD
+        pose: {
+          position: { x: datumPos[0], y: datumPos[1], z: datumPos[2] },
+          orientation: zeroRot,
+        },
+        scale: { x: 0.036, y: 0.036, z: 0.036 },
+        color: { r: 0.13, g: 0.83, b: 0.93, a: 0.95 },
+        lifetime: zeroDur,
+        frame_locked: false,
+        points: [],
+        colors: [],
+        text: "",
+        mesh_resource: "",
+        mesh_use_embedded_materials: false,
+      });
+
+      const fmtSign = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+
+      waypoints.forEach((wp, idx) => {
+        const dx = wp.position[0] - datumPos[0];
+        const dy = wp.position[1] - datumPos[1];
+        const dz = wp.position[2] - datumPos[2];
+        const dist = Math.hypot(dx, dy, dz);
+
+        // Distinct vibrant colors: Magenta/Fuchsia (feasible), Amber (constraint fail), Crimson (unreachable)
+        const col = wp.feasible
+          ? { r: 0.91, g: 0.47, b: 0.98, a: 0.98 }
+          : wp.reachable
+          ? { r: 0.98, g: 0.62, b: 0.04, a: 0.98 }
+          : { r: 0.96, g: 0.25, b: 0.35, a: 0.98 };
+
+        // 1. Distinct glowing waypoint sphere
+        markers.push({
+          header,
+          ns: "waypoint_spheres",
+          id: 10 + idx,
+          type: 2, // SPHERE
+          action: 0,
+          pose: {
+            position: { x: wp.position[0], y: wp.position[1], z: wp.position[2] },
+            orientation: zeroRot,
+          },
+          scale: { x: 0.048, y: 0.048, z: 0.048 },
+          color: col,
+          lifetime: zeroDur,
+          frame_locked: false,
+          points: [],
+          colors: [],
+          text: "",
+          mesh_resource: "",
+          mesh_use_embedded_materials: false,
+        });
+
+        // 2. Direct vector + X/Y/Z orthogonal measurement legs from Datum -> Waypoint
+        const p0 = { x: datumPos[0], y: datumPos[1], z: datumPos[2] };
+        const px = { x: wp.position[0], y: datumPos[1], z: datumPos[2] };
+        const pxy = { x: wp.position[0], y: wp.position[1], z: datumPos[2] };
+        const pxyz = { x: wp.position[0], y: wp.position[1], z: wp.position[2] };
+        markers.push({
+          header,
+          ns: "waypoint_datum_lines",
+          id: 100 + idx,
+          type: 5, // LINE_LIST
+          action: 0,
+          pose: { position: { x: 0, y: 0, z: 0 }, orientation: zeroRot },
+          scale: { x: 0.005, y: 0.005, z: 0.005 },
+          color: { r: 1, g: 1, b: 1, a: 0.85 },
+          lifetime: zeroDur,
+          frame_locked: false,
+          points: [
+            p0, pxyz,  // direct Euclidean vector (magenta/status color)
+            p0, px,    // ΔX leg (red)
+            px, pxy,   // ΔY leg (green)
+            pxy, pxyz, // ΔZ leg (blue)
+          ],
+          colors: [
+            col, col,
+            { r: 0.94, g: 0.27, b: 0.27, a: 0.78 }, { r: 0.94, g: 0.27, b: 0.27, a: 0.78 },
+            { r: 0.13, g: 0.77, b: 0.37, a: 0.78 }, { r: 0.13, g: 0.77, b: 0.37, a: 0.78 },
+            { r: 0.23, g: 0.51, b: 0.96, a: 0.78 }, { r: 0.23, g: 0.51, b: 0.96, a: 0.78 },
+          ],
+          text: "",
+          mesh_resource: "",
+          mesh_use_embedded_materials: false,
+        });
+
+        // 3. 3D floating label showing exact Δ(x, y, z) & Euclidean distance from Datum
+        markers.push({
+          header,
+          ns: "waypoint_labels",
+          id: 200 + idx,
+          type: 9, // TEXT_VIEW_FACING
+          action: 0,
+          pose: {
+            position: { x: wp.position[0], y: wp.position[1], z: wp.position[2] + 0.075 },
+            orientation: zeroRot,
+          },
+          scale: { x: 0.036, y: 0.036, z: 0.036 },
+          color: { r: 0.98, g: 0.98, b: 1.0, a: 0.98 },
+          lifetime: zeroDur,
+          frame_locked: false,
+          points: [],
+          colors: [],
+          text: `${wp.label} [${datumLabel}] Δ(${fmtSign(dx)}, ${fmtSign(dy)}, ${fmtSign(dz)})m | ${dist.toFixed(2)}m`,
+          mesh_resource: "",
+          mesh_use_embedded_materials: false,
+        });
+      });
+    }
+
+    this.waypointPub.publish({ markers } as never);
+  }
+
   close() {
+    this.waypointPub.close();
     this.node.close();
     this.session.close();
   }

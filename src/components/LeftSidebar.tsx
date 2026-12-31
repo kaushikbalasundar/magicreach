@@ -59,6 +59,8 @@ interface LeftSidebarProps {
   interactionMode: InteractionMode;
   onInteractionModeChange: (m: InteractionMode) => void;
   waypoints: PinnedWaypoint[];
+  waypointDatum: "base" | "world";
+  onWaypointDatumChange: (d: "base" | "world") => void;
   onPoseToWaypoint: (wp: PinnedWaypoint) => void;
   onDeleteWaypoint: (id: string) => void;
   onClearWaypoints: () => void;
@@ -143,6 +145,8 @@ export function LeftSidebar({
   interactionMode,
   onInteractionModeChange,
   waypoints,
+  waypointDatum,
+  onWaypointDatumChange,
   onPoseToWaypoint,
   onDeleteWaypoint,
   onClearWaypoints,
@@ -691,7 +695,7 @@ export function LeftSidebar({
                   });
                   onSelectPresetViz?.("bubbles");
                 }}
-                title="Grow the feasible volume from one seed branch via warm-started 6-connected BFS so adjacent points never require elbow-up/elbow-down flips or joint velocity spikes"
+                title="Grow the feasible volume from one seed configuration via warm-started 6-connected BFS so adjacent points stay on a single continuous IK branch without joint-space discontinuities (shoulder, elbow, wrist, or redundant-joint jumps) or velocity spikes"
                 className={`rounded border px-2 py-0.5 text-[10px] font-medium transition ${
                   task.enforceSingleBranch
                     ? "border-emerald-500 bg-emerald-500/15 text-emerald-300"
@@ -762,8 +766,8 @@ export function LeftSidebar({
 
             <div className="text-[10px] leading-snug text-zinc-500">
               {task.enforceSingleBranch
-                ? "Single-branch BFS flood-fill active: excludes elbow flips & velocity spikes between neighbors."
-                : "Enable 1-Branch to guarantee continuous neighbor transitions without elbow-up/down flips."}
+                ? "Single-branch BFS active: enforces joint-space continuity across all joints without configuration jumps or velocity spikes."
+                : "Enable 1-Branch to enforce continuous joint-space transitions without branch flips (shoulder, elbow, wrist, or redundant-joint jumps)."}
             </div>
           </div>
 
@@ -925,7 +929,7 @@ export function LeftSidebar({
                   Must-Reach 3D Waypoints ({waypoints.length})
                 </div>
                 <div className="text-[10px] text-zinc-500">
-                  Pin key points in 3D to test exact pose feasibility
+                  Magenta markers + X/Y/Z legs measured from datum
                 </div>
               </div>
               {waypoints.length > 0 && (
@@ -938,13 +942,37 @@ export function LeftSidebar({
               )}
             </div>
 
+            <div className="flex items-center justify-between rounded border border-[#252830] bg-[#101216] px-2 py-1 text-[10px]">
+              <span className="text-zinc-400">Measure Datum</span>
+              <div className="flex gap-1">
+                {(
+                  [
+                    { id: "base", label: "Robot Base" },
+                    { id: "world", label: "World (0,0,0)" },
+                  ] as const
+                ).map((d) => (
+                  <button
+                    key={d.id}
+                    onClick={() => onWaypointDatumChange(d.id)}
+                    className={`rounded-sm px-1.5 py-0.5 font-mono text-[10px] transition ${
+                      waypointDatum === d.id
+                        ? "bg-cyan-500/20 font-semibold text-cyan-300"
+                        : "text-zinc-500 hover:text-zinc-200"
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               onClick={() =>
                 onInteractionModeChange(interactionMode === "waypoint" ? "ik" : "waypoint")
               }
               className={`flex w-full items-center justify-center gap-1.5 rounded border py-1.5 text-[11px] font-medium transition ${
                 interactionMode === "waypoint"
-                  ? "border-emerald-500 bg-emerald-500/20 text-emerald-200"
+                  ? "border-fuchsia-500 bg-fuchsia-500/20 text-fuchsia-200"
                   : "border-[#2d323e] bg-[#181b22] text-zinc-200 hover:border-zinc-500"
               }`}
             >
@@ -954,46 +982,66 @@ export function LeftSidebar({
                 : "Pin Waypoints in 3D"}
             </button>
 
-            {waypoints.length > 0 && (
-              <div className="space-y-1">
-                <div className="font-mono text-[10px] text-zinc-400">
-                  Feasible: <span className="text-emerald-400">{feasibleWpCount}/{waypoints.length}</span>
-                </div>
-                {waypoints.map((wp) => (
-                  <div
-                    key={wp.id}
-                    onClick={() => onPoseToWaypoint(wp)}
-                    className="flex cursor-pointer items-center justify-between rounded border border-[#252830] bg-[#101216] px-2.5 py-1.5 hover:border-zinc-600"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            wp.feasible ? "bg-emerald-500" : wp.reachable ? "bg-amber-400" : "bg-red-500"
-                          }`}
-                        />
-                        <span className="font-medium text-zinc-200">{wp.label}</span>
-                        <span className="font-mono text-[9px] text-zinc-500">
-                          [{wp.position.map((v) => v.toFixed(2)).join(", ")}]
-                        </span>
-                      </div>
-                      {wp.reason && (
-                        <div className="mt-0.5 pl-3.5 text-[9px] text-amber-300/90">{wp.reason}</div>
-                      )}
-                    </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteWaypoint(wp.id);
-                      }}
-                      className="text-zinc-500 hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+            {waypoints.length > 0 && (() => {
+              const datum: Vec3 = waypointDatum === "base" ? mount.basePosition : [0, 0, 0];
+              const fmtS = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+              return (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between font-mono text-[10px] text-zinc-400">
+                    <span>
+                      Feasible: <span className="text-fuchsia-300">{feasibleWpCount}/{waypoints.length}</span>
+                    </span>
+                    <span className="text-cyan-400/90">
+                      from {waypointDatum === "base" ? "Base" : "Origin"}
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
+                  {waypoints.map((wp) => {
+                    const dx = wp.position[0] - datum[0];
+                    const dy = wp.position[1] - datum[1];
+                    const dz = wp.position[2] - datum[2];
+                    const dist = Math.hypot(dx, dy, dz);
+                    return (
+                      <div
+                        key={wp.id}
+                        onClick={() => onPoseToWaypoint(wp)}
+                        className="flex cursor-pointer items-center justify-between rounded border border-[#252830] bg-[#101216] px-2.5 py-1.5 hover:border-fuchsia-500/50"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                                wp.feasible ? "bg-fuchsia-400" : wp.reachable ? "bg-amber-400" : "bg-red-500"
+                              }`}
+                            />
+                            <span className="font-medium text-zinc-100">{wp.label}</span>
+                            <span className="font-mono text-[10px] text-cyan-300 tabular">
+                              ‖Δ‖ {dist.toFixed(2)} m
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap gap-2 pl-4 font-mono text-[9px] tabular">
+                            <span className="text-red-400">ΔX {fmtS(dx)}m</span>
+                            <span className="text-emerald-400">ΔY {fmtS(dy)}m</span>
+                            <span className="text-blue-400">ΔZ {fmtS(dz)}m</span>
+                          </div>
+                          {wp.reason && (
+                            <div className="mt-0.5 pl-4 text-[9px] text-amber-300/90">{wp.reason}</div>
+                          )}
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteWaypoint(wp.id);
+                          }}
+                          className="text-zinc-500 hover:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Robot Base Mount */}

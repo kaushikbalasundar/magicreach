@@ -92,6 +92,7 @@ export function StudioApp() {
   const [lastIk, setLastIk] = useState<IKSolution | null>(null);
 
   const [waypoints, setWaypoints] = useState<PinnedWaypoint[]>([]);
+  const [waypointDatum, setWaypointDatum] = useState<"base" | "world">("base");
   const [selectedObstacleId, setSelectedObstacleId] = useState<string | null>(null);
 
   const [reportOpen, setReportOpen] = useState<boolean>(false);
@@ -383,6 +384,15 @@ export function StudioApp() {
     [activeRobotId, task, minReachabilityPct, bubbleShape]
   );
 
+  // Publish pinned 3D waypoints + datum X/Y/Z measurement lines to ROS 2 (/magicreach/waypoints)
+  useEffect(() => {
+    const client = clientRef.current;
+    if (!client || rosStatus !== "open") return;
+    const datum: Vec3 = waypointDatum === "base" ? mount.basePosition : [0, 0, 0];
+    const datumLabel = waypointDatum === "base" ? "Base" : "World";
+    client.publishWaypointMarkers(waypoints, datum, datumLabel);
+  }, [waypoints, waypointDatum, mount.basePosition, rosStatus]);
+
   const handleJointChange = useCallback(
     (idx: number, val: number) => {
       setJointAngles((prev) => {
@@ -467,6 +477,8 @@ export function StudioApp() {
             if (m === "waypoint") setClickToIkEnabled(true);
           }}
           waypoints={waypoints}
+          waypointDatum={waypointDatum}
+          onWaypointDatumChange={setWaypointDatum}
           onPoseToWaypoint={(wp) => {
             if (wp.jointAngles) {
               setJointAngles(wp.jointAngles);
@@ -492,8 +504,39 @@ export function StudioApp() {
             showEllipsoid={showEllipsoid}
             showObstacles={showObstacles}
             publishPointActive={clickToIkEnabled || interactionMode === "waypoint"}
+            pinGroundZ={mount.basePosition[2] + 0.25}
             onPointClicked={handlePointClicked}
           />
+
+          {waypoints.length > 0 && (() => {
+            const latest = waypoints[waypoints.length - 1];
+            const datum: Vec3 = waypointDatum === "base" ? mount.basePosition : [0, 0, 0];
+            const dx = latest.position[0] - datum[0];
+            const dy = latest.position[1] - datum[1];
+            const dz = latest.position[2] - datum[2];
+            const dist = Math.hypot(dx, dy, dz);
+            const fmtS = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(3)}`;
+            return (
+              <div className="pointer-events-auto absolute top-14 right-3 z-20 rounded border border-fuchsia-500/45 bg-[#13151a]/95 px-3 py-2 font-mono text-[10px] tabular shadow-lg">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="flex items-center gap-1.5 font-semibold text-fuchsia-300">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        latest.feasible ? "bg-fuchsia-400" : latest.reachable ? "bg-amber-400" : "bg-red-500"
+                      }`}
+                    />
+                    {latest.label} from {waypointDatum === "base" ? "Robot Base" : "World"}
+                  </span>
+                  <span className="text-cyan-300">‖Δ‖ {dist.toFixed(3)} m</span>
+                </div>
+                <div className="mt-1 flex gap-3 text-[10px]">
+                  <span className="text-red-400">ΔX {fmtS(dx)} m</span>
+                  <span className="text-emerald-400">ΔY {fmtS(dy)} m</span>
+                  <span className="text-blue-400">ΔZ {fmtS(dz)} m</span>
+                </div>
+              </div>
+            );
+          })()}
 
           {rosStatus !== "open" && (
             <div className="pointer-events-none absolute top-14 left-1/2 z-30 -translate-x-1/2 rounded border border-amber-500/50 bg-[#13151a]/95 px-3.5 py-2 font-mono text-[11px] text-amber-200">
