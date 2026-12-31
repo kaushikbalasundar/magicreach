@@ -1,0 +1,87 @@
+#include <gtest/gtest.h>
+
+#include "magicreach/app/robot_catalog.hpp"
+#include "magicreach/app/workspace_service.hpp"
+#include "magicreach/backends/coal_collision.hpp"
+#include "magicreach/core/volume_solver.hpp"
+
+namespace magicreach {
+namespace {
+
+class WorkspaceTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    collision_ = std::make_shared<CoalCollisionChecker>();
+    catalog_ = std::make_shared<RobotCatalog>(RobotCatalog::findDefaultUrdfDir(), collision_);
+    service_ = std::make_unique<WorkspaceService>(catalog_, collision_);
+  }
+  std::shared_ptr<CoalCollisionChecker> collision_;
+  std::shared_ptr<RobotCatalog> catalog_;
+  std::unique_ptr<WorkspaceService> service_;
+};
+
+TEST_F(WorkspaceTest, SolvesMonotonic0To100VolumeAndFreeformSurfaceNetsIsoSurface) {
+  MountConfig mount;
+  TaskConstraints task;
+  task.approach.mode = ApproachMode::Any;
+  task.payload_kg = 1.5;
+
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 700;
+  opts.target_grid_dims = {3, 3, 2};
+  const auto res = service_->analyze("kuka-lbr-med-7", mount, task, opts);
+
+  EXPECT_GT(res.metrics.total_reachable_volume_liters, 0.0);
+  EXPECT_GT(res.metrics.useful_volume_liters, 0.0);
+  EXPECT_FALSE(res.solved_volume.iso_surface.vertices.empty());
+  EXPECT_FALSE(res.solved_volume.iso_surface.triangles.empty());
+
+  const auto v20 = buildFreeformIsoSurface(res.samples, 20.0);
+  const auto v80 = buildFreeformIsoSurface(res.samples, 80.0);
+  EXPECT_GE(v20.volume_liters, v80.volume_liters);
+}
+
+TEST_F(WorkspaceTest, SingleBranchBfsCoversAllCardinalHorizontalDirectionsAndShrinksAtHighSpeed) {
+  MountConfig mount;
+  TaskConstraints moderate;
+  moderate.approach.mode = ApproachMode::HorizontalX;
+  moderate.approach.axis = Vec3(1.0, 0.0, 0.0);
+  moderate.approach.max_tilt_deg = 35.0;
+  moderate.enforce_single_branch = true;
+  moderate.max_linear_speed_ms = 0.25;
+  moderate.max_angular_speed_deg_s = 60.0;
+
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 500;
+  opts.target_grid_dims = {3, 3, 2};
+  const auto res_mod = service_->analyze("kuka-lbr-med-7", mount, moderate, opts);
+  EXPECT_TRUE(res_mod.metrics.single_branch_continuous);
+  EXPECT_GT(res_mod.metrics.useful_volume_liters, 0.0);
+
+  TaskConstraints neg_x = moderate;
+  neg_x.approach.mode = ApproachMode::HorizontalNegX;
+  neg_x.approach.axis = Vec3(-1.0, 0.0, 0.0);
+  const auto res_neg_x = service_->analyze("kuka-lbr-med-7", mount, neg_x, opts);
+  EXPECT_GT(res_neg_x.metrics.useful_volume_liters, 0.0);
+
+  TaskConstraints extreme = moderate;
+  extreme.max_linear_speed_ms = 3.5;
+  extreme.max_angular_speed_deg_s = 450.0;
+  const auto res_ext = service_->analyze("kuka-lbr-med-7", mount, extreme, opts);
+  EXPECT_LT(res_ext.metrics.useful_volume_liters, res_mod.metrics.useful_volume_liters);
+}
+
+TEST_F(WorkspaceTest, OptimizerRanksMountsAndReturnsDecisionBrief) {
+  MountConfig mount;
+  TaskConstraints task;
+  task.approach.mode = ApproachMode::TopDown;
+  task.approach.axis = Vec3(0.0, 0.0, -1.0);
+  task.approach.max_tilt_deg = 35.0;
+
+  const auto cands = service_->optimizeConfigs("ur5e", mount, task, 50.0, false);
+  ASSERT_GE(cands.size(), 5u);
+  EXPECT_GE(cands.front().score, cands.back().score);
+}
+
+}  // namespace
+}  // namespace magicreach

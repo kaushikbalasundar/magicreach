@@ -20,6 +20,7 @@ interface HeaderBarProps {
   solvedVolume: SolvedWorkspaceVolume | null;
   bubbleShape: BubbleShape;
   bestCandidate: ConfigCandidate | null;
+  rosStatus?: "connecting" | "open" | "reconnecting" | "closed";
   onOpenReport: () => void;
   onOpenEnvision: () => void;
   onDownloadUrdf: () => void;
@@ -31,6 +32,7 @@ export function HeaderBar({
   solvedVolume,
   bubbleShape,
   bestCandidate,
+  rosStatus,
   onOpenReport,
   onOpenEnvision,
   onDownloadUrdf,
@@ -78,6 +80,29 @@ export function HeaderBar({
             <path d="M12 19A7 7 0 0 0 5 12" stroke="#3b82f6" strokeWidth="1.5" strokeDasharray="2 2" />
           </svg>
           <span className="font-semibold tracking-tight text-zinc-100">MagicReach</span>
+          {rosStatus && (
+            <span
+              title="Live ROS 2 Lyrical (C++20 Pinocchio + TRAC-IK + Coal) over rmw_zenohd WebSocket CDR"
+              className={`hidden items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-medium sm:inline-flex ${
+                rosStatus === "open"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : rosStatus === "connecting" || rosStatus === "reconnecting"
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  : "border-red-500/40 bg-red-500/10 text-red-300"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  rosStatus === "open"
+                    ? "bg-emerald-400"
+                    : rosStatus === "closed"
+                    ? "bg-red-400"
+                    : "bg-amber-400"
+                }`}
+              />
+              ROS 2 · Zenoh
+            </span>
+          )}
         </div>
 
         <span className="h-4 w-px bg-[#272b34]" />

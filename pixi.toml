@@ -1,9 +1,9 @@
 [workspace]
 name = "magicreach"
-version = "0.2.0"
-description = "AI-powered 3D robotic workspace analysis studio, configuration optimizer, and native ROS 2 Lyrical / Pixi kinematic engine."
+version = "0.3.0"
+description = "C++20 / ROS 2 Lyrical robotic workspace analysis engine (Pinocchio + TRAC-IK + Coal) with native rmw_zenoh_cpp + zenoh-ros-web 3D studio."
 channels = ["https://prefix.dev/conda-forge"]
-platforms = ["linux-64", "osx-arm64", "win-64"]
+platforms = ["linux-64", "osx-arm64"]
 
 [dependencies]
 python = ">=3.11"
@@ -12,19 +12,39 @@ numpy = ">=1.26,<3"
 pytest = ">=8.0"
 colcon-common-extensions = ">=0.3"
 setuptools = ">=68,<80"
+c-compiler = "*"
+cxx-compiler = "*"
+cmake = ">=3.28,<4"
+ninja = "*"
+pkg-config = "*"
+nlohmann_json = "*"
+gtest = "*"
 
 [feature.lyrical]
 channels = ["https://prefix.dev/robostack-lyrical", "https://prefix.dev/conda-forge"]
 
 [feature.lyrical.dependencies]
 ros-lyrical-ros-base = "*"
+ros-lyrical-ament-cmake = "*"
+ros-lyrical-ament-cmake-gtest = "*"
+ros-lyrical-rosidl-default-generators = "*"
+ros-lyrical-rosidl-default-runtime = "*"
+ros-lyrical-rclcpp = "*"
+ros-lyrical-rmw-zenoh-cpp = "*"
+ros-lyrical-trac-ik-lib = "*"
+ros-lyrical-pinocchio = "*"
+ros-lyrical-coal = "*"
+ros-lyrical-kdl-parser = "*"
+ros-lyrical-interactive-markers = "*"
 ros-lyrical-robot-state-publisher = "*"
 ros-lyrical-joint-state-publisher = "*"
 ros-lyrical-xacro = "*"
 ros-lyrical-tf2-ros = "*"
+ros-lyrical-tf2-msgs = "*"
 ros-lyrical-visualization-msgs = "*"
 ros-lyrical-sensor-msgs = "*"
 ros-lyrical-geometry-msgs = "*"
+ros-lyrical-std-msgs = "*"
 ros-lyrical-std-srvs = "*"
 
 [feature.desktop]
@@ -39,26 +59,33 @@ desktop = { features = ["lyrical", "desktop"], solve-group = "lyrical" }
 
 [activation.env]
 MAGICREACH_ROOT = "$PIXI_PROJECT_ROOT"
+RMW_IMPLEMENTATION = "rmw_zenoh_cpp"
+ZENOH_ROUTER_PORT = "7491"
+ZENOH_ROUTER_WS_PORT = "7492"
+ZENOH_CONFIG_OVERRIDE = 'connect/endpoints=["tcp/127.0.0.1:7491"]'
 
 [tasks]
-# --- Web Studio (Next.js + Three.js) ---
+# --- C++20 Core Library & Native CLI ---
+build-cpp = { cmd = "cmake -S cpp -B cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build cpp/build", description = "Build C++20 libmagicreach_core, magicreach_cli, and GoogleTest suite" }
+test-cpp = { cmd = "ctest --test-dir cpp/build --output-on-failure", depends-on = ["build-cpp"], description = "Run C++20 GoogleTest suite" }
+cli = { cmd = "./cpp/build/magicreach_cli", depends-on = ["build-cpp"], description = "Run native C++20 MagicReach headless CLI" }
+
+# --- ROS 2 Lyrical Packages (magicreach_interfaces + magicreach_ros via colcon + rmw_zenoh_cpp) ---
+build-ros = { cmd = "colcon build --base-paths magicreach_interfaces magicreach_ros --cmake-args -G Ninja -DCMAKE_BUILD_TYPE=Release", description = "Build C++20 ROS 2 Lyrical interfaces and workspace analyzer node" }
+router = { cmd = "bash scripts/router.sh", description = "Start stock rmw_zenohd router with TCP (7491) and browser WebSocket (7492) endpoints" }
+ros-node = { cmd = "bash -c 'source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py'", depends-on = ["build-ros"], description = "Launch native C++20 magicreach_ros node + robot_state_publisher over rmw_zenoh_cpp" }
+ros-rviz = { cmd = "bash -c 'source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py launch_rviz:=true'", depends-on = ["build-ros"], description = "Launch magicreach_ros with RViz2 (use: pixi run -e desktop ros-rviz)" }
+
+# --- Web Studio (Next.js + zenoh-ros-web) ---
 web-install = "npm install"
 web-dev = "npm run dev"
 web-build = "npm run build"
 web-start = "npm run start"
 
-# --- ROS 2 Package (colcon + rclpy) ---
-build-ros = { cmd = "colcon build --base-paths magicreach_ros --symlink-install", description = "Build the magicreach_ros ROS 2 package via colcon" }
-ros-node = { cmd = "bash -c 'source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py'", depends-on = ["build-ros"], description = "Launch magicreach_ros workspace analyzer node + robot_state_publisher" }
-ros-rviz = { cmd = "bash -c 'source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py launch_rviz:=true'", depends-on = ["build-ros"], description = "Launch magicreach_ros with RViz2 (use: pixi run -e desktop ros-rviz)" }
-ros-brief = { cmd = "bash -c 'source install/setup.bash && ros2 run magicreach_ros workspace_node --ros-args -p once:=true'", depends-on = ["build-ros"], description = "Run one-shot ROS 2 workspace analysis and print Decision Brief" }
-
-# --- Combined Dev & Headless CLI ---
-dev = { cmd = "bash -c 'source install/setup.bash && (ros2 launch magicreach_ros magicreach.launch.py &) && npm run dev'", depends-on = ["build-ros"], description = "Run both ROS 2 magicreach_ros node and the 3D Web Studio together" }
-cli = "npm run cli --"
-brief = "npm run cli -- optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief"
+# --- Full Stack Dev ---
+dev = { cmd = "bash -c 'source install/setup.bash && (bash scripts/router.sh &) && sleep 1 && (ros2 launch magicreach_ros magicreach.launch.py &) && npm run dev'", depends-on = ["build-ros"], description = "Run rmw_zenohd + native C++20 magicreach_ros node + zenoh-ros-web 3D Studio together" }
 
 # --- Verification ---
 test-web = "npm test"
-test-ros = "bash -c 'PYTHONPATH=magicreach_ros pytest magicreach_ros/test'"
-test = { depends-on = ["test-web", "test-ros"], description = "Run full Vitest (TS) and Pytest (ROS 2) test suites" }
+test-ros = { cmd = "colcon test --base-paths magicreach_interfaces magicreach_ros --event-handlers console_cohesion+ && colcon test-result --all --verbose", depends-on = ["build-ros"], description = "Run ROS 2 Lyrical C++20 integration tests" }
+test = { depends-on = ["test-cpp", "test-ros", "test-web"], description = "Run full C++20, ROS 2 Lyrical, and Web test suites" }

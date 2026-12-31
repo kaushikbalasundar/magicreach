@@ -1,0 +1,356 @@
+#include "magicreach_ros/visualization_builders.hpp"
+
+#include <cmath>
+#include <cstring>
+
+namespace magicreach_ros {
+
+namespace {
+
+geometry_msgs::msg::Point toPt(const magicreach::Vec3& v) {
+  geometry_msgs::msg::Point p;
+  p.x = v.x();
+  p.y = v.y();
+  p.z = v.z();
+  return p;
+}
+
+std_msgs::msg::ColorRGBA rgba(float r, float g, float b, float a) {
+  std_msgs::msg::ColorRGBA c;
+  c.r = r; c.g = g; c.b = b; c.a = a;
+  return c;
+}
+
+float packRgb(uint8_t r, uint8_t g, uint8_t b) {
+  const uint32_t u = (static_cast<uint32_t>(r) << 16) |
+                     (static_cast<uint32_t>(g) << 8) |
+                     static_cast<uint32_t>(b);
+  float f = 0.0f;
+  std::memcpy(&f, &u, sizeof(float));
+  return f;
+}
+
+sensor_msgs::msg::PointField makeField(const std::string& name, uint32_t offset) {
+  sensor_msgs::msg::PointField pf;
+  pf.name = name;
+  pf.offset = offset;
+  pf.datatype = sensor_msgs::msg::PointField::FLOAT32;
+  pf.count = 1;
+  return pf;
+}
+
+}  // namespace
+
+sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
+    const magicreach::WorkspaceAnalysisResult& analysis,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp) {
+  sensor_msgs::msg::PointCloud2 cloud;
+  cloud.header.stamp = stamp;
+  cloud.header.frame_id = frame_id;
+  cloud.height = 1;
+  cloud.width = static_cast<uint32_t>(analysis.samples.size());
+  cloud.is_bigendian = false;
+  cloud.is_dense = true;
+
+  // 9 float32 fields = 36 bytes per point (GPU-ready for zenoh-ros-web point-cloud colorBy!)
+  cloud.fields = {
+      makeField("x", 0),
+      makeField("y", 4),
+      makeField("z", 8),
+      makeField("rgb", 12),
+      makeField("feasible", 16),
+      makeField("manipulability", 20),
+      makeField("torque", 24),
+      makeField("speed", 28),
+      makeField("spin", 32),
+  };
+  cloud.point_step = 36;
+  cloud.row_step = cloud.point_step * cloud.width;
+  cloud.data.resize(cloud.row_step);
+
+  for (size_t i = 0; i < analysis.samples.size(); ++i) {
+    const auto& s = analysis.samples[i];
+    uint8_t r = 51, g = 65, b = 85;
+    if (s.useful) {
+      r = 16; g = 185; b = 129;  // emerald
+    } else if (s.collision_free && s.torque_feasible) {
+      r = 59; g = 130; b = 246;  // blue
+    }
+
+    const float vals[9] = {
+        static_cast<float>(s.position.x()),
+        static_cast<float>(s.position.y()),
+        static_cast<float>(s.position.z()),
+        packRgb(r, g, b),
+        s.useful ? 1.0f : 0.0f,
+        static_cast<float>(s.manipulability_norm),
+        static_cast<float>(s.torque_ratio),
+        static_cast<float>(s.max_linear_speed_ms),
+        static_cast<float>(s.achievable_spin_deg),
+    };
+    std::memcpy(cloud.data.data() + i * 36, vals, sizeof(vals));
+  }
+  return cloud;
+}
+
+visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
+    const magicreach::WorkspaceAnalysisResult& analysis,
+    const magicreach::ForwardKinematicsState& live_fk,
+    const magicreach::ManipulabilityEllipsoid& live_ell,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp) {
+  visualization_msgs::msg::MarkerArray arr;
+
+  // Clear previous markers cleanly first
+  visualization_msgs::msg::Marker del;
+  del.header.stamp = stamp;
+  del.header.frame_id = frame_id;
+  del.action = visualization_msgs::msg::Marker::DELETEALL;
+  arr.markers.push_back(del);
+
+  auto baseMarker = [&](const std::string& ns, int32_t id, int32_t type) {
+    visualization_msgs::msg::Marker m;
+    m.header.stamp = stamp;
+    m.header.frame_id = frame_id;
+    m.ns = ns;
+    m.id = id;
+    m.type = type;
+    m.action = visualization_msgs::msg::Marker::ADD;
+    m.pose.orientation.w = 1.0;
+    return m;
+  };
+
+  // 1. Solved Feasible Workspace Envelope (Freeform Surface Nets TRIANGLE_LIST or Inscribed Shape)
+  const auto& sv = analysis.solved_volume;
+  if (sv.active_shape == magicreach::BubbleShape::Organic &&
+      !sv.iso_surface.triangles.empty()) {
+    auto m = baseMarker("iso_surface", 1, visualization_msgs::msg::Marker::TRIANGLE_LIST);
+    m.scale.x = m.scale.y = m.scale.z = 1.0;
+    m.color = rgba(0.06f, 0.72f, 0.51f, 0.30f);
+    m.points.reserve(sv.iso_surface.triangles.size() * 3);
+    for (const auto& tri : sv.iso_surface.triangles) {
+      m.points.push_back(toPt(sv.iso_surface.vertices[tri[0]]));
+      m.points.push_back(toPt(sv.iso_surface.vertices[tri[1]]));
+      m.points.push_back(toPt(sv.iso_surface.vertices[tri[2]]));
+    }
+    arr.markers.push_back(std::move(m));
+  } else if (sv.active.volume_liters > 0.0) {
+    const auto& b = sv.active;
+    if (b.shape == magicreach::BubbleShape::Sphere) {
+      auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::SPHERE);
+      m.pose.position = toPt(b.center);
+      m.scale.x = m.scale.y = m.scale.z = 2.0 * b.radius;
+      m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
+      arr.markers.push_back(std::move(m));
+    } else if (b.shape == magicreach::BubbleShape::Ellipsoid) {
+      auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::SPHERE);
+      m.pose.position = toPt(b.center);
+      magicreach::Mat3 R;
+      R.col(0) = b.axes[0]; R.col(1) = b.axes[1]; R.col(2) = b.axes[2];
+      if (R.determinant() < 0.0) R.col(2) = -R.col(2);
+      const Eigen::Quaterniond q(R);
+      m.pose.orientation.x = q.x(); m.pose.orientation.y = q.y();
+      m.pose.orientation.z = q.z(); m.pose.orientation.w = q.w();
+      m.scale.x = 2.0 * b.radii.x(); m.scale.y = 2.0 * b.radii.y(); m.scale.z = 2.0 * b.radii.z();
+      m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
+      arr.markers.push_back(std::move(m));
+    } else if (b.shape == magicreach::BubbleShape::Cylinder) {
+      auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::CYLINDER);
+      m.pose.position = toPt(b.center);
+      m.scale.x = m.scale.y = 2.0 * b.radius;
+      m.scale.z = b.height;
+      m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
+      arr.markers.push_back(std::move(m));
+    } else if (b.shape == magicreach::BubbleShape::Cuboid) {
+      auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::CUBE);
+      m.pose.position = toPt(b.center);
+      m.scale.x = b.size.x(); m.scale.y = b.size.y(); m.scale.z = b.size.z();
+      m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
+      arr.markers.push_back(std::move(m));
+    }
+  }
+
+  // 2. Live Yoshikawa Manipulability Ellipsoid at TCP (yellow translucent ellipsoid)
+  if (live_ell.radii.x() > 1e-4) {
+    auto em = baseMarker("ellipsoid", 10, visualization_msgs::msg::Marker::SPHERE);
+    em.pose.position = toPt(live_fk.tcp_position);
+    magicreach::Mat3 R;
+    R.col(0) = live_ell.axes[0]; R.col(1) = live_ell.axes[1]; R.col(2) = live_ell.axes[2];
+    if (R.determinant() < 0.0) R.col(2) = -R.col(2);
+    const Eigen::Quaterniond q(R);
+    em.pose.orientation.x = q.x(); em.pose.orientation.y = q.y();
+    em.pose.orientation.z = q.z(); em.pose.orientation.w = q.w();
+    const double vis_scale = 0.16 / std::max(0.2, live_ell.radii.x());
+    em.scale.x = std::max(0.012, 2.0 * live_ell.radii.x() * vis_scale);
+    em.scale.y = std::max(0.012, 2.0 * live_ell.radii.y() * vis_scale);
+    em.scale.z = std::max(0.012, 2.0 * live_ell.radii.z() * vis_scale);
+    em.color = rgba(0.98f, 0.80f, 0.08f, 0.38f);
+    arr.markers.push_back(std::move(em));
+  }
+
+  // 3. Direct 3D Approach Cone Gizmo at TCP (amber cone lines when approach constrained)
+  if (auto app_ax = analysis.task.approach.targetAxis()) {
+    const magicreach::Vec3 dir = app_ax->normalized();
+    const magicreach::Vec3 ref = (std::abs(dir.x()) < 0.85) ? magicreach::Vec3::UnitX() : magicreach::Vec3::UnitY();
+    const magicreach::Vec3 u = ref.cross(dir).normalized();
+    const magicreach::Vec3 v = dir.cross(u).normalized();
+    const double cone_len = 0.16;
+    const double cone_r = cone_len * std::tan(std::clamp(analysis.task.approach.max_tilt_deg, 5.0, 80.0) * magicreach::kDeg2Rad);
+    const magicreach::Vec3 apex = live_fk.tcp_position;
+    const magicreach::Vec3 base_c = apex + dir * cone_len;
+
+    auto cm = baseMarker("approach_cone", 20, visualization_msgs::msg::Marker::LINE_LIST);
+    cm.scale.x = 0.004;
+    cm.color = rgba(0.96f, 0.62f, 0.04f, 0.88f);
+    constexpr int kSegs = 24;
+    for (int i = 0; i < kSegs; ++i) {
+      const double a0 = (2.0 * magicreach::kPi * i) / kSegs;
+      const double a1 = (2.0 * magicreach::kPi * (i + 1)) / kSegs;
+      const magicreach::Vec3 p0 = base_c + cone_r * (std::cos(a0) * u + std::sin(a0) * v);
+      const magicreach::Vec3 p1 = base_c + cone_r * (std::cos(a1) * u + std::sin(a1) * v);
+      cm.points.push_back(toPt(p0));
+      cm.points.push_back(toPt(p1));
+      if (i % 4 == 0) {
+        cm.points.push_back(toPt(apex));
+        cm.points.push_back(toPt(p0));
+      }
+    }
+    arr.markers.push_back(std::move(cm));
+  }
+
+  // 4. Direct 3D Helical Tool-Z Spin Spiral Gizmo around tool0 +Z (cyan LINE_STRIP)
+  if (analysis.task.required_tool_z_spin_deg > 0.0) {
+    const magicreach::Vec3 z = live_fk.tool_axis.normalized();
+    const magicreach::Vec3 ref = (std::abs(z.x()) < 0.85) ? magicreach::Vec3::UnitX() : magicreach::Vec3::UnitY();
+    const magicreach::Vec3 u = ref.cross(z).normalized();
+    const magicreach::Vec3 v = z.cross(u).normalized();
+    const double total_rad = 2.0 * analysis.task.required_tool_z_spin_deg * magicreach::kDeg2Rad;
+    const int steps = std::max(24, static_cast<int>(analysis.task.required_tool_z_spin_deg / 6.0));
+
+    auto sm = baseMarker("spin_spiral", 30, visualization_msgs::msg::Marker::LINE_STRIP);
+    sm.scale.x = 0.005;
+    sm.color = rgba(0.22f, 0.74f, 0.97f, 0.95f);
+    for (int i = 0; i <= steps; ++i) {
+      const double t = static_cast<double>(i) / steps;
+      const double ang = (t - 0.5) * total_rad;
+      const double axial = (t - 0.5) * 0.11;
+      const magicreach::Vec3 p = live_fk.tcp_position + z * axial + 0.045 * (std::cos(ang) * u + std::sin(ang) * v);
+      sm.points.push_back(toPt(p));
+    }
+    arr.markers.push_back(std::move(sm));
+  }
+
+  // 5. Target Grid Probes (SPHERE_LIST: green pass / amber constraint fail / red unreachable)
+  if (!analysis.target_grid.empty()) {
+    auto gm = baseMarker("target_grid", 40, visualization_msgs::msg::Marker::SPHERE_LIST);
+    gm.scale.x = gm.scale.y = gm.scale.z = 0.022;
+    for (const auto& g : analysis.target_grid) {
+      gm.points.push_back(toPt(g.position));
+      if (g.useful) gm.colors.push_back(rgba(0.13f, 0.77f, 0.37f, 0.90f));
+      else if (g.reachable) gm.colors.push_back(rgba(0.96f, 0.62f, 0.04f, 0.85f));
+      else gm.colors.push_back(rgba(0.94f, 0.27f, 0.27f, 0.80f));
+    }
+    arr.markers.push_back(std::move(gm));
+  }
+
+  // 6. Scene Obstacles (translucent keep-out boxes)
+  int32_t oid = 100;
+  for (const auto& o : analysis.task.obstacles) {
+    auto om = baseMarker("obstacles", oid++, visualization_msgs::msg::Marker::CUBE);
+    om.pose.position = toPt(o.center);
+    om.scale.x = o.size.x(); om.scale.y = o.size.y(); om.scale.z = o.size.z();
+    if (o.kind == "table") om.color = rgba(0.15f, 0.20f, 0.30f, 0.65f);
+    else om.color = rgba(0.92f, 0.35f, 0.15f, 0.38f);
+    arr.markers.push_back(std::move(om));
+  }
+
+  return arr;
+}
+
+sensor_msgs::msg::JointState buildJointStateMsg(
+    const magicreach::IKinematicsModel& model,
+    const Eigen::VectorXd& q,
+    const Eigen::VectorXd& torques_nm,
+    const rclcpp::Time& stamp) {
+  sensor_msgs::msg::JointState js;
+  js.header.stamp = stamp;
+  const auto joints = model.joints();
+  js.name.reserve(joints.size());
+  js.position.reserve(joints.size());
+  js.effort.reserve(joints.size());
+  for (size_t i = 0; i < joints.size(); ++i) {
+    js.name.push_back(joints[i].name);
+    js.position.push_back(i < static_cast<size_t>(q.size()) ? q[static_cast<Eigen::Index>(i)] : 0.0);
+    js.effort.push_back(i < static_cast<size_t>(torques_nm.size()) ? torques_nm[static_cast<Eigen::Index>(i)] : 0.0);
+  }
+  return js;
+}
+
+std::vector<geometry_msgs::msg::TransformStamped> buildAllLinkTransforms(
+    const magicreach::PinocchioModel& model,
+    const Eigen::VectorXd& q,
+    const magicreach::MountConfig& mount,
+    const std::string& world_frame,
+    const rclcpp::Time& stamp) {
+  const auto poses = model.computeAllBodyPosesWorld(q, mount);
+  std::vector<geometry_msgs::msg::TransformStamped> tfs;
+  tfs.reserve(poses.size());
+  for (const auto& [link_name, T] : poses) {
+    if (link_name == "universe" || link_name == world_frame) continue;
+    geometry_msgs::msg::TransformStamped tf;
+    tf.header.stamp = stamp;
+    tf.header.frame_id = world_frame;
+    tf.child_frame_id = link_name;
+    tf.transform.translation.x = T.translation().x();
+    tf.transform.translation.y = T.translation().y();
+    tf.transform.translation.z = T.translation().z();
+    const Eigen::Quaterniond quat(T.linear());
+    tf.transform.rotation.x = quat.x();
+    tf.transform.rotation.y = quat.y();
+    tf.transform.rotation.z = quat.z();
+    tf.transform.rotation.w = quat.w();
+    tfs.push_back(std::move(tf));
+  }
+  return tfs;
+}
+
+visualization_msgs::msg::InteractiveMarker buildObstacleInteractiveMarker(
+    const magicreach::ObstacleBox& obs,
+    const std::string& frame_id) {
+  visualization_msgs::msg::InteractiveMarker im;
+  im.header.frame_id = frame_id;
+  im.name = obs.id;
+  im.description = obs.label;
+  im.scale = static_cast<float>(std::max({0.25, obs.size.x(), obs.size.y(), obs.size.z()}) * 0.65);
+  im.pose.position = toPt(obs.center);
+  im.pose.orientation.w = 1.0;
+
+  visualization_msgs::msg::Marker box;
+  box.type = visualization_msgs::msg::Marker::CUBE;
+  box.scale.x = obs.size.x();
+  box.scale.y = obs.size.y();
+  box.scale.z = obs.size.z();
+  box.color = (obs.kind == "table") ? rgba(0.18f, 0.25f, 0.38f, 0.55f)
+                                    : rgba(0.95f, 0.45f, 0.15f, 0.45f);
+
+  visualization_msgs::msg::InteractiveMarkerControl box_ctrl;
+  box_ctrl.always_visible = true;
+  box_ctrl.interaction_mode = visualization_msgs::msg::InteractiveMarkerControl::MOVE_3D;
+  box_ctrl.markers.push_back(box);
+  im.controls.push_back(std::move(box_ctrl));
+
+  auto addAxis = [&](const std::string& name, double ox, double oy, double oz, double ow) {
+    visualization_msgs::msg::InteractiveMarkerControl c;
+    c.name = name;
+    c.orientation.x = ox; c.orientation.y = oy; c.orientation.z = oz; c.orientation.w = ow;
+    c.interaction_mode = visualization_msgs::msg::InteractiveMarkerControl::MOVE_AXIS;
+    im.controls.push_back(std::move(c));
+  };
+  addAxis("move_x", 1, 0, 0, 1);
+  addAxis("move_y", 0, 0, 1, 1);
+  addAxis("move_z", 0, 1, 0, 1);
+  return im;
+}
+
+}  // namespace magicreach_ros

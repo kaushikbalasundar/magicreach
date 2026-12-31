@@ -28,8 +28,9 @@ pnpm-debug.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# pixi & ROS 2 colcon artifacts
+# pixi, C++20 & ROS 2 colcon artifacts
 /.pixi/
+/cpp/build/
 /build/
 /install/
 /log/

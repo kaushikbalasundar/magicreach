@@ -34,7 +34,7 @@ import type {
   Vec3,
 } from "@/lib/kinematics";
 import { DEG2RAD, RAD2DEG } from "@/lib/kinematics";
-import type { InteractionMode, PinnedWaypoint } from "./Viewport3D";
+import type { InteractionMode, PinnedWaypoint } from "./ZenohViewport";
 
 export type SidebarStep = "motion" | "scene" | "workspace";
 

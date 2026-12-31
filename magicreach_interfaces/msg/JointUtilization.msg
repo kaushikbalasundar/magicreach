@@ -1,0 +1,9 @@
+string name
+float64 lower_deg
+float64 upper_deg
+float64 used_min_deg
+float64 used_max_deg
+float64 utilization_pct
+float64 peak_torque_nm
+float64 effort_limit_nm
+float64 torque_pct

@@ -19,7 +19,7 @@ import {
   type SolvedWorkspaceVolume,
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
-import type { InteractionMode, SliceAxis, VizMode } from "./Viewport3D";
+import type { InteractionMode, SliceAxis, VizMode } from "./ZenohViewport";
 
 interface ViewportOverlayProps {
   robot: RobotModel;

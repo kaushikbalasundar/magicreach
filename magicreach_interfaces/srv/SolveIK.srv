@@ -1,0 +1,17 @@
+geometry_msgs/Point target
+bool use_current_seed
+bool apply_to_robot
+---
+bool success
+bool collision_free
+string colliding_object
+float64 position_error_m
+float64 orientation_error_deg
+float64 manipulability
+float64 isotropy
+float64 max_torque_ratio
+float64 max_linear_speed_ms
+float64 max_angular_speed_deg_s
+float64 achievable_spin_deg
+float64[] joint_positions
+float64[] joint_torques_nm

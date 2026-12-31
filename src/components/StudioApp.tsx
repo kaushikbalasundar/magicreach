@@ -1,51 +1,58 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import JSZip from "jszip";
 import {
-  analyzeWorkspace,
-  checkChainCollisions,
-  computeContinuousEeRollSpan,
-  computeForwardKinematics,
   DEFAULT_MOUNT,
   DEFAULT_TASK,
-  envisionConfigurations,
-  parseUrdf,
-  parseUrdfFromZip,
-  solveInverseKinematics,
-  solveUsefulWorkspaceVolume,
-  vec3Dist,
-  type ApproachMode,
   type BubbleShape,
   type ConfigCandidate,
   type IKSolution,
   type MountConfig,
   type RobotModel,
+  type SolvedWorkspaceVolume,
   type TaskConstraintSpec,
   type Vec3,
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 import { getRobotCatalog } from "@/lib/robots/catalog";
-import type { WorkerRequest, WorkerResponse } from "@/workers/kinematics.worker";
+import { MagicReachRosClient, type RosConnectionState } from "@/lib/ros/client";
+import {
+  rosCandidateToUi,
+  rosIkToUi,
+  rosRobotToUiModel,
+  rosStateToUiAnalysis,
+  uiMountToRos,
+  uiTaskToRos,
+} from "@/lib/ros/state-mapper";
 import { HeaderBar } from "./HeaderBar";
 import { LeftSidebar, type SidebarStep } from "./LeftSidebar";
 import {
-  Viewport3D,
+  ZenohViewport,
   type InteractionMode,
   type PinnedWaypoint,
   type SliceAxis,
   type VizMode,
-} from "./Viewport3D";
+  type ZenohVizMode,
+} from "./ZenohViewport";
 import { ViewportOverlay } from "./ViewportOverlay";
 import { ReportDrawer } from "./ReportDrawer";
 
+const DEFAULT_ZENOH_WS = "ws://127.0.0.1:7492";
+
 export function StudioApp() {
-  const catalog = useMemo(() => getRobotCatalog(), []);
-  const [robots, setRobots] = useState<RobotModel[]>(catalog);
+  const initialCatalog = useMemo(() => getRobotCatalog(), []);
+  const [robots, setRobots] = useState<RobotModel[]>(initialCatalog);
   const [activeRobotId, setActiveRobotId] = useState<string>("kuka-lbr-med-7");
   const activeRobot = useMemo(
     () => robots.find((r) => r.id === activeRobotId) || robots[0],
     [robots, activeRobotId]
   );
+
+  const [wsUrl, setWsUrl] = useState<string>(DEFAULT_ZENOH_WS);
+  const [rosStatus, setRosStatus] = useState<RosConnectionState>("connecting");
+  const [rosError, setRosError] = useState<string | null>(null);
+  const clientRef = useRef<MagicReachRosClient | null>(null);
 
   const [mount, setMount] = useState<MountConfig>(DEFAULT_MOUNT);
   const [task, setTask] = useState<TaskConstraintSpec>(() => ({
@@ -61,12 +68,14 @@ export function StudioApp() {
   const [bubbleShape, setBubbleShape] = useState<BubbleShape>("organic");
 
   const [jointAngles, setJointAngles] = useState<number[]>(() => {
-    const initial = catalog.find((r) => r.id === "kuka-lbr-med-7") || catalog[0];
+    const initial = initialCatalog.find((r) => r.id === "kuka-lbr-med-7") || initialCatalog[0];
     return [...initial.homeAngles];
   });
 
   const [activeStep, setActiveStep] = useState<SidebarStep>("motion");
   const [analysis, setAnalysis] = useState<WorkspaceAnalysisResult | null>(null);
+  const [solvedVolume, setSolvedVolume] = useState<SolvedWorkspaceVolume | null>(null);
+  const [liveCollisionLabel, setLiveCollisionLabel] = useState<string | null>(null);
   const [isComputing, setIsComputing] = useState<boolean>(false);
 
   const [candidates, setCandidates] = useState<ConfigCandidate[]>([]);
@@ -78,9 +87,8 @@ export function StudioApp() {
   const [slicePosition, setSlicePosition] = useState<number>(0.15);
   const [showEllipsoid, setShowEllipsoid] = useState<boolean>(true);
   const [showObstacles, setShowObstacles] = useState<boolean>(true);
-  const [clickToIkEnabled, setClickToIkEnabled] = useState<boolean>(true);
+  const [clickToIkEnabled, setClickToIkEnabled] = useState<boolean>(false);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>("ik");
-  const [ikTarget, setIkTarget] = useState<Vec3 | null>(null);
   const [lastIk, setLastIk] = useState<IKSolution | null>(null);
 
   const [waypoints, setWaypoints] = useState<PinnedWaypoint[]>([]);
@@ -89,488 +97,328 @@ export function StudioApp() {
   const [reportOpen, setReportOpen] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Apply optional URL query parameters on mount
+  // Track whether we should send user changes to the C++20 ROS 2 node
+  const readyForCommandsRef = useRef<boolean>(false);
+
+  // Parse optional ?router=ws://... query param
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const armParam = params.get("arm");
-    const rollParam = params.get("roll");
-    const approachParam = params.get("approach");
-    const vizParam = params.get("viz");
-    const obsParam = params.get("obstacles");
-    const payloadParam = params.get("payload");
-    const reachParam = params.get("reach");
-    const shapeParam = params.get("shape");
-    const stepParam = params.get("step");
-    const singleBranchParam = params.get("singleBranch");
-    const linSpeedParam = params.get("linearSpeed");
-    const angSpeedParam = params.get("angularSpeed");
+    const routerParam = params.get("router");
+    if (routerParam) setWsUrl(routerParam);
+  }, []);
 
-    if (armParam) {
-      const found = catalog.find((r) => r.id === armParam);
-      if (found) {
-        setActiveRobotId(found.id);
-        setJointAngles([...found.homeAngles]);
-      }
-    }
-    if (stepParam === "motion" || stepParam === "scene" || stepParam === "workspace") {
-      setActiveStep(stepParam);
-    }
-    if (reachParam) {
-      const pct = Number(reachParam);
-      if (Number.isFinite(pct)) setMinReachabilityPct(Math.max(0, Math.min(100, pct)));
-    }
-    if (
-      shapeParam === "organic" ||
-      shapeParam === "sphere" ||
-      shapeParam === "ellipsoid" ||
-      shapeParam === "cylinder" ||
-      shapeParam === "cuboid"
-    ) {
-      setBubbleShape(shapeParam);
-    }
-
-    if (
-      rollParam ||
-      approachParam ||
-      obsParam ||
-      payloadParam ||
-      singleBranchParam ||
-      linSpeedParam ||
-      angSpeedParam
-    ) {
-      setTask((prev) => {
-        const next: TaskConstraintSpec = structuredClone(prev);
-        if (rollParam) {
-          const deg = Number(rollParam);
-          if (Number.isFinite(deg)) {
-            next.requiredEeRollDeg = Math.max(0, Math.min(360, deg));
-          }
-        }
-        if (singleBranchParam === "1" || singleBranchParam === "true") {
-          next.enforceSingleBranch = true;
-        }
-        if (linSpeedParam) {
-          const v = Number(linSpeedParam);
-          if (Number.isFinite(v)) next.maxCartesianSpeedMs = Math.max(0, Math.min(3, v));
-        }
-        if (angSpeedParam) {
-          const w = Number(angSpeedParam);
-          if (Number.isFinite(w)) next.maxAngularSpeedDegS = Math.max(0, Math.min(540, w));
-        }
-        if (
-          approachParam === "any" ||
-          approachParam === "top-down" ||
-          approachParam === "horizontal-x" ||
-          approachParam === "horizontal-neg-x" ||
-          approachParam === "horizontal-y" ||
-          approachParam === "horizontal-neg-y" ||
-          approachParam === "bottom-up"
-        ) {
-          const axisMap: Record<ApproachMode, Vec3> = {
-            any: [0, 0, -1],
-            "top-down": [0, 0, -1],
-            "bottom-up": [0, 0, 1],
-            "horizontal-x": [1, 0, 0],
-            "horizontal-neg-x": [-1, 0, 0],
-            "horizontal-y": [0, 1, 0],
-            "horizontal-neg-y": [0, -1, 0],
-            custom: [0, 0, -1],
-          };
-          next.approach = { ...next.approach, mode: approachParam, axis: axisMap[approachParam] };
-        }
-        if (obsParam === "none") next.obstacles = [];
-        if (payloadParam) {
-          const kg = Number(payloadParam);
-          if (Number.isFinite(kg)) next.payloadKg = Math.max(0, Math.min(30, kg));
-        }
-        return next;
-      });
-    }
-
-    if (
-      vizParam === "bubbles" ||
-      vizParam === "useful" ||
-      vizParam === "roll" ||
-      vizParam === "manipulability" ||
-      vizParam === "torque" ||
-      vizParam === "velocity" ||
-      vizParam === "voxels" ||
-      vizParam === "target-grid"
-    ) {
-      setVizMode(vizParam);
-    }
-  }, [catalog]);
-
-  // Web Worker setup
-  const workerRef = useRef<Worker | null>(null);
-  const reqIdRef = useRef<number>(1);
-  const latestAnalyzeReqRef = useRef<number>(0);
-  const latestEnvisionReqRef = useRef<number>(0);
-
+  // Connect to live C++20 ROS 2 Lyrical node over rmw_zenohd WebSocket (native CDR)
   useEffect(() => {
-    try {
-      const w = new Worker(new URL("../workers/kinematics.worker.ts", import.meta.url));
-      w.onmessage = (event: MessageEvent<WorkerResponse>) => {
-        const msg = event.data;
-        if (msg.type === "analyze-result") {
-          if (msg.requestId === latestAnalyzeReqRef.current) {
-            setAnalysis(msg.result);
-            setIsComputing(false);
-          }
-        } else if (msg.type === "envision-result") {
-          if (msg.requestId === latestEnvisionReqRef.current) {
-            setCandidates(msg.candidates);
-            setIsEnvisioning(false);
-          }
-        } else if (msg.type === "error") {
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = async () => {
+      try {
+        setRosError(null);
+        const client = await MagicReachRosClient.connect(wsUrl, (st) => {
+          if (!cancelled) setRosStatus(st);
+        });
+        if (cancelled) {
+          client.close();
+          return;
+        }
+        clientRef.current = client;
+
+        // Subscribe to latched /magicreach/state from C++20 node
+        client.subscribeState((rosState) => {
+          if (cancelled) return;
+          const mapped = rosStateToUiAnalysis(rosState);
+          setAnalysis(mapped.analysis);
+          setSolvedVolume(mapped.solvedVolume);
+          setActiveRobotId(rosState.active_robot.id);
+          setLiveCollisionLabel(
+            rosState.live_collision_free ? null : rosState.live_colliding_object || "Self-collision"
+          );
           setIsComputing(false);
-          setIsEnvisioning(false);
-        }
-      };
-      workerRef.current = w;
-      return () => {
-        w.terminate();
-        workerRef.current = null;
-      };
-    } catch {
-      workerRef.current = null;
-    }
-  }, []);
 
-  const stripMeshes = useCallback((r: RobotModel): RobotModel => {
-    if (!r.meshBuffers) return r;
-    const { meshBuffers: _unused, ...rest } = r;
-    void _unused;
-    return rest;
-  }, []);
-
-  // Run workspace analysis whenever activeRobot, mount, or task changes
-  useEffect(() => {
-    const reqId = ++reqIdRef.current;
-    latestAnalyzeReqRef.current = reqId;
-    setIsComputing(true);
-
-    const sampleCount = (task.requiredEeRollDeg ?? 0) > 0 ? 1500 : 2400;
-    const timer = setTimeout(() => {
-      if (workerRef.current) {
-        const payload: WorkerRequest = {
-          type: "analyze",
-          requestId: reqId,
-          robot: stripMeshes(activeRobot),
-          mount,
-          task,
-          sampleCount,
-        };
-        workerRef.current.postMessage(payload);
-      } else {
-        const res = analyzeWorkspace(activeRobot, mount, task, { sampleCount });
-        setAnalysis(res);
-        setIsComputing(false);
-      }
-    }, 80);
-
-    return () => clearTimeout(timer);
-  }, [activeRobot, mount, task, stripMeshes]);
-
-  // Real-time 60-fps useful volume re-solver
-  const solvedVolume = useMemo(() => {
-    if (!analysis) return null;
-    return solveUsefulWorkspaceVolume(
-      analysis.samples,
-      activeRobot,
-      mount,
-      minReachabilityPct,
-      bubbleShape
-    );
-  }, [analysis, activeRobot, mount, minReachabilityPct, bubbleShape]);
-
-  // Re-evaluate pinned 3D waypoints whenever arm, mount, or task constraints change
-  const evaluateWaypoint = useCallback(
-    (wp: { id: string; label: string; position: Vec3 }): PinnedWaypoint => {
-      const sol = solveInverseKinematics(activeRobot, wp.position, {
-        mount,
-        approach: task.approach,
-        obstacles: task.obstacles,
-        payloadKg: task.payloadKg,
-        multiStart: true,
-      });
-      const reqRz = task.requiredEeRollDeg ?? 0;
-      const reqLin = task.maxCartesianSpeedMs ?? 0;
-      const reqAng = task.maxAngularSpeedDegS ?? 0;
-      const torqueLimit = 1 / Math.max(0.5, task.torqueSafetyFactor || 1.0);
-      let achievableRzDeg: number | undefined;
-      let reason: string | undefined;
-
-      if (!sol.success) {
-        reason = "Out of kinematic reach / approach cone";
-      } else if (!sol.collisionFree) {
-        reason = `Collision: ${sol.collidingObstacle || "obstacle"}`;
-      } else if (sol.maxTorqueRatio > torqueLimit) {
-        reason = `Gravity torque ${(sol.maxTorqueRatio * 100).toFixed(0)}% exceeds limit`;
-      } else if (reqLin > 0 && (sol.maxLinearSpeedMs ?? 0) < reqLin) {
-        reason = `Linear speed ${(sol.maxLinearSpeedMs ?? 0).toFixed(2)} < ${reqLin.toFixed(2)} m/s`;
-      } else if (reqAng > 0 && (sol.maxAngularSpeedDegS ?? 0) < reqAng) {
-        reason = `Angular speed ${(sol.maxAngularSpeedDegS ?? 0).toFixed(0)} < ${reqAng.toFixed(0)}°/s`;
-      } else if (reqRz > 0) {
-        const rz = computeContinuousEeRollSpan(activeRobot, sol.jointAngles, {
-          mount,
-          obstacles: task.obstacles,
-          maxTotalSpanDeg: Math.max(580, reqRz * 2 + 40),
-          stepDeg: 20,
-          iterationsPerStep: 7,
-          requiredAngularSpeedDegS: reqAng,
+          // Update active robot metadata with authoritative Pinocchio joint limits
+          const uiRobot = rosRobotToUiModel(rosState.active_robot);
+          setRobots((prev) => {
+            const exists = prev.some((r) => r.id === uiRobot.id);
+            return exists
+              ? prev.map((r) => (r.id === uiRobot.id ? { ...r, ...uiRobot, urdfXml: r.urdfXml } : r))
+              : [uiRobot, ...prev];
+          });
+          readyForCommandsRef.current = true;
         });
-        achievableRzDeg = rz.achievableRollDeg;
-        if (rz.achievableRollDeg < reqRz - 1) {
-          reason = `Tool-Z Δθz = ±${rz.achievableRollDeg.toFixed(0)}° < ±${reqRz}°`;
+
+        // Subscribe to live /joint_states published by C++20 node
+        client.subscribeJointStates((js) => {
+          if (cancelled) return;
+          setJointAngles(Array.from(js.position));
+        });
+
+        // Fetch authoritative robot catalog from C++20 ROS 2 service
+        try {
+          const rosRobots = await client.listRobots();
+          if (!cancelled && rosRobots.length > 0) {
+            setRobots((prev) => {
+              const xmlById = new Map(prev.map((r) => [r.id, r.urdfXml]));
+              return rosRobots.map((rr) => ({
+                ...rosRobotToUiModel(rr),
+                urdfXml: xmlById.get(rr.id) ?? "",
+              }));
+            });
+          }
+        } catch {
+          // Wait for node service readiness on reconnect
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setRosStatus("closed");
+          setRosError(
+            err instanceof Error
+              ? err.message
+              : `Cannot reach rmw_zenohd at ${wsUrl}`
+          );
+          retryTimer = setTimeout(connect, 2500);
         }
       }
+    };
 
-      return {
-        ...wp,
-        reachable: sol.success,
-        feasible: !reason,
-        reason,
-        achievableRzDeg,
-        jointAngles: sol.success ? sol.jointAngles : undefined,
-      };
+    connect();
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      clientRef.current?.close();
+      clientRef.current = null;
+      readyForCommandsRef.current = false;
+    };
+  }, [wsUrl]);
+
+  // Debounced call to /magicreach/analyze_workspace whenever mount, task, threshold, or shape changes
+  const sendAnalyze = useCallback(
+    (m: MountConfig, t: TaskConstraintSpec, pct: number, shape: BubbleShape) => {
+      const client = clientRef.current;
+      if (!client || !readyForCommandsRef.current) return;
+      setIsComputing(true);
+      const sampleCount = (t.requiredEeRollDeg ?? 0) > 0 ? 900 : 1400;
+      client
+        .analyzeWorkspace(uiMountToRos(m), uiTaskToRos(t, pct, shape), sampleCount)
+        .then((res) => {
+          if (res.ok) {
+            const mapped = rosStateToUiAnalysis(res.state);
+            setAnalysis(mapped.analysis);
+            setSolvedVolume(mapped.solvedVolume);
+            setLiveCollisionLabel(
+              res.state.live_collision_free
+                ? null
+                : res.state.live_colliding_object || "Self-collision"
+            );
+          }
+          setIsComputing(false);
+        })
+        .catch(() => setIsComputing(false));
     },
-    [activeRobot, mount, task]
+    []
   );
 
-  useEffect(() => {
-    if (waypoints.length === 0) return;
-    setWaypoints((prev) => prev.map((wp) => evaluateWaypoint(wp)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRobot.id, mount, task]);
-
-  // Auto-pose the arm into a guaranteed collision-free & self-collision-free pose inside the solved workspace
-  useEffect(() => {
-    if (!solvedVolume?.recommendedPoseTarget) return;
-    const target = solvedVolume.recommendedPoseTarget;
-    const sol = solveInverseKinematics(activeRobot, target, {
-      mount,
-      approach: task.approach,
-      obstacles: task.obstacles,
-      payloadKg: task.payloadKg,
-      maxIterations: 45,
-      multiStart: true,
-    });
-    if (sol.success && sol.collisionFree) {
-      setJointAngles(sol.jointAngles);
-      return;
-    }
-    // Fallback: pick the closest already-verified collision-free useful sample
-    if (analysis && analysis.samples.length > 0) {
-      let bestSample: typeof analysis.samples[number] | null = null;
-      let bestDist = Infinity;
-      for (const s of analysis.samples) {
-        if (!s.useful || !s.collisionFree) continue;
-        const d = vec3Dist(s.position, target);
-        if (d < bestDist) {
-          bestDist = d;
-          bestSample = s;
-        }
-      }
-      if (bestSample) {
-        setJointAngles(bestSample.jointAngles);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    activeRobot.id,
-    mount.type,
-    mount.basePosition[0],
-    mount.basePosition[1],
-    mount.basePosition[2],
-    mount.baseRpy[0],
-    mount.baseRpy[1],
-    mount.tcpOffset[2],
-    task.approach.mode,
-    task.approach.axis[0],
-    task.approach.axis[1],
-    task.approach.axis[2],
-    task.requiredEeRollDeg,
-    task.payloadKg,
-    solvedVolume?.recommendedPoseTarget?.[0],
-    solvedVolume?.recommendedPoseTarget?.[1],
-    solvedVolume?.recommendedPoseTarget?.[2],
-  ]);
-
-  const livePoseCollision = useMemo(() => {
-    const fk = computeForwardKinematics(activeRobot, jointAngles, mount);
-    const col = checkChainCollisions(fk, task.obstacles);
-    return col.collisionFree ? null : (col.collidingObstacle ?? "Self-collision");
-  }, [activeRobot, jointAngles, mount, task.obstacles]);
-
-  // Optimizer
-  const runEnvision = useCallback(
-    (baselineCov?: number) => {
-      const reqId = ++reqIdRef.current;
-      latestEnvisionReqRef.current = reqId;
-      setIsEnvisioning(true);
-      const cov = baselineCov ?? analysis?.metrics.targetCoveragePct ?? 0;
-
-      if (workerRef.current) {
-        const payload: WorkerRequest = {
-          type: "envision",
-          requestId: reqId,
-          robot: stripMeshes(activeRobot),
-          currentMount: mount,
-          baselineCoveragePct: cov,
-          task,
-          libraryArms: robots.map(stripMeshes),
-        };
-        workerRef.current.postMessage(payload);
-      } else {
-        const cands = envisionConfigurations(activeRobot, task, {
-          currentMount: mount,
-          baselineCoveragePct: cov,
-          libraryArms: robots,
-          includeArmComparison: true,
-        });
-        setCandidates(cands);
-        setIsEnvisioning(false);
-      }
+  const analyzeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleAnalyze = useCallback(
+    (m: MountConfig, t: TaskConstraintSpec, pct: number, shape: BubbleShape) => {
+      if (analyzeTimerRef.current) clearTimeout(analyzeTimerRef.current);
+      analyzeTimerRef.current = setTimeout(() => {
+        sendAnalyze(m, t, pct, shape);
+      }, 140);
     },
-    [activeRobot, mount, task, robots, analysis?.metrics.targetCoveragePct, stripMeshes]
+    [sendAnalyze]
   );
 
-  useEffect(() => {
-    if (!analysis) return;
-    const t = setTimeout(() => {
-      runEnvision(analysis.metrics.targetCoveragePct);
-    }, 180);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    analysis?.robotId,
-    analysis?.task.payloadKg,
-    analysis?.task.approach.mode,
-    analysis?.task.approach.maxTiltDeg,
-    analysis?.task.requiredEeRollDeg,
-    analysis?.task.obstacles.length,
-  ]);
+  const handleTaskChange = useCallback(
+    (nextTask: TaskConstraintSpec) => {
+      setTask(nextTask);
+      scheduleAnalyze(mount, nextTask, minReachabilityPct, bubbleShape);
+    },
+    [mount, minReachabilityPct, bubbleShape, scheduleAnalyze]
+  );
 
-  const handleSelectRobot = useCallback((r: RobotModel) => {
+  const handleMountChange = useCallback(
+    (nextMount: MountConfig) => {
+      setMount(nextMount);
+      scheduleAnalyze(nextMount, task, minReachabilityPct, bubbleShape);
+    },
+    [task, minReachabilityPct, bubbleShape, scheduleAnalyze]
+  );
+
+  const handleMinReachabilityChange = useCallback(
+    (pct: number) => {
+      setMinReachabilityPct(pct);
+      scheduleAnalyze(mount, task, pct, bubbleShape);
+    },
+    [mount, task, bubbleShape, scheduleAnalyze]
+  );
+
+  const handleBubbleShapeChange = useCallback(
+    (shape: BubbleShape) => {
+      setBubbleShape(shape);
+      scheduleAnalyze(mount, task, minReachabilityPct, shape);
+    },
+    [mount, task, minReachabilityPct, scheduleAnalyze]
+  );
+
+  const handleSelectRobot = useCallback(async (r: RobotModel) => {
     setActiveRobotId(r.id);
     setMount(DEFAULT_MOUNT);
-    setJointAngles([...r.homeAngles]);
-    setIkTarget(null);
     setLastIk(null);
     setGhostCandidate(null);
+    const client = clientRef.current;
+    if (!client) return;
+    setIsComputing(true);
+    try {
+      await client.selectRobot(r.id);
+    } finally {
+      setIsComputing(false);
+    }
   }, []);
 
   const handleUploadFile = useCallback(async (file: File) => {
     setUploadError(null);
+    const client = clientRef.current;
+    if (!client) {
+      setUploadError("Connect to ROS 2 node first to load custom URDF.");
+      return;
+    }
     try {
-      let model: RobotModel;
+      let urdfXml = "";
       if (file.name.toLowerCase().endsWith(".zip")) {
-        const buf = await file.arrayBuffer();
-        model = await parseUrdfFromZip(buf, file.name);
+        const zip = await JSZip.loadAsync(await file.arrayBuffer());
+        const urdfEntry = Object.values(zip.files).find(
+          (f) => !f.dir && f.name.toLowerCase().endsWith(".urdf")
+        );
+        if (!urdfEntry) throw new Error("No .urdf file found inside .zip archive.");
+        urdfXml = await urdfEntry.async("string");
       } else {
-        const xml = await file.text();
-        model = parseUrdf(xml, {
-          name: file.name.replace(/\.(urdf|xml)$/i, ""),
-          category: "custom",
-          tags: ["Custom URDF"],
-        });
+        urdfXml = await file.text();
       }
-      const uniqueId = `custom-${Date.now().toString(36)}`;
-      const finalModel: RobotModel = { ...model, id: uniqueId };
-      setRobots((prev) => [finalModel, ...prev]);
-      setActiveRobotId(uniqueId);
-      setJointAngles([...finalModel.homeAngles]);
-      setIkTarget(null);
-      setLastIk(null);
+      setIsComputing(true);
+      const res = await client.selectRobot(
+        "",
+        urdfXml,
+        file.name.replace(/\.(urdf|xml|zip)$/i, "")
+      );
+      if (!res.ok) throw new Error(res.message);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Failed to parse URDF file.");
+      setUploadError(err instanceof Error ? err.message : "Failed to load URDF on ROS 2 node.");
+    } finally {
+      setIsComputing(false);
     }
   }, []);
 
-  const handleSelectIkTarget = useCallback(
-    (worldRosPoint: Vec3) => {
-      setIkTarget(worldRosPoint);
-      const sol = solveInverseKinematics(activeRobot, worldRosPoint, {
-        mount,
-        approach: task.approach,
-        initialAngles: jointAngles,
-        obstacles: task.obstacles,
-        payloadKg: task.payloadKg,
-        multiStart: true,
-      });
-      if (sol.success && sol.collisionFree) {
-        const roll = computeContinuousEeRollSpan(activeRobot, sol.jointAngles, {
-          mount,
-          obstacles: task.obstacles,
-          maxTotalSpanDeg: Math.max(580, (task.requiredEeRollDeg ?? 0) * 2 + 40),
-          stepDeg: 20,
-          iterationsPerStep: 7,
-          requiredAngularSpeedDegS: task.maxAngularSpeedDegS ?? 0,
-        });
-        sol.achievableRollDeg = roll.achievableRollDeg;
-        sol.rollSpanDeg = roll.totalSpanDeg;
-      }
-      setJointAngles(sol.jointAngles);
-      setLastIk(sol);
-    },
-    [activeRobot, mount, task, jointAngles]
-  );
-
-  const handleAddWaypoint = useCallback(
-    (worldRosPoint: Vec3) => {
-      const id = `wp-${Date.now().toString(36)}`;
-      const label = `WP ${waypoints.length + 1}`;
-      const evaluated = evaluateWaypoint({ id, label, position: worldRosPoint });
-      setWaypoints((prev) => [...prev, evaluated]);
-      if (evaluated.jointAngles) {
-        setJointAngles(evaluated.jointAngles);
+  const handlePointClicked = useCallback(
+    async (pt: Vec3) => {
+      const client = clientRef.current;
+      if (!client) return;
+      try {
+        const resp = await client.solveIk(pt, true, true);
+        const uiIk = rosIkToUi(resp);
+        setLastIk(uiIk);
+        setLiveCollisionLabel(
+          resp.collision_free ? null : resp.colliding_object || "Collision"
+        );
+        if (interactionMode === "waypoint") {
+          const id = `wp-${Date.now().toString(36)}`;
+          const label = `WP ${waypoints.length + 1}`;
+          setWaypoints((prev) => [
+            ...prev,
+            {
+              id,
+              label,
+              position: pt,
+              reachable: resp.success,
+              feasible: resp.success && resp.collision_free,
+              reason: !resp.success
+                ? "Out of reach / approach cone"
+                : !resp.collision_free
+                ? `Collision: ${resp.colliding_object}`
+                : undefined,
+              achievableRzDeg: resp.achievable_spin_deg,
+              jointAngles: uiIk.jointAngles,
+            },
+          ]);
+        }
+      } catch {
+        // ignore transient timeout
       }
     },
-    [waypoints.length, evaluateWaypoint]
+    [interactionMode, waypoints.length]
   );
 
-  const handleMoveObstacle = useCallback((id: string, newCenterRos: Vec3) => {
-    setTask((prev) => ({
-      ...prev,
-      obstacles: prev.obstacles.map((o) =>
-        o.id === id ? { ...o, center: newCenterRos } : o
-      ),
-    }));
+  const runEnvision = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return;
+    setIsEnvisioning(true);
+    try {
+      const rosCands = await client.optimizeConfig(true);
+      setCandidates(rosCands.map(rosCandidateToUi));
+    } finally {
+      setIsEnvisioning(false);
+    }
   }, []);
 
   const handleApplyCandidate = useCallback(
-    (c: ConfigCandidate) => {
-      const targetRobot = robots.find((r) => r.id === c.robotId);
-      if (targetRobot && targetRobot.id !== activeRobot.id) {
-        setActiveRobotId(targetRobot.id);
-        setJointAngles([...targetRobot.homeAngles]);
+    async (c: ConfigCandidate) => {
+      const client = clientRef.current;
+      if (!client) return;
+      setIsComputing(true);
+      try {
+        if (c.robotId !== activeRobotId) {
+          await client.selectRobot(c.robotId);
+        }
+        setMount(c.mount);
+        await client.analyzeWorkspace(
+          uiMountToRos(c.mount),
+          uiTaskToRos(task, minReachabilityPct, bubbleShape),
+          1400
+        );
+      } finally {
+        setIsComputing(false);
       }
-      setMount(c.mount);
-      setGhostCandidate(null);
-      setIkTarget(null);
-      setLastIk(null);
     },
-    [robots, activeRobot.id]
+    [activeRobotId, task, minReachabilityPct, bubbleShape]
   );
 
+  const handleJointChange = useCallback(
+    (idx: number, val: number) => {
+      setJointAngles((prev) => {
+        const next = [...prev];
+        next[idx] = val;
+        clientRef.current?.setJointState(next, false).then((res) => {
+          setLiveCollisionLabel(
+            res.collision_free ? null : res.colliding_object || "Self-collision"
+          );
+        });
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleResetPose = useCallback(() => {
+    setLastIk(null);
+    clientRef.current?.setJointState([], true).then((res) => {
+      setLiveCollisionLabel(
+        res.collision_free ? null : res.colliding_object || "Self-collision"
+      );
+    });
+  }, []);
+
   const handleDownloadUrdf = useCallback(() => {
-    const blob = new Blob([activeRobot.urdfXml], { type: "application/xml" });
-    const url = URL.createObjectURL(blob);
+    const url = `/urdfs/${activeRobot.id}.urdf`;
     const a = document.createElement("a");
     a.href = url;
     a.download = `${activeRobot.id}.urdf`;
     a.click();
-    URL.revokeObjectURL(url);
-  }, [activeRobot]);
-
-  const ghostRobot = useMemo(
-    () => (ghostCandidate ? robots.find((r) => r.id === ghostCandidate.robotId) || null : null),
-    [ghostCandidate, robots]
-  );
+  }, [activeRobot.id]);
 
   const bestCandidate = candidates[0] ?? null;
+  const zenohVizMode: ZenohVizMode =
+    vizMode === "voxels" ? "bubbles" : (vizMode as ZenohVizMode);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0e1014]">
@@ -580,36 +428,50 @@ export function StudioApp() {
         solvedVolume={solvedVolume}
         bubbleShape={bubbleShape}
         bestCandidate={bestCandidate}
+        rosStatus={rosStatus}
         onOpenReport={() => setReportOpen(true)}
-        onOpenEnvision={() => setActiveStep("workspace")}
+        onOpenEnvision={() => {
+          setActiveStep("workspace");
+          if (candidates.length === 0) runEnvision();
+        }}
         onDownloadUrdf={handleDownloadUrdf}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <LeftSidebar
           activeStep={activeStep}
-          onStepChange={setActiveStep}
+          onStepChange={(st) => {
+            setActiveStep(st);
+            if (st === "workspace" && candidates.length === 0) {
+              runEnvision();
+            }
+          }}
           robots={robots}
           activeRobot={activeRobot}
           onSelectRobot={handleSelectRobot}
           onUploadFile={handleUploadFile}
           uploadError={uploadError}
           mount={mount}
-          onMountChange={setMount}
+          onMountChange={handleMountChange}
           task={task}
-          onTaskChange={setTask}
+          onTaskChange={handleTaskChange}
           solvedVolume={solvedVolume}
           minReachabilityPct={minReachabilityPct}
-          onMinReachabilityChange={setMinReachabilityPct}
+          onMinReachabilityChange={handleMinReachabilityChange}
           bubbleShape={bubbleShape}
-          onBubbleShapeChange={setBubbleShape}
+          onBubbleShapeChange={handleBubbleShapeChange}
           onSelectPresetViz={(v) => setVizMode(v)}
           interactionMode={interactionMode}
-          onInteractionModeChange={setInteractionMode}
+          onInteractionModeChange={(m) => {
+            setInteractionMode(m);
+            if (m === "waypoint") setClickToIkEnabled(true);
+          }}
           waypoints={waypoints}
           onPoseToWaypoint={(wp) => {
-            if (wp.jointAngles) setJointAngles(wp.jointAngles);
-            setIkTarget(wp.position);
+            if (wp.jointAngles) {
+              setJointAngles(wp.jointAngles);
+              clientRef.current?.setJointState(wp.jointAngles, false);
+            }
           }}
           onDeleteWaypoint={(id) => setWaypoints((prev) => prev.filter((w) => w.id !== id))}
           onClearWaypoints={() => setWaypoints([])}
@@ -620,57 +482,36 @@ export function StudioApp() {
           ghostCandidateId={ghostCandidate?.id ?? null}
           onHoverGhost={setGhostCandidate}
           onApplyCandidate={handleApplyCandidate}
-          onRunEnvision={() => runEnvision()}
+          onRunEnvision={runEnvision}
         />
 
         <main className="relative min-w-0 flex-1 bg-[#0e1014]">
-          <Viewport3D
-            robot={activeRobot}
-            mount={mount}
-            jointAngles={jointAngles}
-            task={task}
-            analysis={analysis}
-            solvedVolume={solvedVolume}
-            bubbleShape={bubbleShape}
-            ghostCandidate={ghostCandidate}
-            ghostRobot={ghostRobot}
-            vizMode={vizMode}
-            sliceAxis={sliceAxis}
-            slicePosition={slicePosition}
-            sliceThickness={0.14}
+          <ZenohViewport
+            wsUrl={wsUrl}
+            vizMode={zenohVizMode}
             showEllipsoid={showEllipsoid}
             showObstacles={showObstacles}
-            clickToIkEnabled={clickToIkEnabled}
-            interactionMode={interactionMode}
-            ikTarget={ikTarget}
-            onSelectIkTarget={handleSelectIkTarget}
-            waypoints={waypoints}
-            onAddWaypoint={handleAddWaypoint}
-            selectedObstacleId={selectedObstacleId}
-            onSelectObstacle={setSelectedObstacleId}
-            onMoveObstacle={handleMoveObstacle}
+            publishPointActive={clickToIkEnabled || interactionMode === "waypoint"}
+            onPointClicked={handlePointClicked}
           />
+
+          {rosStatus !== "open" && (
+            <div className="pointer-events-none absolute top-14 left-1/2 z-30 -translate-x-1/2 rounded border border-amber-500/50 bg-[#13151a]/95 px-3.5 py-2 font-mono text-[11px] text-amber-200">
+              {rosStatus === "connecting" || rosStatus === "reconnecting"
+                ? `Connecting to ROS 2 Lyrical via rmw_zenohd (${wsUrl})...`
+                : `ROS 2 router offline (${rosError || wsUrl}) — start with: pixi run router & pixi run ros-node`}
+            </div>
+          )}
 
           <ViewportOverlay
             robot={activeRobot}
             jointAngles={jointAngles}
-            onJointChange={(idx, val) => {
-              setJointAngles((prev) => {
-                const next = [...prev];
-                next[idx] = val;
-                return next;
-              });
-              setIkTarget(null);
-            }}
-            onResetPose={() => {
-              setJointAngles([...activeRobot.homeAngles]);
-              setIkTarget(null);
-              setLastIk(null);
-            }}
+            onJointChange={handleJointChange}
+            onResetPose={handleResetPose}
             vizMode={vizMode}
             onVizModeChange={setVizMode}
             bubbleShape={bubbleShape}
-            onBubbleShapeChange={setBubbleShape}
+            onBubbleShapeChange={handleBubbleShapeChange}
             solvedVolume={solvedVolume}
             sliceAxis={sliceAxis}
             onSliceAxisChange={setSliceAxis}
@@ -685,7 +526,7 @@ export function StudioApp() {
             interactionMode={interactionMode}
             onInteractionModeChange={setInteractionMode}
             lastIk={lastIk}
-            liveCollisionLabel={livePoseCollision}
+            liveCollisionLabel={liveCollisionLabel}
             analysis={analysis}
             isComputing={isComputing}
           />

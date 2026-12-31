@@ -1,0 +1,5 @@
+float64[] positions
+bool reset_home
+---
+bool collision_free
+string colliding_object

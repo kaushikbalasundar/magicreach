@@ -1,0 +1,7 @@
+string robot_id
+string urdf_xml
+string custom_name
+---
+bool ok
+string message
+RobotInfo robot

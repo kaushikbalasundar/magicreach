@@ -1,0 +1,11 @@
+string shape
+string label
+float64[3] center
+float64 volume_liters
+float64 achieved_reachability_pct
+int32 sample_count
+string dimensions_label
+float64 radius
+float64 height
+float64[3] radii
+float64[3] size

@@ -1,0 +1,368 @@
+[
+  {
+    "id": "ur5e",
+    "name": "Universal Robots UR5e",
+    "manufacturer": "Universal Robots",
+    "category": "industrial",
+    "dof": 6,
+    "maxReachM": 0.85,
+    "payloadKg": 5,
+    "weightKg": 20.6,
+    "repeatabilityMm": 0.03,
+    "description": "Industry-standard 6-DOF collaborative arm with 850 mm reach and 5 kg payload for pick-and-place, tending, and assembly.",
+    "tags": [
+      "Cobot",
+      "6-DOF",
+      "ROS2",
+      "Pick & Place"
+    ],
+    "accentColor": "#38bdf8",
+    "baseLink": "base_link",
+    "tipLink": "tool0",
+    "homeAnglesRad": [
+      3.1416,
+      -1.309,
+      1.6581,
+      -1.9199,
+      -1.5708,
+      0
+    ],
+    "urdfFile": "ur5e.urdf"
+  },
+  {
+    "id": "ur10e",
+    "name": "Universal Robots UR10e",
+    "manufacturer": "Universal Robots",
+    "category": "industrial",
+    "dof": 6,
+    "maxReachM": 1.3,
+    "payloadKg": 12.5,
+    "weightKg": 33.5,
+    "repeatabilityMm": 0.05,
+    "description": "Long-reach 6-DOF industrial cobot (1300 mm reach, 12.5 kg payload) built for palletizing, machine tending, and large workcells.",
+    "tags": [
+      "Cobot",
+      "Long Reach",
+      "Palletizing",
+      "6-DOF"
+    ],
+    "accentColor": "#0ea5e9",
+    "baseLink": "base_link",
+    "tipLink": "tool0",
+    "homeAnglesRad": [
+      3.1416,
+      -1.309,
+      1.6581,
+      -1.9199,
+      -1.5708,
+      0
+    ],
+    "urdfFile": "ur10e.urdf"
+  },
+  {
+    "id": "franka-panda",
+    "name": "Franka Emika Panda",
+    "manufacturer": "Franka Robotics",
+    "category": "industrial",
+    "dof": 7,
+    "maxReachM": 0.855,
+    "payloadKg": 3,
+    "weightKg": 18,
+    "repeatabilityMm": 0.1,
+    "description": "7-DOF torque-controlled research & precision assembly manipulator with kinematic redundancy for obstacle avoidance.",
+    "tags": [
+      "7-DOF",
+      "Redundant",
+      "Force Control",
+      "Research"
+    ],
+    "accentColor": "#a855f7",
+    "baseLink": "panda_link0",
+    "tipLink": "panda_link8",
+    "homeAnglesRad": [
+      0,
+      -0.4363,
+      0,
+      -2.0071,
+      0,
+      1.6581,
+      0.7854
+    ],
+    "urdfFile": "franka-panda.urdf"
+  },
+  {
+    "id": "abb-irb120",
+    "name": "ABB IRB 120",
+    "manufacturer": "ABB Robotics",
+    "category": "industrial",
+    "dof": 6,
+    "maxReachM": 0.58,
+    "payloadKg": 3,
+    "weightKg": 25,
+    "repeatabilityMm": 0.01,
+    "description": "Ultra-compact, agile 6-DOF industrial robot (580 mm reach, 0.01 mm repeatability) designed for high-speed electronics & small-parts assembly.",
+    "tags": [
+      "Industrial",
+      "High Speed",
+      "6-DOF",
+      "Compact"
+    ],
+    "accentColor": "#f97316",
+    "baseLink": "base_link",
+    "tipLink": "tool0",
+    "homeAnglesRad": [
+      0,
+      0.2618,
+      -0.4363,
+      0,
+      0.6981,
+      0
+    ],
+    "urdfFile": "abb-irb120.urdf"
+  },
+  {
+    "id": "fanuc-lrmate-200id",
+    "name": "FANUC LR Mate 200iD",
+    "manufacturer": "FANUC",
+    "category": "industrial",
+    "dof": 6,
+    "maxReachM": 0.717,
+    "payloadKg": 7,
+    "weightKg": 25,
+    "repeatabilityMm": 0.01,
+    "description": "Rugged 6-DOF tabletop industrial arm with 717 mm reach and 7 kg payload, trusted across CNC tending, dispensing, and testing.",
+    "tags": [
+      "Industrial",
+      "7 kg Payload",
+      "High Speed",
+      "6-DOF"
+    ],
+    "accentColor": "#eab308",
+    "baseLink": "base_link",
+    "tipLink": "tool0",
+    "homeAnglesRad": [
+      0,
+      0.2618,
+      -0.4363,
+      0,
+      -0.8727,
+      0
+    ],
+    "urdfFile": "fanuc-lrmate-200id.urdf"
+  },
+  {
+    "id": "kuka-lbr-med-7",
+    "name": "KUKA LBR Med 7 R800",
+    "manufacturer": "KUKA Medical Robotics",
+    "category": "medical",
+    "dof": 7,
+    "maxReachM": 0.8,
+    "payloadKg": 7,
+    "weightKg": 25.5,
+    "repeatabilityMm": 0.1,
+    "description": "IEC 60601-1 certified 7-DOF surgical & medical collaborative arm (800 mm reach, 7 kg payload) with integrated joint torque sensors and sterile-ready housing.",
+    "tags": [
+      "Medical",
+      "IEC 60601",
+      "7-DOF",
+      "Surgical",
+      "Torque Sensing"
+    ],
+    "accentColor": "#14b8a6",
+    "baseLink": "lbr_link_0",
+    "tipLink": "lbr_link_ee",
+    "homeAnglesRad": [
+      0,
+      0.4538,
+      0,
+      -1.3614,
+      0,
+      1.3265,
+      0
+    ],
+    "urdfFile": "kuka-lbr-med-7.urdf"
+  },
+  {
+    "id": "kuka-lbr-med-14",
+    "name": "KUKA LBR Med 14 R820",
+    "manufacturer": "KUKA Medical Robotics",
+    "category": "medical",
+    "dof": 7,
+    "maxReachM": 0.82,
+    "payloadKg": 14,
+    "weightKg": 32.3,
+    "repeatabilityMm": 0.15,
+    "description": "Heavy-duty 7-DOF certified medical manipulator (820 mm reach, 14 kg payload) for ultrasound, orthopedic navigation, and imaging gantry positioning.",
+    "tags": [
+      "Medical",
+      "14 kg Payload",
+      "7-DOF",
+      "Orthopedic",
+      "Imaging"
+    ],
+    "accentColor": "#06b6d4",
+    "baseLink": "lbr14_link_0",
+    "tipLink": "lbr14_link_ee",
+    "homeAnglesRad": [
+      0,
+      0.4538,
+      0,
+      -1.3614,
+      0,
+      1.3265,
+      0
+    ],
+    "urdfFile": "kuka-lbr-med-14.urdf"
+  },
+  {
+    "id": "seeed-rebot-b601",
+    "name": "Seeed reBot Arm B601",
+    "manufacturer": "Seeed Studio",
+    "category": "hobbyist",
+    "dof": 6,
+    "maxReachM": 0.62,
+    "payloadKg": 2,
+    "weightKg": 4.5,
+    "repeatabilityMm": 0.3,
+    "description": "Open-source 6-DOF Embodied-AI arm (reBot B601-DM / B601-RS) with quasidirect-drive actuators, built for LeRobot imitation learning, teleop, and desktop manipulation.",
+    "tags": [
+      "Open Source",
+      "Embodied AI",
+      "LeRobot",
+      "6-DOF",
+      "reBot"
+    ],
+    "accentColor": "#10b981",
+    "baseLink": "base_link",
+    "tipLink": "tool0",
+    "homeAnglesRad": [
+      0,
+      -1.8326,
+      -1.3963,
+      0,
+      0.5236,
+      0
+    ],
+    "urdfFile": "seeed-rebot-b601.urdf"
+  },
+  {
+    "id": "lerobot-so101",
+    "name": "LeRobot SO-101",
+    "manufacturer": "Hugging Face / TheRobotStudio",
+    "category": "hobbyist",
+    "dof": 5,
+    "maxReachM": 0.39,
+    "payloadKg": 0.5,
+    "weightKg": 1.3,
+    "repeatabilityMm": 1,
+    "description": "Ultra-accessible 5-DOF (+gripper) 3D-printed Feetech servo arm powering the Hugging Face LeRobot ecosystem for low-cost desktop VLA policies.",
+    "tags": [
+      "LeRobot",
+      "3D Printed",
+      "5-DOF",
+      "Low Cost",
+      "Desktop"
+    ],
+    "accentColor": "#f59e0b",
+    "baseLink": "base_link",
+    "tipLink": "gripper_frame_link",
+    "homeAnglesRad": [
+      0,
+      -0.35,
+      0.75,
+      0,
+      0.049
+    ],
+    "urdfFile": "lerobot-so101.urdf"
+  },
+  {
+    "id": "widowx-250-6dof",
+    "name": "Interbotix WidowX 250 6DOF",
+    "manufacturer": "Trossen Robotics",
+    "category": "hobbyist",
+    "dof": 6,
+    "maxReachM": 0.65,
+    "payloadKg": 0.25,
+    "weightKg": 3.2,
+    "repeatabilityMm": 1,
+    "description": "6-DOF Dynamixel X-series arm (650 mm reach) famously used in ALOHA and BridgeData bimanual robot learning datasets.",
+    "tags": [
+      "ALOHA",
+      "Dynamixel",
+      "6-DOF",
+      "Research",
+      "Bimanual"
+    ],
+    "accentColor": "#6366f1",
+    "baseLink": "base_link",
+    "tipLink": "tool0",
+    "homeAnglesRad": [
+      0,
+      -0.35,
+      0.75,
+      0,
+      0.201,
+      0
+    ],
+    "urdfFile": "widowx-250-6dof.urdf"
+  },
+  {
+    "id": "ufactory-xarm6",
+    "name": "uFactory xArm 6",
+    "manufacturer": "uFactory",
+    "category": "hobbyist",
+    "dof": 6,
+    "maxReachM": 0.7,
+    "payloadKg": 5,
+    "weightKg": 12.2,
+    "repeatabilityMm": 0.1,
+    "description": "Bridges prosumer and industrial automation: sleek carbon-aluminum 6-DOF arm with 700 mm reach, 5 kg payload, and harmonic drives.",
+    "tags": [
+      "Prosumer",
+      "Lab Cobot",
+      "6-DOF",
+      "5 kg Payload"
+    ],
+    "accentColor": "#ec4899",
+    "baseLink": "link_base",
+    "tipLink": "link_eef",
+    "homeAnglesRad": [
+      0,
+      -0.4363,
+      -0.9599,
+      0,
+      1.3963,
+      0
+    ],
+    "urdfFile": "ufactory-xarm6.urdf"
+  },
+  {
+    "id": "openmanipulator-x",
+    "name": "ROBOTIS OpenManipulator-X",
+    "manufacturer": "ROBOTIS",
+    "category": "hobbyist",
+    "dof": 4,
+    "maxReachM": 0.38,
+    "payloadKg": 0.5,
+    "weightKg": 0.7,
+    "repeatabilityMm": 1,
+    "description": "Compact 4-DOF ROS2 educational & prototyping manipulator powered by Dynamixel XM430 servos — ideal for learning kinematics and constrained-DOF reachability.",
+    "tags": [
+      "STEM",
+      "ROS2",
+      "4-DOF",
+      "Dynamixel",
+      "Compact"
+    ],
+    "accentColor": "#ef4444",
+    "baseLink": "world",
+    "tipLink": "end_effector_link",
+    "homeAnglesRad": [
+      0,
+      -0.35,
+      0.75,
+      0.135
+    ],
+    "urdfFile": "openmanipulator-x.urdf"
+  }
+]

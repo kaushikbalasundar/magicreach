@@ -1,0 +1,63 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="ufactory-xarm6">
+  <link name="link_base">
+    <visual><origin xyz="0 0 0" rpy="0 0 0" /><geometry><mesh filename="package://magicreach_meshes/ufactory-xarm6/link_base.stl" /></geometry><material name="white"><color rgba="0.92 0.94 0.96 1" /></material></visual>
+    <inertial><origin xyz="0 0 0.09" rpy="0 0 0" /><mass value="2.11" /><inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.005" /></inertial>
+  </link>
+  <joint name="joint1" type="revolute">
+    <parent link="link_base" /><child link="link1" />
+    <origin xyz="0 0 0.267" rpy="0 0 0" /><axis xyz="0 0 1" />
+    <limit lower="-6.2831853" upper="6.2831853" effort="50" velocity="3.14" />
+  </joint>
+  <link name="link1">
+    <visual><origin xyz="0 0 0" rpy="0 0 0" /><geometry><mesh filename="package://magicreach_meshes/ufactory-xarm6/link1.stl" /></geometry><material name="white"><color rgba="0.94 0.95 0.97 1" /></material></visual>
+    <inertial><origin xyz="0 0.02 -0.01" rpy="0 0 0" /><mass value="2.16" /><inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.005" /></inertial>
+  </link>
+  <joint name="joint2" type="revolute">
+    <parent link="link1" /><child link="link2" />
+    <origin xyz="0 0 0" rpy="-1.5707963 0 0" /><axis xyz="0 0 1" />
+    <limit lower="-2.059" upper="2.0944" effort="50" velocity="3.14" />
+  </joint>
+  <link name="link2">
+    <visual><origin xyz="0 0 0" rpy="0 0 0" /><geometry><mesh filename="package://magicreach_meshes/ufactory-xarm6/link2.stl" /></geometry><material name="white"><color rgba="0.94 0.95 0.97 1" /></material></visual>
+    <inertial><origin xyz="0.03 -0.14 0.03" rpy="0 0 0" /><mass value="1.71" /><inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.005" /></inertial>
+  </link>
+  <joint name="joint3" type="revolute">
+    <parent link="link2" /><child link="link3" />
+    <origin xyz="0.0535 -0.2845 0" rpy="0 0 0" /><axis xyz="0 0 1" />
+    <limit lower="-3.927" upper="0.19198" effort="32" velocity="3.14" />
+  </joint>
+  <link name="link3">
+    <visual><origin xyz="0 0 0" rpy="0 0 0" /><geometry><mesh filename="package://magicreach_meshes/ufactory-xarm6/link3.stl" /></geometry><material name="white"><color rgba="0.94 0.95 0.97 1" /></material></visual>
+    <inertial><origin xyz="0.06 0.10 0" rpy="0 0 0" /><mass value="1.38" /><inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.005" /></inertial>
+  </link>
+  <joint name="joint4" type="revolute">
+    <parent link="link3" /><child link="link4" />
+    <origin xyz="0.0775 0.3425 0" rpy="-1.5707963 0 0" /><axis xyz="0 0 1" />
+    <limit lower="-6.2831853" upper="6.2831853" effort="32" velocity="3.14" />
+  </joint>
+  <link name="link4">
+    <visual><origin xyz="0 0 0" rpy="0 0 0" /><geometry><mesh filename="package://magicreach_meshes/ufactory-xarm6/link4.stl" /></geometry><material name="white"><color rgba="0.94 0.95 0.97 1" /></material></visual>
+    <inertial><origin xyz="0 -0.02 -0.02" rpy="0 0 0" /><mass value="1.11" /><inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.005" /></inertial>
+  </link>
+  <joint name="joint5" type="revolute">
+    <parent link="link4" /><child link="link5" />
+    <origin xyz="0 0 0" rpy="1.5707963 0 0" /><axis xyz="0 0 1" />
+    <limit lower="-1.69297" upper="3.1415926" effort="32" velocity="3.14" />
+  </joint>
+  <link name="link5">
+    <visual><origin xyz="0 0 0" rpy="0 0 0" /><geometry><mesh filename="package://magicreach_meshes/ufactory-xarm6/link5.stl" /></geometry><material name="white"><color rgba="0.94 0.95 0.97 1" /></material></visual>
+    <inertial><origin xyz="0.05 0.02 0" rpy="0 0 0" /><mass value="1.27" /><inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.005" /></inertial>
+  </link>
+  <joint name="joint6" type="revolute">
+    <parent link="link5" /><child link="link6" />
+    <origin xyz="0.076 0.097 0" rpy="-1.5707963 0 0" /><axis xyz="0 0 1" />
+    <limit lower="-6.2831853" upper="6.2831853" effort="20" velocity="3.14" />
+  </joint>
+  <link name="link6">
+    <visual><origin xyz="0 0 0" rpy="0 0 0" /><geometry><mesh filename="package://magicreach_meshes/ufactory-xarm6/link6.stl" /></geometry><material name="silver"><color rgba="0.65 0.69 0.74 1" /></material></visual>
+    <inertial><origin xyz="0 0 -0.01" rpy="0 0 0" /><mass value="0.11" /><inertia ixx="0.005" ixy="0" ixz="0" iyy="0.005" iyz="0" izz="0.005" /></inertial>
+  </link>
+  <joint name="joint_eef" type="fixed"><parent link="link6" /><child link="link_eef" /><origin xyz="0 0 0" rpy="0 0 0" /></joint>
+  <link name="link_eef" />
+</robot>

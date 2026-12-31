@@ -1,0 +1,17 @@
+string id
+string title
+string subtitle
+string rationale
+string robot_id
+string robot_name
+string category
+MountConfig mount
+float64 score
+float64 target_coverage_pct
+float64 delta_coverage_pct
+float64 mean_manipulability_norm
+float64 mean_isotropy
+float64 max_torque_utilization_pct
+float64 useful_volume_liters
+bool is_current_arm
+string verdict

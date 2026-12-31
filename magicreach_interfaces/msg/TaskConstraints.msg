@@ -1,0 +1,17 @@
+string approach_mode
+float64[3] approach_axis
+float64 max_tilt_deg
+float64 required_tool_z_spin_deg
+float64 payload_kg
+float64 min_manipulability
+float64 min_joint_margin
+float64 torque_safety_factor
+float64 min_reachability_pct
+string bubble_shape
+bool enforce_single_branch
+float64 max_linear_speed_ms
+float64 max_angular_speed_deg_s
+float64[3] target_center
+float64[3] target_size
+string target_shape
+ObstacleBox[] obstacles

@@ -1,0 +1,15 @@
+std_msgs/Header header
+RobotInfo active_robot
+MountConfig mount
+TaskConstraints task
+WorkspaceMetrics metrics
+SolvedBubble active_bubble
+SolvedBubble[] shape_bubbles
+float64[] curve_thresholds
+float64[] curve_volumes_liters
+bool live_collision_free
+string live_colliding_object
+string brief_decision
+string brief_headline
+string brief_diagnosis
+string brief_top_action
