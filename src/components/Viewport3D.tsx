@@ -1412,7 +1412,7 @@ export function Viewport3D({
           ? new THREE.Color("#3b82f6")
           : new THREE.Color("#334155");
       } else if (vizMode === "roll") {
-        const req = Math.max(180, task.requiredEeRollDeg ?? 270);
+        const req = Math.max(180, task.requiredEeRollDeg || 180);
         if (!s.collisionFree || !s.torqueFeasible || !s.meetsApproach) {
           c = new THREE.Color("#272b34");
         } else if (s.achievableRollDeg >= req - 1) {

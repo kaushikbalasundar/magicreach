@@ -37,7 +37,6 @@ import { DEG2RAD, RAD2DEG } from "@/lib/kinematics";
 import type { InteractionMode, PinnedWaypoint } from "./Viewport3D";
 
 export type SidebarStep = "motion" | "scene" | "workspace";
-export type MotionArchetype = "free" | "spin" | "top-down" | "horizontal" | "custom";
 
 interface LeftSidebarProps {
   activeStep: SidebarStep;
@@ -123,15 +122,6 @@ async function downloadSampleZip() {
   URL.revokeObjectURL(url);
 }
 
-function inferArchetype(task: TaskConstraintSpec): MotionArchetype {
-  const rz = task.requiredEeRollDeg ?? 0;
-  if (rz > 0 && task.approach.mode === "any") return "spin";
-  if (rz === 0 && task.approach.mode === "any") return "free";
-  if (rz === 0 && task.approach.mode === "top-down") return "top-down";
-  if (rz === 0 && task.approach.mode === "horizontal-x") return "horizontal";
-  return "custom";
-}
-
 export function LeftSidebar({
   activeStep,
   onStepChange,
@@ -171,43 +161,9 @@ export function LeftSidebar({
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [showMathDetails, setShowMathDetails] = useState(false);
   const [envisionFilter, setEnvisionFilter] = useState<"all" | "current-arm" | "other-arms">("all");
-  const [manualArchetype, setManualArchetype] = useState<MotionArchetype | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const archetype = manualArchetype ?? inferArchetype(task);
   const requiredRzDeg = task.requiredEeRollDeg ?? 0;
-
-  const selectArchetype = (a: MotionArchetype) => {
-    setManualArchetype(a);
-    if (a === "free") {
-      onTaskChange({
-        ...task,
-        approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
-        requiredEeRollDeg: 0,
-      });
-    } else if (a === "spin") {
-      onTaskChange({
-        ...task,
-        approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
-        requiredEeRollDeg: requiredRzDeg > 0 ? requiredRzDeg : 270,
-      });
-      onSelectPresetViz?.("bubbles");
-    } else if (a === "top-down") {
-      onTaskChange({
-        ...task,
-        approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 30 },
-        requiredEeRollDeg: 0,
-      });
-      onSelectPresetViz?.("bubbles");
-    } else if (a === "horizontal") {
-      onTaskChange({
-        ...task,
-        approach: { mode: "horizontal-x", axis: [1, 0, 0], maxTiltDeg: 25 },
-        requiredEeRollDeg: 0,
-      });
-      onSelectPresetViz?.("bubbles");
-    }
-  };
 
   const setApproachMode = (mode: ApproachMode) => {
     const axes: Record<ApproachMode, Vec3> = {
@@ -457,184 +413,147 @@ export function LeftSidebar({
             )}
           </div>
 
-          {/* Visual Motion Archetype Selector — Shows ONLY relevant 3D gizmos & controls */}
+          {/* General SE(3) Tool Orientation Controls (Approach Axis + Continuous Tool-Z Rotation) */}
           <div className="p-3 space-y-2.5">
             <div>
               <div className="text-[11px] font-semibold text-zinc-200">
-                What is your end-effector doing?
+                Tool Orientation (SE(3))
               </div>
               <div className="text-[10px] text-zinc-500">
-                Constraint gizmos appear directly on the tool in 3D
+                Approach cone &amp; axial rotation gizmos update live on tool0 in 3D
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  {
-                    id: "spin",
-                    title: "Axial Spin / Probe",
-                    sub: "Continuous tool-Z rotation (e.g. ±270°)",
-                  },
-                  {
-                    id: "top-down",
-                    title: "Top-Down Pick",
-                    sub: "Vertical cone (-Z approach)",
-                  },
-                  {
-                    id: "horizontal",
-                    title: "Side / Shelf Insert",
-                    sub: "Horizontal cone (+X entry)",
-                  },
-                  {
-                    id: "free",
-                    title: "Free Reach",
-                    sub: "Position only, any orientation",
-                  },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => selectArchetype(item.id)}
-                  className={`rounded border p-2 text-left transition ${
-                    archetype === item.id
-                      ? "border-blue-500 bg-blue-500/15 text-white"
-                      : "border-[#272b34] bg-[#101216] text-zinc-200 hover:border-zinc-500"
-                  }`}
-                >
-                  <div className="text-[11px] font-medium">{item.title}</div>
-                  <div className="mt-0.5 text-[9px] leading-snug text-zinc-400">{item.sub}</div>
-                </button>
-              ))}
-            </div>
+            {/* Approach Direction & Cone */}
+            <div className="space-y-2 rounded border border-[#272b34] bg-[#101216] p-2.5">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="font-medium text-amber-300">Approach Axis (ẑ_TCP)</span>
+                <span className="font-mono text-zinc-400">
+                  {task.approach.mode === "any" ? "Unconstrained" : `±${task.approach.maxTiltDeg}° cone`}
+                </span>
+              </div>
 
-            <button
-              onClick={() => selectArchetype("custom")}
-              className={`w-full rounded border px-2.5 py-1.5 text-left text-[10px] transition ${
-                archetype === "custom"
-                  ? "border-blue-500 bg-blue-500/15 text-blue-200"
-                  : "border-[#252830] bg-[#101216] text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              Custom SE(3) Orientation — combine approach cone + continuous tool-Z spin
-            </button>
-
-            {/* Conditional Controls — ONLY what's needed for the chosen motion! */}
-            {(archetype === "spin" || archetype === "custom") && (
-              <div className="space-y-2 rounded border border-sky-500/30 bg-[#101216] p-2.5">
-                <div className="flex items-center justify-between font-mono text-[10px]">
-                  <span
-                    className="flex items-center gap-1.5 text-sky-300"
-                    title="Continuous uninterrupted rotation Rz(θz) about the tool0 +Z axis with TCP position & axis fixed"
+              <div className="grid grid-cols-5 gap-1">
+                {(
+                  [
+                    { id: "any", label: "Any" },
+                    { id: "top-down", label: "-Z" },
+                    { id: "horizontal-x", label: "+X" },
+                    { id: "horizontal-y", label: "+Y" },
+                    { id: "bottom-up", label: "+Z" },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => {
+                      setApproachMode(m.id);
+                      onSelectPresetViz?.("bubbles");
+                    }}
+                    className={`rounded border py-1 font-mono text-[10px] transition ${
+                      task.approach.mode === m.id
+                        ? "border-amber-500 bg-amber-500/15 font-semibold text-amber-200"
+                        : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
+                    }`}
                   >
-                    <RotateCw className="h-3 w-3" />
-                    Tool-Z Spin (Δθz)
-                  </span>
-                  <span className="font-semibold text-emerald-400">
-                    {requiredRzDeg === 0
-                      ? "Free"
-                      : `±${requiredRzDeg}° (${(requiredRzDeg / 180).toFixed(1)} turns)`}
-                  </span>
-                </div>
+                    {m.label}
+                  </button>
+                ))}
+              </div>
 
-                <div className="grid grid-cols-5 gap-1">
-                  {[0, 90, 180, 270, 360].map((deg) => (
-                    <button
-                      key={deg}
-                      onClick={() => {
-                        onTaskChange({ ...task, requiredEeRollDeg: deg });
-                        onSelectPresetViz?.("bubbles");
-                      }}
-                      className={`rounded border py-1 font-mono text-[10px] transition ${
-                        requiredRzDeg === deg
-                          ? "border-emerald-500 bg-emerald-500/15 font-semibold text-emerald-300"
-                          : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
-                      }`}
+              {task.approach.mode !== "any" && (
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex justify-between font-mono text-[10px]">
+                    <span
+                      className="text-zinc-400"
+                      title="Maximum allowed angle ∠(ẑ_TCP, â_d) between the tool axis and desired approach vector"
                     >
-                      {deg === 0 ? "Off" : `±${deg}°`}
-                    </button>
-                  ))}
-                </div>
-
-                <input
-                  type="range"
-                  min={0}
-                  max={360}
-                  step={15}
-                  value={requiredRzDeg}
-                  onChange={(e) =>
-                    onTaskChange({ ...task, requiredEeRollDeg: Number(e.target.value) })
-                  }
-                  className="w-full"
-                />
-
-                <div className="text-[10px] leading-snug text-zinc-500">
-                  Shown as the <span className="text-sky-400">cyan spiral</span> around the tool shaft in 3D.{" "}
-                  {flangeLimitText && <span className="font-mono text-zinc-400">{flangeLimitText}</span>}
-                </div>
-              </div>
-            )}
-
-            {(archetype === "top-down" || archetype === "horizontal" || archetype === "custom") && (
-              <div className="space-y-2 rounded border border-amber-500/30 bg-[#101216] p-2.5">
-                {archetype === "custom" && (
-                  <div className="grid grid-cols-5 gap-1">
-                    {(
-                      [
-                        { id: "any", label: "Free" },
-                        { id: "top-down", label: "-Z" },
-                        { id: "horizontal-x", label: "+X" },
-                        { id: "horizontal-y", label: "+Y" },
-                        { id: "bottom-up", label: "+Z" },
-                      ] as const
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        onClick={() => setApproachMode(m.id)}
-                        className={`rounded border py-1 font-mono text-[10px] transition ${
-                          task.approach.mode === m.id
-                            ? "border-amber-500 bg-amber-500/15 text-amber-200"
-                            : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
+                      Cone half-angle
+                    </span>
+                    <span className="text-zinc-200 tabular">±{task.approach.maxTiltDeg}°</span>
                   </div>
-                )}
+                  <input
+                    type="range"
+                    min={5}
+                    max={80}
+                    step={5}
+                    value={task.approach.maxTiltDeg}
+                    onChange={(e) =>
+                      onTaskChange({
+                        ...task,
+                        approach: { ...task.approach, maxTiltDeg: Number(e.target.value) },
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+              )}
+            </div>
 
-                {task.approach.mode !== "any" && (
-                  <>
-                    <div className="flex justify-between font-mono text-[10px]">
-                      <span
-                        className="text-amber-300"
-                        title="Maximum allowed angle ∠(ẑ_TCP, â_d) between the tool axis and desired approach vector"
-                      >
-                        Allowed Approach Cone
-                      </span>
-                      <span className="text-zinc-200 tabular">±{task.approach.maxTiltDeg}°</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={5}
-                      max={80}
-                      step={5}
-                      value={task.approach.maxTiltDeg}
-                      onChange={(e) =>
-                        onTaskChange({
-                          ...task,
-                          approach: { ...task.approach, maxTiltDeg: Number(e.target.value) },
-                        })
-                      }
-                      className="w-full"
-                    />
-                    <div className="text-[10px] text-zinc-500">
-                      Shown as the <span className="text-amber-400">amber cone</span> at the gripper tip in 3D.
-                    </div>
-                  </>
-                )}
+            {/* Continuous Tool-Z Rotation Rz(Δθz) */}
+            <div className="space-y-2 rounded border border-[#272b34] bg-[#101216] p-2.5">
+              <div className="flex items-center justify-between font-mono text-[10px]">
+                <span
+                  className="flex items-center gap-1.5 text-sky-300"
+                  title="Continuous uninterrupted rotation Rz(θz) about the tool0 +Z axis with TCP position & axis fixed"
+                >
+                  <RotateCw className="h-3 w-3" />
+                  Continuous Tool-Z Spin (Δθz)
+                </span>
+                <label className="flex items-center gap-1 text-emerald-400">
+                  <span>±</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={360}
+                    step={5}
+                    value={requiredRzDeg}
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(360, Number(e.target.value) || 0));
+                      onTaskChange({ ...task, requiredEeRollDeg: v });
+                    }}
+                    className="w-12 rounded border border-[#2d323e] bg-[#151820] px-1 py-0.5 text-right font-mono text-[10px] font-semibold text-emerald-300 focus:border-sky-500 focus:outline-none"
+                  />
+                  <span>°</span>
+                </label>
               </div>
-            )}
+
+              <div className="grid grid-cols-4 gap-1">
+                {[0, 90, 180, 360].map((deg) => (
+                  <button
+                    key={deg}
+                    onClick={() => {
+                      onTaskChange({ ...task, requiredEeRollDeg: deg });
+                      onSelectPresetViz?.("bubbles");
+                    }}
+                    className={`rounded border py-1 font-mono text-[10px] transition ${
+                      requiredRzDeg === deg
+                        ? "border-emerald-500 bg-emerald-500/15 font-semibold text-emerald-300"
+                        : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {deg === 0 ? "Off" : `±${deg}°`}
+                  </button>
+                ))}
+              </div>
+
+              <input
+                type="range"
+                min={0}
+                max={360}
+                step={15}
+                value={requiredRzDeg}
+                onChange={(e) =>
+                  onTaskChange({ ...task, requiredEeRollDeg: Number(e.target.value) })
+                }
+                className="w-full"
+              />
+
+              {flangeLimitText && (
+                <div className="font-mono text-[9px] text-zinc-500">
+                  {flangeLimitText}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Tool Payload & Length */}

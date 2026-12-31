@@ -278,7 +278,7 @@ export function ViewportOverlay({
               <span className="font-mono text-zinc-400">Δθz about ẑ_TCP:</span>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                ≥±{Math.max(180, analysis?.task.requiredEeRollDeg ?? 270)}°
+                ≥±{Math.max(180, analysis?.task.requiredEeRollDeg || 180)}°
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-sky-400" /> ±180°+
