@@ -124,8 +124,7 @@ export function ZenohViewport({
           packageUrls: {
             magicreach_meshes: `${origin}/meshes`,
           },
-          effort: true,
-          effortScale: 0.012,
+          effort: false,
         });
 
         const envelope = created.addDisplay("marker-array", {
