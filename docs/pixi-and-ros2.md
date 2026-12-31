@@ -6,7 +6,7 @@ Run MagicReach natively with **ROS 2 Jazzy (default)** or **ROS 2 Kilted** on Li
 ```bash
 pixi install             # Provisions RoboStack ROS 2 + Node.js 22 + Python 3.12 + colcon
 pixi run web-install     # Installs web studio npm packages
-pixi run build-ros       # Compiles ros2_ws/src/magicreach_ros with colcon
+pixi run build-ros       # Compiles magicreach_ros with colcon
 pixi run ros-brief       # Runs ROS 2 workspace_node once & prints the Decision Brief
 pixi run dev             # Launches ROS 2 node + robot_state_publisher + 3D Web Studio together
 ```
@@ -62,16 +62,16 @@ flowchart LR
 ### Launch Arguments (`magicreach.launch.py`)
 ```bash
 # Launch with KUKA LBR Med 7 medical arm and 3.5 kg payload
-pixi run bash -c "source ros2_ws/install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py arm_id:=kuka-lbr-med-7 payload_kg:=3.5"
+pixi run bash -c "source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py arm_id:=kuka-lbr-med-7 payload_kg:=3.5"
 
 # Launch with Seeed reBot Arm B601 + RViz2
-pixi run -e desktop bash -c "source ros2_ws/install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py arm_id:=seeed-rebot-b601 payload_kg:=0.8 launch_rviz:=true"
+pixi run -e desktop bash -c "source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py arm_id:=seeed-rebot-b601 payload_kg:=0.8 launch_rviz:=true"
 
 # Launch with your own custom URDF file
-pixi run bash -c "source ros2_ws/install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py urdf_path:=/abs/path/to/my_arm.urdf"
+pixi run bash -c "source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py urdf_path:=/abs/path/to/my_arm.urdf"
 
 # Export any built-in arm's URDF for MoveIt 2 or Gazebo
-pixi run bash -c "source ros2_ws/install/setup.bash && ros2 run magicreach_ros export_urdf --arm seeed-rebot-b601 --out ./rebot.urdf"
+pixi run bash -c "source install/setup.bash && ros2 run magicreach_ros export_urdf --arm seeed-rebot-b601 --out ./rebot.urdf"
 ```
 
 ---
@@ -81,7 +81,7 @@ pixi run bash -c "source ros2_ws/install/setup.bash && ros2 run magicreach_ros e
 | Command | Action |
 | --- | --- |
 | `pixi run web-install` | Install Node.js frontend dependencies |
-| `pixi run build-ros` | Compile `ros2_ws/src/magicreach_ros` with `colcon build --symlink-install` |
+| `pixi run build-ros` | Compile `magicreach_ros` with `colcon build --symlink-install` |
 | `pixi run ros-brief` | Run one-shot ROS 2 analysis node and print the Decision Brief |
 | `pixi run ros-node` | Launch `magicreach_workspace_node` + `robot_state_publisher` |
 | `pixi run -e desktop ros-rviz` | Launch ROS 2 nodes + preconfigured RViz2 viewport |

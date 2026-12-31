@@ -105,7 +105,7 @@ pixi run build-ros
 
 ### 2. Launch `robot_state_publisher` + `magicreach_workspace_node`
 ```bash
-pixi run bash -c "source ros2_ws/install/setup.bash && \
+pixi run bash -c "source install/setup.bash && \
   ros2 launch magicreach_ros magicreach.launch.py \
     arm_id:=kuka-lbr-med-7 \
     approach_mode:=top-down \
@@ -114,7 +114,7 @@ pixi run bash -c "source ros2_ws/install/setup.bash && \
 
 ### 3. (Optional) Open RViz2 with Preconfigured Markers & TF
 ```bash
-pixi run -e desktop bash -c "source ros2_ws/install/setup.bash && \
+pixi run -e desktop bash -c "source install/setup.bash && \
   ros2 launch magicreach_ros magicreach.launch.py \
     arm_id:=kuka-lbr-med-7 \
     payload_kg:=3.0 \

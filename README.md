@@ -66,7 +66,7 @@ MagicReach is a unified **Pixi + ROS 2** workspace (`pixi.toml`) using RoboStack
 ```bash
 pixi install             # Installs ROS 2 Jazzy + Node.js 22 + Python 3.12 + colcon
 pixi run web-install     # Installs 3D web studio packages
-pixi run build-ros       # Builds ros2_ws/src/magicreach_ros with colcon
+pixi run build-ros       # Builds the magicreach_ros package with colcon
 ```
 
 ### 2. Run the 3D Web Studio + ROS 2 Together
@@ -114,7 +114,7 @@ pixi run cli export-urdf --arm seeed-rebot-b601 > rebot.urdf
 | Command | Purpose |
 | --- | --- |
 | `pixi run dev` | Start both ROS 2 `magicreach_ros` node and Next.js 3D Studio |
-| `pixi run build-ros` | Compile `ros2_ws/src/magicreach_ros` via `colcon` |
+| `pixi run build-ros` | Compile `magicreach_ros` via `colcon` |
 | `pixi run test` | Run BOTH Vitest (TS) and Pytest (ROS 2) test suites |
 | `pixi run web-build` | Type-check, lint, and build production Next.js bundle |
 | `pixi run cli help` | Display full headless CLI reference |

@@ -80,13 +80,13 @@ pixi run ros-node
 
 ```bash
 # Terminal 2: Read the latched Decision Brief
-pixi run bash -c "source ros2_ws/install/setup.bash && ros2 topic echo /magicreach/brief --once"
+pixi run bash -c "source install/setup.bash && ros2 topic echo /magicreach/brief --once"
 
 # Solve live IK for a new 3D target point (moves the arm in RViz2 & publishes /magicreach/ik_result)
-pixi run bash -c "source ros2_ws/install/setup.bash && ros2 topic pub --once /magicreach/target_pose geometry_msgs/msg/PoseStamped '{header: {frame_id: base_link}, pose: {position: {x: 0.45, y: 0.12, z: 0.28}}}'"
+pixi run bash -c "source install/setup.bash && ros2 topic pub --once /magicreach/target_pose geometry_msgs/msg/PoseStamped '{header: {frame_id: base_link}, pose: {position: {x: 0.45, y: 0.12, z: 0.28}}}'"
 
 # Trigger a fresh workspace analysis + get the updated 30s brief via ROS 2 service
-pixi run bash -c "source ros2_ws/install/setup.bash && ros2 service call /magicreach/reanalyze std_srvs/srv/Trigger '{}'"
+pixi run bash -c "source install/setup.bash && ros2 service call /magicreach/reanalyze std_srvs/srv/Trigger '{}'"
 ```
 
 ---

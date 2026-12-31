@@ -123,7 +123,7 @@ import { getRobotById, getRobotCatalog } from "./src/lib/robots/catalog";
 
 ## 5. Pixi & ROS 2 Runtime Integration
 
-MagicReach ships as a **Pixi + ROS 2** workspace (`pixi.toml` + `ros2_ws/src/magicreach_ros`). Agents operating in a live ROS 2 graph can also interact directly over ROS 2 interfaces:
+MagicReach ships with a **Pixi + ROS 2** package (`pixi.toml` + `magicreach_ros/`). Agents operating in a live ROS 2 graph can also interact directly over ROS 2 interfaces:
 
 - **One-shot ROS 2 Decision Brief:** `pixi run ros-brief`
 - **Topics:** subscribe to `/magicreach/brief` (`std_msgs/String`) or `/magicreach/analysis_json` (`std_msgs/String`); publish a `geometry_msgs/PoseStamped` to `/magicreach/target_pose` to solve live IK and update `/joint_states`; publish `TaskConstraintSpec` JSON to `/magicreach/task_json` to re-analyze dynamically.

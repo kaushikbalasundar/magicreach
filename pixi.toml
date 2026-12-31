@@ -62,18 +62,18 @@ web-dev = "npm run dev"
 web-build = "npm run build"
 web-start = "npm run start"
 
-# --- ROS 2 Workspace (colcon + rclpy) ---
-build-ros = { cmd = "colcon --log-base ros2_ws/log build --base-paths ros2_ws/src --build-base ros2_ws/build --install-base ros2_ws/install --symlink-install", description = "Build the magicreach_ros ROS 2 package via colcon" }
-ros-node = { cmd = "bash -c 'source ros2_ws/install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py'", depends-on = ["build-ros"], description = "Launch magicreach_ros workspace analyzer node + robot_state_publisher" }
-ros-rviz = { cmd = "bash -c 'source ros2_ws/install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py launch_rviz:=true'", depends-on = ["build-ros"], description = "Launch magicreach_ros with RViz2 (use: pixi run -e desktop ros-rviz)" }
-ros-brief = { cmd = "bash -c 'source ros2_ws/install/setup.bash && ros2 run magicreach_ros workspace_node --ros-args -p once:=true'", depends-on = ["build-ros"], description = "Run one-shot ROS 2 workspace analysis and print 30-second brief" }
+# --- ROS 2 Package (colcon + rclpy) ---
+build-ros = { cmd = "colcon build --base-paths magicreach_ros --symlink-install", description = "Build the magicreach_ros ROS 2 package via colcon" }
+ros-node = { cmd = "bash -c 'source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py'", depends-on = ["build-ros"], description = "Launch magicreach_ros workspace analyzer node + robot_state_publisher" }
+ros-rviz = { cmd = "bash -c 'source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py launch_rviz:=true'", depends-on = ["build-ros"], description = "Launch magicreach_ros with RViz2 (use: pixi run -e desktop ros-rviz)" }
+ros-brief = { cmd = "bash -c 'source install/setup.bash && ros2 run magicreach_ros workspace_node --ros-args -p once:=true'", depends-on = ["build-ros"], description = "Run one-shot ROS 2 workspace analysis and print Decision Brief" }
 
 # --- Combined Dev & Headless CLI ---
-dev = { cmd = "bash -c 'source ros2_ws/install/setup.bash && (ros2 launch magicreach_ros magicreach.launch.py &) && npm run dev'", depends-on = ["build-ros"], description = "Run both ROS 2 magicreach_ros node and the 3D Web Studio together" }
+dev = { cmd = "bash -c 'source install/setup.bash && (ros2 launch magicreach_ros magicreach.launch.py &) && npm run dev'", depends-on = ["build-ros"], description = "Run both ROS 2 magicreach_ros node and the 3D Web Studio together" }
 cli = "npm run cli --"
 brief = "npm run cli -- optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief"
 
 # --- Verification ---
 test-web = "npm test"
-test-ros = "bash -c 'PYTHONPATH=ros2_ws/src/magicreach_ros pytest ros2_ws/src/magicreach_ros/test'"
+test-ros = "bash -c 'PYTHONPATH=magicreach_ros pytest magicreach_ros/test'"
 test = { depends-on = ["test-web", "test-ros"], description = "Run full Vitest (TS) and Pytest (ROS 2) test suites" }
