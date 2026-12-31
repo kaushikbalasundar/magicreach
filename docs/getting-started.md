@@ -11,7 +11,7 @@ MagicReach runs as a unified **Pixi + ROS 2** workspace (recommended), or as a s
 ### Option A: Pixi + ROS 2 (Recommended — Works on Linux, macOS & Windows)
 If you have [Pixi](https://pixi.sh) installed:
 ```bash
-git clone https://github.com/<your-username>/magicreach.git
+git clone https://github.com/kaushikbalasundar/magicreach.git
 cd magicreach
 
 pixi install             # Installs ROS 2 Jazzy + Node.js 22 + Python 3.12 + colcon
