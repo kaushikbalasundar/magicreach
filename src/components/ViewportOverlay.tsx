@@ -356,9 +356,19 @@ export function ViewportOverlay({
                 {lastIk.orientationErrorDeg.toFixed(1)}°
               </span>
             </div>
-            <div className="mt-1 flex gap-3 text-[10px] text-zinc-400">
+            <div className="mt-1 flex flex-wrap gap-3 text-[10px] text-zinc-400">
               <span>σ_min/σ_max {(lastIk.ellipsoid.isotropy * 100).toFixed(0)}%</span>
               <span>τ_max {(lastIk.maxTorqueRatio * 100).toFixed(0)}%</span>
+              {typeof lastIk.maxLinearSpeedMs === "number" && (
+                <span title="Guaranteed worst-case isotropic linear TCP speed within URDF joint velocity limits">
+                  v_max {lastIk.maxLinearSpeedMs.toFixed(2)} m/s
+                </span>
+              )}
+              {typeof lastIk.maxAngularSpeedDegS === "number" && (
+                <span title="Guaranteed worst-case isotropic rotational TCP speed within URDF joint velocity limits">
+                  ω_max {lastIk.maxAngularSpeedDegS.toFixed(0)}°/s
+                </span>
+              )}
               {typeof lastIk.achievableRollDeg === "number" && (
                 <span className="text-sky-300" title="Continuous axial rotation Rz(θz) achievable about tool0 +Z axis">
                   Δθz ±{lastIk.achievableRollDeg.toFixed(0)}°

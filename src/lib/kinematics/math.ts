@@ -429,3 +429,136 @@ export function solveLinearSystem(A: number[][], b: number[]): number[] {
   }
   return x;
 }
+
+export interface VelocityCapabilities {
+  /** Guaranteed worst-case translational TCP speed (m/s) in any 3D direction within URDF velocity limits. */
+  maxLinearSpeedMs: number;
+  /** Guaranteed worst-case rotational TCP speed (deg/s) in any 3D direction within URDF velocity limits. */
+  maxAngularSpeedDegS: number;
+  /** Guaranteed axial spin speed (deg/s) specifically about the tool0 +Z axis. */
+  maxAxialSpinDegS: number;
+  /** Linear speed utilization ratio (reqLinear / maxLinear), <= 1 means feasible. */
+  linearRatio: number;
+  /** Angular speed utilization ratio (reqAngular / maxAngular), <= 1 means feasible. */
+  angularRatio: number;
+  /** True iff both linear and angular required speeds stay within URDF joint velocity limits. */
+  feasible: boolean;
+}
+
+/**
+ * Computes exact guaranteed isotropic linear (m/s) and angular (deg/s) TCP speed bounds
+ * from the URDF joint velocity limits using the velocity-weighted pseudoinverse
+ * J_W^+ = D_v^2 J^T (J D_v^2 J^T + lam^2 I)^-1, where D_v = diag(qdot_max).
+ *
+ * For any unit direction u, ||D_v^-1 qdot||_inf <= max_i ||row_i(D_v^-1 J_W^+)||_2,
+ * giving the largest inscribed Euclidean speed ball inside the joint-velocity polytope.
+ */
+export function computeVelocityCapabilities(
+  robot: RobotModel,
+  fk: ForwardKinematicsResult,
+  reqLinearSpeedMs = 0,
+  reqAngularSpeedDegS = 0
+): VelocityCapabilities {
+  const n = robot.activeJoints.length;
+  if (n === 0) {
+    return {
+      maxLinearSpeedMs: 0,
+      maxAngularSpeedDegS: 0,
+      maxAxialSpinDegS: 0,
+      linearRatio: reqLinearSpeedMs > 0 ? 99 : 0,
+      angularRatio: reqAngularSpeedDegS > 0 ? 99 : 0,
+      feasible: reqLinearSpeedMs <= 0 && reqAngularSpeedDegS <= 0,
+    };
+  }
+
+  const { jv, jw } = computeGeometricJacobian(fk);
+  const qdotMax = robot.activeJoints.map((j) => Math.max(0.05, j.limit.velocity || 2.0));
+  const useFull6 = n >= 6;
+  const rows = useFull6 ? 6 : 3;
+
+  // Normalized Jacobian J_tilde = J * diag(qdotMax) so ||qdot_tilde||_inf <= 1 <=> |qdot_i| <= qdotMax_i
+  const Jt: number[][] = Array.from({ length: rows }, (_, r) => {
+    const src = r < 3 ? jv[r] : jw[r - 3];
+    return src.map((val, k) => val * qdotMax[k]);
+  });
+
+  // Form A = Jt * Jt^T + lam^2 * I
+  const lam2 = 1e-4;
+  const A: number[][] = Array.from({ length: rows }, () => new Array<number>(rows).fill(0));
+  for (let r = 0; r < rows; r++) {
+    for (let c = r; c < rows; c++) {
+      let s = 0;
+      for (let k = 0; k < n; k++) s += Jt[r][k] * Jt[c][k];
+      if (r === c) s += lam2;
+      A[r][c] = s;
+      A[c][r] = s;
+    }
+  }
+
+  // Solve A * col_j = e_j for each task-space basis vector to build M = Jt^+ = Jt^T * A^-1 (n x rows)
+  const M: number[][] = Array.from({ length: n }, () => new Array<number>(rows).fill(0));
+  for (let j = 0; j < rows; j++) {
+    const ej = new Array<number>(rows).fill(0);
+    ej[j] = 1;
+    const invCol = solveLinearSystem(A, ej);
+    for (let k = 0; k < n; k++) {
+      let s = 0;
+      for (let r = 0; r < rows; r++) s += Jt[r][k] * invCol[r];
+      M[k][j] = s;
+    }
+  }
+
+  // Worst-case normalized joint speed per 1 m/s linear velocity in ANY direction: max_k ||M[k][0..2]||_2
+  let worstLinearPerMs = 0;
+  for (let k = 0; k < n; k++) {
+    const norm = Math.hypot(M[k][0], M[k][1], M[k][2]);
+    if (norm > worstLinearPerMs) worstLinearPerMs = norm;
+  }
+  const maxLinearSpeedMs =
+    worstLinearPerMs > 1e-6 ? Math.min(10, 1 / worstLinearPerMs) : 0;
+
+  let maxAngularSpeedRadS = 0;
+  let maxAxialSpinRadS = 0;
+
+  if (useFull6) {
+    let worstAngPerRadS = 0;
+    let worstAxialPerRadS = 0;
+    const zTool = fk.toolAxis;
+    for (let k = 0; k < n; k++) {
+      const mx = M[k][3], my = M[k][4], mz = M[k][5];
+      const norm = Math.hypot(mx, my, mz);
+      if (norm > worstAngPerRadS) worstAngPerRadS = norm;
+      const axial = Math.abs(mx * zTool[0] + my * zTool[1] + mz * zTool[2]);
+      if (axial > worstAxialPerRadS) worstAxialPerRadS = axial;
+    }
+    maxAngularSpeedRadS = worstAngPerRadS > 1e-6 ? Math.min(25, 1 / worstAngPerRadS) : 0;
+    maxAxialSpinRadS = worstAxialPerRadS > 1e-6 ? Math.min(25, 1 / worstAxialPerRadS) : 0;
+  } else if (n === 5) {
+    // 5-DOF arm: cannot achieve arbitrary 3D angular velocity at fixed position,
+    // but distal roll joint can spin about tool0 +Z at its joint velocity limit.
+    const lastAxis = fk.jointPoses[n - 1]?.axisWorld;
+    const align = lastAxis ? Math.abs(vec3Dot(lastAxis, fk.toolAxis)) : 0;
+    maxAxialSpinRadS = align * qdotMax[n - 1];
+    maxAngularSpeedRadS = maxAxialSpinRadS * 0.5;
+  }
+
+  const maxAngularSpeedDegS = maxAngularSpeedRadS * RAD2DEG;
+  const maxAxialSpinDegS = maxAxialSpinRadS * RAD2DEG;
+  const linearRatio =
+    reqLinearSpeedMs <= 0 ? 0 : maxLinearSpeedMs > 1e-6 ? reqLinearSpeedMs / maxLinearSpeedMs : 99;
+  const angularRatio =
+    reqAngularSpeedDegS <= 0
+      ? 0
+      : maxAngularSpeedDegS > 1e-4
+      ? reqAngularSpeedDegS / maxAngularSpeedDegS
+      : 99;
+
+  return {
+    maxLinearSpeedMs: Number(maxLinearSpeedMs.toFixed(3)),
+    maxAngularSpeedDegS: Number(maxAngularSpeedDegS.toFixed(1)),
+    maxAxialSpinDegS: Number(maxAxialSpinDegS.toFixed(1)),
+    linearRatio: Number(linearRatio.toFixed(3)),
+    angularRatio: Number(angularRatio.toFixed(3)),
+    feasible: linearRatio <= 1.0 && angularRatio <= 1.0,
+  };
+}

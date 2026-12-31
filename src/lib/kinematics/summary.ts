@@ -146,6 +146,19 @@ export function buildExecutiveSummary30s(
     });
   }
 
+  const reqLin = analysis.task.maxCartesianSpeedMs ?? 0;
+  const reqAng = analysis.task.maxAngularSpeedDegS ?? 0;
+  if (reqLin > 0 || reqAng > 0 || analysis.task.enforceSingleBranch) {
+    const velStatus: CheckStatus =
+      m.velocityFeasiblePct >= 85 ? "pass" : m.velocityFeasiblePct >= 50 ? "warn" : "fail";
+    checks.push({
+      label: analysis.task.enforceSingleBranch ? "1-Branch Velocity" : "TCP Velocity",
+      value: `${m.velocityFeasiblePct}%`,
+      status: velStatus,
+      detail: `Mean v_max ${m.meanMaxLinearSpeedMs.toFixed(2)} m/s · ω_max ${m.meanMaxAngularSpeedDegS.toFixed(0)}°/s`,
+    });
+  }
+
   const icon = (s: CheckStatus) => (s === "pass" ? "PASS" : s === "warn" ? "WARN" : "FAIL");
   const plainTextBrief = [
     `[${decision}] ${headline}`,

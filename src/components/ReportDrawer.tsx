@@ -65,9 +65,22 @@ export function ReportDrawer({
   const torqueFail = analysis.targetGrid.filter(
     (g) => g.reachable && g.meetsApproach && g.collisionFree && !g.torqueFeasible
   ).length;
+  const velFail = analysis.targetGrid.filter(
+    (g) =>
+      g.reachable &&
+      g.meetsApproach &&
+      g.collisionFree &&
+      g.torqueFeasible &&
+      !g.velocityFeasible
+  ).length;
   const rollFail = analysis.targetGrid.filter(
     (g) =>
-      g.reachable && g.meetsApproach && g.collisionFree && g.torqueFeasible && !g.meetsRoll
+      g.reachable &&
+      g.meetsApproach &&
+      g.collisionFree &&
+      g.torqueFeasible &&
+      g.velocityFeasible &&
+      !g.meetsRoll
   ).length;
   const dexFail = analysis.targetGrid.filter(
     (g) =>
@@ -75,6 +88,7 @@ export function ReportDrawer({
       g.meetsApproach &&
       g.collisionFree &&
       g.torqueFeasible &&
+      g.velocityFeasible &&
       g.meetsRoll &&
       !g.dexterous
   ).length;
@@ -85,6 +99,7 @@ export function ReportDrawer({
     { label: "Approach Tilt", count: approachFail, color: "#eab308" },
     { label: "Collision", count: colFail, color: "#f97316" },
     { label: "Torque Overload", count: torqueFail, color: "#ec4899" },
+    { label: "Velocity Limit", count: velFail, color: "#14b8a6" },
     { label: "Tool-Z Spin (Rz) Limit", count: rollFail, color: "#38bdf8" },
     { label: "Near Singularity", count: dexFail, color: "#6366f1" },
   ].filter((x) => x.count > 0);

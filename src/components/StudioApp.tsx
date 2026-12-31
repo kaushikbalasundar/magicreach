@@ -99,6 +99,9 @@ export function StudioApp() {
     const reachParam = params.get("reach");
     const shapeParam = params.get("shape");
     const stepParam = params.get("step");
+    const singleBranchParam = params.get("singleBranch");
+    const linSpeedParam = params.get("linearSpeed");
+    const angSpeedParam = params.get("angularSpeed");
 
     if (armParam) {
       const found = catalog.find((r) => r.id === armParam);
@@ -124,7 +127,15 @@ export function StudioApp() {
       setBubbleShape(shapeParam);
     }
 
-    if (rollParam || approachParam || obsParam || payloadParam) {
+    if (
+      rollParam ||
+      approachParam ||
+      obsParam ||
+      payloadParam ||
+      singleBranchParam ||
+      linSpeedParam ||
+      angSpeedParam
+    ) {
       setTask((prev) => {
         const next: TaskConstraintSpec = structuredClone(prev);
         if (rollParam) {
@@ -132,6 +143,17 @@ export function StudioApp() {
           if (Number.isFinite(deg)) {
             next.requiredEeRollDeg = Math.max(0, Math.min(360, deg));
           }
+        }
+        if (singleBranchParam === "1" || singleBranchParam === "true") {
+          next.enforceSingleBranch = true;
+        }
+        if (linSpeedParam) {
+          const v = Number(linSpeedParam);
+          if (Number.isFinite(v)) next.maxCartesianSpeedMs = Math.max(0, Math.min(3, v));
+        }
+        if (angSpeedParam) {
+          const w = Number(angSpeedParam);
+          if (Number.isFinite(w)) next.maxAngularSpeedDegS = Math.max(0, Math.min(540, w));
         }
         if (
           approachParam === "any" ||
@@ -266,6 +288,8 @@ export function StudioApp() {
         multiStart: true,
       });
       const reqRz = task.requiredEeRollDeg ?? 0;
+      const reqLin = task.maxCartesianSpeedMs ?? 0;
+      const reqAng = task.maxAngularSpeedDegS ?? 0;
       const torqueLimit = 1 / Math.max(0.5, task.torqueSafetyFactor || 1.0);
       let achievableRzDeg: number | undefined;
       let reason: string | undefined;
@@ -276,6 +300,10 @@ export function StudioApp() {
         reason = `Collision: ${sol.collidingObstacle || "obstacle"}`;
       } else if (sol.maxTorqueRatio > torqueLimit) {
         reason = `Gravity torque ${(sol.maxTorqueRatio * 100).toFixed(0)}% exceeds limit`;
+      } else if (reqLin > 0 && (sol.maxLinearSpeedMs ?? 0) < reqLin) {
+        reason = `Linear speed ${(sol.maxLinearSpeedMs ?? 0).toFixed(2)} < ${reqLin.toFixed(2)} m/s`;
+      } else if (reqAng > 0 && (sol.maxAngularSpeedDegS ?? 0) < reqAng) {
+        reason = `Angular speed ${(sol.maxAngularSpeedDegS ?? 0).toFixed(0)} < ${reqAng.toFixed(0)}°/s`;
       } else if (reqRz > 0) {
         const rz = computeContinuousEeRollSpan(activeRobot, sol.jointAngles, {
           mount,
@@ -283,6 +311,7 @@ export function StudioApp() {
           maxTotalSpanDeg: Math.max(580, reqRz * 2 + 40),
           stepDeg: 20,
           iterationsPerStep: 7,
+          requiredAngularSpeedDegS: reqAng,
         });
         achievableRzDeg = rz.achievableRollDeg;
         if (rz.achievableRollDeg < reqRz - 1) {
@@ -441,6 +470,7 @@ export function StudioApp() {
           maxTotalSpanDeg: Math.max(580, (task.requiredEeRollDeg ?? 0) * 2 + 40),
           stepDeg: 20,
           iterationsPerStep: 7,
+          requiredAngularSpeedDegS: task.maxAngularSpeedDegS ?? 0,
         });
         sol.achievableRollDeg = roll.achievableRollDeg;
         sol.rollSpanDeg = roll.totalSpanDeg;

@@ -14,6 +14,7 @@ import {
   computeGeometricJacobian,
   computeManipulabilityEllipsoid,
   computeStaticTorques,
+  computeVelocityCapabilities,
   DEG2RAD,
   mat4AxisAngle,
   mat4FromOrigin,
@@ -453,6 +454,7 @@ export function solveInverseKinematics(
   const chosen = best!;
   const ellipsoid = computeManipulabilityEllipsoid(chosen.fk);
   const { torquesNm, maxTorqueRatio } = computeStaticTorques(robot, chosen.fk, payloadKg);
+  const velCap = computeVelocityCapabilities(robot, chosen.fk);
   const col = checkChainCollisions(chosen.fk, obstacles);
 
   const success =
@@ -471,6 +473,8 @@ export function solveInverseKinematics(
     maxTorqueRatio,
     collisionFree: col.collisionFree,
     collidingObstacle: col.collidingObstacle,
+    maxLinearSpeedMs: velCap.maxLinearSpeedMs,
+    maxAngularSpeedDegS: velCap.maxAngularSpeedDegS,
   };
 }
 
@@ -487,6 +491,8 @@ export interface ContinuousRollOptions {
   positionToleranceM?: number;
   /** Allowed full 3D TCP orientation drift during roll sweep (deg). Default: 8. */
   orientationToleranceDeg?: number;
+  /** Optional required angular spin speed (deg/s) enforced against URDF joint velocity limits along every step. */
+  requiredAngularSpeedDegS?: number;
 }
 
 export interface ContinuousRollResult {
@@ -523,6 +529,7 @@ export function computeContinuousEeRollSpan(
     iterationsPerStep = 8,
     positionToleranceM = 0.015,
     orientationToleranceDeg = 8.5,
+    requiredAngularSpeedDegS = 0,
   } = options;
 
   const n = robot.activeJoints.length;
@@ -708,6 +715,20 @@ export function computeContinuousEeRollSpan(
       }
       if (obstacles.length > 0 && !checkChainCollisions(fk, obstacles).collisionFree) {
         break;
+      }
+      // Enforce URDF joint velocity limits along every continuous axial spin step when angular speed is required
+      if (requiredAngularSpeedDegS > 0) {
+        const dtStep = stepDeg / requiredAngularSpeedDegS; // seconds to sweep stepDeg at required angular speed
+        let velOk = true;
+        for (let k = 0; k < n; k++) {
+          const vLim = Math.max(0.05, robot.activeJoints[k].limit.velocity || 2.0);
+          const qdotReq = Math.abs(qTry[k] - q[k]) / dtStep;
+          if (qdotReq > vLim * 1.05) {
+            velOk = false;
+            break;
+          }
+        }
+        if (!velOk) break;
       }
 
       // Commit converged continuous step

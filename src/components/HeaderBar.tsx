@@ -139,6 +139,24 @@ export function HeaderBar({
                   </span>
                 </div>
               )}
+              {(m.singleBranchContinuous ||
+                (analysis?.task.maxCartesianSpeedMs ?? 0) > 0 ||
+                (analysis?.task.maxAngularSpeedDegS ?? 0) > 0) && (
+                <div
+                  className="flex items-center gap-1.5"
+                  title="Single-branch continuity & guaranteed isotropic linear/angular TCP velocity within URDF joint speed limits"
+                >
+                  {m.singleBranchContinuous && (
+                    <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold text-emerald-300">
+                      1-BRANCH
+                    </span>
+                  )}
+                  <span className="text-zinc-400">v/ω</span>
+                  <span className="text-zinc-200">
+                    {m.meanMaxLinearSpeedMs.toFixed(2)}m/s · {m.meanMaxAngularSpeedDegS}°/s
+                  </span>
+                </div>
+              )}
               <div className="flex items-center gap-1.5" title="Mean normalized Yoshikawa manipulability w / w_max">
                 <span className="text-zinc-400">w/w_max</span>
                 <span className="text-zinc-200">

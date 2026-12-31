@@ -692,6 +692,97 @@ export function LeftSidebar({
             </div>
           </div>
 
+          {/* Speed Limits & Single-Branch Continuity */}
+          <div className="p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-zinc-200">
+                Speed &amp; Branch Continuity
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onTaskChange({
+                    ...task,
+                    enforceSingleBranch: !task.enforceSingleBranch,
+                  });
+                  onSelectPresetViz?.("bubbles");
+                }}
+                title="Grow the feasible volume from one seed branch via warm-started 6-connected BFS so adjacent points never require elbow-up/elbow-down flips or joint velocity spikes"
+                className={`rounded border px-2 py-0.5 text-[10px] font-medium transition ${
+                  task.enforceSingleBranch
+                    ? "border-emerald-500 bg-emerald-500/15 text-emerald-300"
+                    : "border-[#2d323e] bg-[#101216] text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {task.enforceSingleBranch ? "1-Branch: ON" : "1-Branch: OFF"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label
+                className="space-y-1"
+                title="Guaranteed minimum linear TCP speed v_TCP (m/s) achievable in every 3D direction within URDF joint velocity limits"
+              >
+                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                  <span>Linear v</span>
+                  <span className="text-zinc-200 tabular">
+                    {(task.maxCartesianSpeedMs ?? 0) > 0
+                      ? `${(task.maxCartesianSpeedMs ?? 0).toFixed(2)} m/s`
+                      : "Off"}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={2.0}
+                  step={0.05}
+                  value={task.maxCartesianSpeedMs ?? 0}
+                  onChange={(e) =>
+                    onTaskChange({
+                      ...task,
+                      maxCartesianSpeedMs: Number(e.target.value),
+                    })
+                  }
+                  className="w-full"
+                />
+              </label>
+
+              <label
+                className="space-y-1"
+                title="Guaranteed minimum rotational TCP speed ω_TCP (°/s) achievable in every orientation direction within URDF joint velocity limits"
+              >
+                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                  <span>Angular ω</span>
+                  <span className="text-zinc-200 tabular">
+                    {(task.maxAngularSpeedDegS ?? 0) > 0
+                      ? `${Math.round(task.maxAngularSpeedDegS ?? 0)}°/s`
+                      : "Off"}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  step={15}
+                  value={task.maxAngularSpeedDegS ?? 0}
+                  onChange={(e) =>
+                    onTaskChange({
+                      ...task,
+                      maxAngularSpeedDegS: Number(e.target.value),
+                    })
+                  }
+                  className="w-full"
+                />
+              </label>
+            </div>
+
+            <div className="text-[10px] leading-snug text-zinc-500">
+              {task.enforceSingleBranch
+                ? "Single-branch BFS flood-fill active: excludes elbow flips & velocity spikes between neighbors."
+                : "Enable 1-Branch to guarantee continuous neighbor transitions without elbow-up/down flips."}
+            </div>
+          </div>
+
           {/* Next Step CTA */}
           <div className="mt-auto p-3">
             <button
@@ -1165,6 +1256,11 @@ export function LeftSidebar({
                   <div>Axial spin: Rz(Δθz) = ±{requiredRzDeg}° about ẑ_TCP</div>
                   <div>Envelope: {"{ p ∈ ℝ³ | ρ(p) ≥ "}{minReachabilityPct}%{" }"}</div>
                   <div>Torque: τ_g = −Jv(q)ᵀ f_g · w = √det(Jv Jvᵀ)</div>
+                  <div>
+                    Velocity: q̇ = J_W⁺ ẋ · v≥{(task.maxCartesianSpeedMs ?? 0).toFixed(2)} m/s, ω≥
+                    {Math.round(task.maxAngularSpeedDegS ?? 0)}°/s
+                    {task.enforceSingleBranch ? " · 1-Branch BFS" : ""}
+                  </div>
                 </div>
               </div>
             )}

@@ -20,6 +20,8 @@ import {
 import {
   computeManipulabilityEllipsoid,
   computeStaticTorques,
+  computeVelocityCapabilities,
+  DEG2RAD,
   RAD2DEG,
   vec3Dist,
 } from "./math";
@@ -132,6 +134,10 @@ export function analyzeWorkspace(
   const torqueLimitRatio = 1 / Math.max(0.5, task.torqueSafetyFactor || 1.0);
   const requiredRollDeg = Math.max(0, task.requiredEeRollDeg ?? 0);
   const rollCapSpanDeg = Math.max(580, requiredRollDeg * 2 + 40);
+  const reqLinearSpeed = Math.max(0, task.maxCartesianSpeedMs ?? 0);
+  const reqAngularSpeed = Math.max(0, task.maxAngularSpeedDegS ?? 0);
+  const enforceSingleBranch = Boolean(task.enforceSingleBranch);
+  const qdotMax = robot.activeJoints.map((j) => Math.max(0.05, j.limit.velocity || 2.0));
 
   // Fast upper-bound / baseline roll estimate when roll checking is disabled (0)
   const lastJointSpanHalfDeg = (() => {
@@ -141,7 +147,7 @@ export function analyzeWorkspace(
     return Number((((jLast.limit.upper - jLast.limit.lower) * RAD2DEG) * 0.5).toFixed(1));
   })();
 
-  // 1. Monte Carlo sampling of global reachable + useful workspace
+  // 1. Workspace sampling: either 6-connected Single-Branch BFS Flood-Fill or Monte Carlo FK
   const rawSamples: Array<{
     pos: Vec3;
     toolAxis: Vec3;
@@ -151,11 +157,15 @@ export function analyzeWorkspace(
     torqueRatio: number;
     jointMargin: number;
     achievableRollDeg: number;
+    maxLinearSpeedMs: number;
+    maxAngularSpeedDegS: number;
     inTargetZone: boolean;
     meetsApproach: boolean;
     meetsRoll: boolean;
+    velocityFeasible: boolean;
     collisionFree: boolean;
     torqueFeasible: boolean;
+    branchConnected: boolean;
   }> = [];
 
   let maxRawManip = 1e-6;
@@ -168,51 +178,16 @@ export function analyzeWorkspace(
   let maxReachR = 0;
   let minReachR = Infinity;
 
+  let blockedByVelocityCount = 0;
+  let blockedByBranchFlipCount = 0;
+
   const voxelSize = Math.max(0.035, Math.min(0.09, robot.maxReachM * 0.08));
   const voxelVolLiters = voxelSize * voxelSize * voxelSize * 1000;
   const totalVoxels = new Set<string>();
   const usefulVoxels = new Set<string>();
 
-  for (let s = 0; s < sampleCount; s++) {
-    const q = new Array<number>(n);
-    for (let i = 0; i < n; i++) {
-      const j = robot.activeJoints[i];
-      const lo = j.type === "continuous" ? -Math.PI : j.limit.lower;
-      const hi = j.type === "continuous" ? Math.PI : j.limit.upper;
-      q[i] = lo + rng() * (hi - lo);
-    }
-
-    const fk = computeForwardKinematics(robot, q, mount);
-    const ell = computeManipulabilityEllipsoid(fk);
-    const { torquesNm, maxTorqueRatio } = computeStaticTorques(robot, fk, task.payloadKg);
-    const col = checkChainCollisions(fk, task.obstacles);
-    const orientErr = computeApproachErrorDeg(fk.toolAxis, task.approach);
-    const meetsApproach =
-      task.approach.mode === "any" || orientErr <= task.approach.maxTiltDeg;
-    const torqueFeasible = maxTorqueRatio <= torqueLimitRatio;
-    const inTargetZone = isPointInTargetZone(fk.tcpPosition, task.targetZone);
-    const jointMargin = computeMinJointMargin(robot, q);
-
-    let achievableRollDeg = lastJointSpanHalfDeg;
-    if (requiredRollDeg > 0 && meetsApproach && col.collisionFree && torqueFeasible) {
-      const rollRes = computeContinuousEeRollSpan(robot, q, {
-        mount,
-        obstacles: task.obstacles,
-        maxTotalSpanDeg: rollCapSpanDeg,
-        stepDeg: 30,
-        iterationsPerStep: 6,
-        positionToleranceM: Math.max(0.018, robot.maxReachM * 0.022),
-        orientationToleranceDeg: 9.5,
-      });
-      achievableRollDeg = rollRes.achievableRollDeg;
-    } else if (requiredRollDeg > 0) {
-      achievableRollDeg = 0;
-    }
-    const meetsRoll = requiredRollDeg <= 0 || achievableRollDeg >= requiredRollDeg - 1;
-
-    if (ell.yoshikawa > maxRawManip) maxRawManip = ell.yoshikawa;
-
-    const p = fk.tcpPosition;
+  const recordEnvelopePoint = (p: Vec3, torquesNm: number[], manip: number) => {
+    if (manip > maxRawManip) maxRawManip = manip;
     for (let d = 0; d < 3; d++) {
       if (p[d] < bboxMin[d]) bboxMin[d] = p[d];
       if (p[d] > bboxMax[d]) bboxMax[d] = p[d];
@@ -230,22 +205,299 @@ export function analyzeWorkspace(
       const absTau = Math.abs(torquesNm[i]);
       if (absTau > jointPeakTorque[i]) jointPeakTorque[i] = absTau;
     }
+  };
 
-    rawSamples.push({
-      pos: p,
-      toolAxis: fk.toolAxis,
-      q,
-      manip: ell.yoshikawa,
-      isotropy: ell.isotropy,
-      torqueRatio: maxTorqueRatio,
-      jointMargin,
-      achievableRollDeg,
-      inTargetZone,
-      meetsApproach,
-      meetsRoll,
-      collisionFree: col.collisionFree,
-      torqueFeasible,
-    });
+  if (!options.fastTargetOnly && enforceSingleBranch) {
+    // 6-Connected Single-Branch Continuous BFS Flood-Fill on a 3D Cartesian lattice.
+    // Every neighbor is solved via warm-started single-seed IK from its parent's q,
+    // enforcing max joint jump <= 45 deg (no elbow-up/down flip) and finite-difference
+    // + instantaneous Jacobian joint velocity limits (linear m/s & rotational deg/s).
+    const step = Math.max(0.075, Math.min(0.115, robot.maxReachM * 0.115));
+    const maxNodes = Math.min(1150, Math.max(450, Math.round(sampleCount * 0.55)));
+    const maxJumpRad = 45 * DEG2RAD;
+    const posTolBfs = Math.max(0.016, robot.maxReachM * 0.02);
+
+    // Find a clean single-branch seed pose
+    const seedTargets: Vec3[] = [
+      task.targetZone.center,
+      [
+        mount.basePosition[0] + robot.maxReachM * 0.52,
+        mount.basePosition[1],
+        mount.basePosition[2] + robot.maxReachM * 0.42,
+      ],
+      [
+        mount.basePosition[0] + robot.maxReachM * 0.4,
+        mount.basePosition[1] + robot.maxReachM * 0.25,
+        mount.basePosition[2] + robot.maxReachM * 0.35,
+      ],
+    ];
+
+    let seedQ: number[] = [...robot.homeAngles];
+    let seedPos: Vec3 = computeForwardKinematics(robot, seedQ, mount).tcpPosition;
+    let bestSeedScore = -1;
+
+    const evalSeed = (qTry: number[]) => {
+      const fk = computeForwardKinematics(robot, qTry, mount);
+      const col = checkChainCollisions(fk, task.obstacles);
+      const orientErr = computeApproachErrorDeg(fk.toolAxis, task.approach);
+      const meetsApp = task.approach.mode === "any" || orientErr <= task.approach.maxTiltDeg + 2;
+      const { maxTorqueRatio } = computeStaticTorques(robot, fk, task.payloadKg);
+      const vel = computeVelocityCapabilities(robot, fk, reqLinearSpeed, reqAngularSpeed);
+      let score = 0;
+      if (col.collisionFree) score += 4;
+      if (meetsApp) score += 3;
+      if (maxTorqueRatio <= torqueLimitRatio) score += 2;
+      if (vel.feasible) score += 3;
+      if (score > bestSeedScore) {
+        bestSeedScore = score;
+        seedQ = qTry;
+        seedPos = fk.tcpPosition;
+      }
+    };
+
+    evalSeed([...robot.homeAngles]);
+    for (const pt of seedTargets) {
+      const sol = solveInverseKinematics(robot, pt, {
+        mount,
+        approach: task.approach,
+        obstacles: task.obstacles,
+        payloadKg: task.payloadKg,
+        maxIterations: 40,
+        positionToleranceM: posTolBfs,
+        multiStart: true,
+      });
+      if (sol.success) evalSeed(sol.jointAngles);
+    }
+
+    const visited = new Set<string>();
+    const queue: Array<{ ix: number; iy: number; iz: number; q: number[]; pos: Vec3 }> = [];
+    const dirs: Array<[number, number, number]> = [
+      [1, 0, 0],
+      [-1, 0, 0],
+      [0, 1, 0],
+      [0, -1, 0],
+      [0, 0, 1],
+      [0, 0, -1],
+    ];
+
+    const pushBfsNode = (
+      ix: number,
+      iy: number,
+      iz: number,
+      q: number[],
+      parentQ: number[] | null,
+      parentPos: Vec3 | null
+    ) => {
+      const fk = computeForwardKinematics(robot, q, mount);
+      const ell = computeManipulabilityEllipsoid(fk);
+      const { torquesNm, maxTorqueRatio } = computeStaticTorques(robot, fk, task.payloadKg);
+      const velCap = computeVelocityCapabilities(robot, fk, reqLinearSpeed, reqAngularSpeed);
+      const colEnd = checkChainCollisions(fk, task.obstacles);
+      let collisionFree = colEnd.collisionFree;
+      if (collisionFree && parentQ && task.obstacles.length > 0) {
+        const qMid = q.map((val, k) => 0.5 * (val + parentQ[k]));
+        const fkMid = computeForwardKinematics(robot, qMid, mount);
+        if (!checkChainCollisions(fkMid, task.obstacles).collisionFree) {
+          collisionFree = false;
+        }
+      }
+
+      const orientErr = computeApproachErrorDeg(fk.toolAxis, task.approach);
+      const meetsApproach =
+        task.approach.mode === "any" || orientErr <= task.approach.maxTiltDeg + 2;
+      const torqueFeasible = maxTorqueRatio <= torqueLimitRatio;
+      const inTargetZone = isPointInTargetZone(fk.tcpPosition, task.targetZone);
+      const jointMargin = computeMinJointMargin(robot, q);
+
+      let branchJumpOk = true;
+      let edgeVelOk = true;
+      if (parentQ && parentPos) {
+        let maxDq = 0;
+        for (let k = 0; k < n; k++) {
+          const dq = Math.abs(q[k] - parentQ[k]);
+          if (dq > maxDq) maxDq = dq;
+        }
+        if (maxDq > maxJumpRad) {
+          branchJumpOk = false;
+          blockedByBranchFlipCount++;
+        }
+        if (branchJumpOk && reqLinearSpeed > 0) {
+          const edgeDist = Math.max(1e-4, vec3Dist(parentPos, fk.tcpPosition));
+          const dtEdge = edgeDist / reqLinearSpeed;
+          for (let k = 0; k < n; k++) {
+            const qdotReq = Math.abs(q[k] - parentQ[k]) / dtEdge;
+            if (qdotReq > qdotMax[k] * 1.08) {
+              edgeVelOk = false;
+              blockedByVelocityCount++;
+              break;
+            }
+          }
+        }
+      }
+
+      if (branchJumpOk && edgeVelOk && !velCap.feasible) {
+        blockedByVelocityCount++;
+      }
+      const velocityFeasible = branchJumpOk && edgeVelOk && velCap.feasible;
+
+      let achievableRollDeg = lastJointSpanHalfDeg;
+      if (requiredRollDeg > 0 && meetsApproach && collisionFree && torqueFeasible && velocityFeasible) {
+        const rollRes = computeContinuousEeRollSpan(robot, q, {
+          mount,
+          obstacles: task.obstacles,
+          maxTotalSpanDeg: rollCapSpanDeg,
+          stepDeg: 30,
+          iterationsPerStep: 6,
+          positionToleranceM: Math.max(0.018, robot.maxReachM * 0.022),
+          orientationToleranceDeg: 9.5,
+          requiredAngularSpeedDegS: reqAngularSpeed,
+        });
+        achievableRollDeg = rollRes.achievableRollDeg;
+      } else if (requiredRollDeg > 0) {
+        achievableRollDeg = 0;
+      }
+      const meetsRoll = requiredRollDeg <= 0 || achievableRollDeg >= requiredRollDeg - 1;
+
+      const canExpand =
+        branchJumpOk &&
+        velocityFeasible &&
+        meetsApproach &&
+        collisionFree &&
+        torqueFeasible &&
+        meetsRoll;
+
+      recordEnvelopePoint(fk.tcpPosition, torquesNm, ell.yoshikawa);
+      rawSamples.push({
+        pos: fk.tcpPosition,
+        toolAxis: fk.toolAxis,
+        q,
+        manip: ell.yoshikawa,
+        isotropy: ell.isotropy,
+        torqueRatio: maxTorqueRatio,
+        jointMargin,
+        achievableRollDeg,
+        maxLinearSpeedMs: velCap.maxLinearSpeedMs,
+        maxAngularSpeedDegS: velCap.maxAngularSpeedDegS,
+        inTargetZone,
+        meetsApproach,
+        meetsRoll,
+        velocityFeasible,
+        collisionFree,
+        torqueFeasible,
+        branchConnected: canExpand,
+      });
+
+      if (canExpand || parentQ === null) {
+        queue.push({ ix, iy, iz, q, pos: fk.tcpPosition });
+      }
+    };
+
+    visited.add("0,0,0");
+    pushBfsNode(0, 0, 0, seedQ, null, null);
+
+    let head = 0;
+    while (head < queue.length && rawSamples.length < maxNodes) {
+      const cur = queue[head++];
+      for (const [dx, dy, dz] of dirs) {
+        if (rawSamples.length >= maxNodes) break;
+        const nx = cur.ix + dx;
+        const ny = cur.iy + dy;
+        const nz = cur.iz + dz;
+        const key = `${nx},${ny},${nz}`;
+        if (visited.has(key)) continue;
+
+        const targetPt: Vec3 = [
+          seedPos[0] + nx * step,
+          seedPos[1] + ny * step,
+          seedPos[2] + nz * step,
+        ];
+        if (vec3Dist(targetPt, mount.basePosition) > robot.maxReachM * 1.06) {
+          continue;
+        }
+        visited.add(key);
+
+        // Warm-started single-seed IK strictly from parent's configuration (no branch switching!)
+        const ik = solveInverseKinematics(robot, targetPt, {
+          mount,
+          approach: task.approach,
+          initialAngles: cur.q,
+          obstacles: task.obstacles,
+          payloadKg: task.payloadKg,
+          maxIterations: 20,
+          positionToleranceM: posTolBfs,
+          multiStart: false,
+        });
+        if (ik.positionErrorM > posTolBfs * 1.6) {
+          continue;
+        }
+
+        pushBfsNode(nx, ny, nz, ik.jointAngles, cur.q, cur.pos);
+      }
+    }
+  } else {
+    for (let s = 0; s < sampleCount; s++) {
+      const q = new Array<number>(n);
+      for (let i = 0; i < n; i++) {
+        const j = robot.activeJoints[i];
+        const lo = j.type === "continuous" ? -Math.PI : j.limit.lower;
+        const hi = j.type === "continuous" ? Math.PI : j.limit.upper;
+        q[i] = lo + rng() * (hi - lo);
+      }
+
+      const fk = computeForwardKinematics(robot, q, mount);
+      const ell = computeManipulabilityEllipsoid(fk);
+      const { torquesNm, maxTorqueRatio } = computeStaticTorques(robot, fk, task.payloadKg);
+      const velCap = computeVelocityCapabilities(robot, fk, reqLinearSpeed, reqAngularSpeed);
+      const col = checkChainCollisions(fk, task.obstacles);
+      const orientErr = computeApproachErrorDeg(fk.toolAxis, task.approach);
+      const meetsApproach =
+        task.approach.mode === "any" || orientErr <= task.approach.maxTiltDeg;
+      const torqueFeasible = maxTorqueRatio <= torqueLimitRatio;
+      const velocityFeasible = velCap.feasible;
+      if (!velocityFeasible) blockedByVelocityCount++;
+      const inTargetZone = isPointInTargetZone(fk.tcpPosition, task.targetZone);
+      const jointMargin = computeMinJointMargin(robot, q);
+
+      let achievableRollDeg = lastJointSpanHalfDeg;
+      if (requiredRollDeg > 0 && meetsApproach && col.collisionFree && torqueFeasible && velocityFeasible) {
+        const rollRes = computeContinuousEeRollSpan(robot, q, {
+          mount,
+          obstacles: task.obstacles,
+          maxTotalSpanDeg: rollCapSpanDeg,
+          stepDeg: 30,
+          iterationsPerStep: 6,
+          positionToleranceM: Math.max(0.018, robot.maxReachM * 0.022),
+          orientationToleranceDeg: 9.5,
+          requiredAngularSpeedDegS: reqAngularSpeed,
+        });
+        achievableRollDeg = rollRes.achievableRollDeg;
+      } else if (requiredRollDeg > 0) {
+        achievableRollDeg = 0;
+      }
+      const meetsRoll = requiredRollDeg <= 0 || achievableRollDeg >= requiredRollDeg - 1;
+
+      recordEnvelopePoint(fk.tcpPosition, torquesNm, ell.yoshikawa);
+
+      rawSamples.push({
+        pos: fk.tcpPosition,
+        toolAxis: fk.toolAxis,
+        q,
+        manip: ell.yoshikawa,
+        isotropy: ell.isotropy,
+        torqueRatio: maxTorqueRatio,
+        jointMargin,
+        achievableRollDeg,
+        maxLinearSpeedMs: velCap.maxLinearSpeedMs,
+        maxAngularSpeedDegS: velCap.maxAngularSpeedDegS,
+        inTargetZone,
+        meetsApproach,
+        meetsRoll,
+        velocityFeasible,
+        collisionFree: col.collisionFree,
+        torqueFeasible,
+        branchConnected: true,
+      });
+    }
   }
 
   // Also estimate maxRawManip if fastTargetOnly
@@ -262,6 +514,7 @@ export function analyzeWorkspace(
   let failApproach = 0;
   let failCollision = 0;
   let failTorque = 0;
+  let failVelocity = 0;
   let failDexterity = 0;
   let failRoll = 0;
   const collidingNames = new Set<string>();
@@ -277,7 +530,7 @@ export function analyzeWorkspace(
       payloadKg: task.payloadKg,
       maxIterations: ikIterations,
       positionToleranceM: Math.max(0.012, robot.maxReachM * 0.015),
-      multiStart: true,
+      multiStart: !(enforceSingleBranch && prevQ !== undefined),
     });
 
     if (ik.ellipsoid.yoshikawa > maxRawManip) {
@@ -289,6 +542,8 @@ export function analyzeWorkspace(
     const meetsApproach =
       task.approach.mode === "any" || ik.orientationErrorDeg <= task.approach.maxTiltDeg + 2;
     const torqueFeasible = ik.maxTorqueRatio <= torqueLimitRatio;
+    const velCap = computeVelocityCapabilities(robot, ik.fk, reqLinearSpeed, reqAngularSpeed);
+    const velocityFeasible = velCap.feasible;
     const manipNorm = Math.min(1, ik.ellipsoid.yoshikawa / maxRawManip);
     const jointMargin = computeMinJointMargin(robot, ik.jointAngles);
     const dexterous =
@@ -306,6 +561,7 @@ export function analyzeWorkspace(
         iterationsPerStep: options.fastTargetOnly ? 6 : 8,
         positionToleranceM: Math.max(0.015, robot.maxReachM * 0.018),
         orientationToleranceDeg: 8.5,
+        requiredAngularSpeedDegS: reqAngularSpeed,
       });
       achievableRollDeg = rollRes.achievableRollDeg;
       rollSpanDeg = rollRes.totalSpanDeg;
@@ -316,7 +572,13 @@ export function analyzeWorkspace(
     const meetsRoll = requiredRollDeg <= 0 || achievableRollDeg >= requiredRollDeg - 1;
 
     const useful =
-      reachable && meetsApproach && collisionFree && torqueFeasible && dexterous && meetsRoll;
+      reachable &&
+      meetsApproach &&
+      collisionFree &&
+      torqueFeasible &&
+      velocityFeasible &&
+      dexterous &&
+      meetsRoll;
 
     let failureReason: string | undefined;
     if (!reachable) {
@@ -332,6 +594,9 @@ export function analyzeWorkspace(
     } else if (!torqueFeasible) {
       failTorque++;
       failureReason = `Static torque ${(ik.maxTorqueRatio * 100).toFixed(0)}% exceeds safety limit`;
+    } else if (!velocityFeasible) {
+      failVelocity++;
+      failureReason = `Velocity limit: max v=${velCap.maxLinearSpeedMs.toFixed(2)} m/s, ω=${velCap.maxAngularSpeedDegS.toFixed(0)}°/s`;
     } else if (!meetsRoll) {
       failRoll++;
       failureReason = `Continuous tool-Z rotation Δθz = ±${achievableRollDeg.toFixed(0)}° < required ±${requiredRollDeg}° (${rollSpanDeg.toFixed(0)}° sweep about ẑ_TCP)`;
@@ -357,6 +622,7 @@ export function analyzeWorkspace(
       useful,
       meetsApproach,
       meetsRoll,
+      velocityFeasible,
       collisionFree,
       torqueFeasible,
       dexterous,
@@ -366,15 +632,19 @@ export function analyzeWorkspace(
       torqueRatio: ik.maxTorqueRatio,
       achievableRollDeg,
       rollSpanDeg,
+      maxLinearSpeedMs: velCap.maxLinearSpeedMs,
+      maxAngularSpeedDegS: velCap.maxAngularSpeedDegS,
       jointAngles: reachable ? ik.jointAngles : undefined,
       failureReason,
     });
   }
 
-  // Finalize Monte Carlo samples with normalized manipulability
+  // Finalize workspace samples with normalized manipulability
+  const actualSampleCount = rawSamples.length;
   const samples: WorkspaceSample[] = [];
   let usefulCount = 0;
   let torquePassCount = 0;
+  let velPassCount = 0;
   let colPassCount = 0;
   let approachPassCount = 0;
   let rollPassCount = 0;
@@ -382,6 +652,8 @@ export function analyzeWorkspace(
   let sumManipNorm = 0;
   let sumIso = 0;
   let sumSampleRoll = 0;
+  let sumLinSpeed = 0;
+  let sumAngSpeed = 0;
   let maxSampleRoll = 0;
   let maxTorqueRatioOverall = 0;
   const histBins = [0, 0, 0, 0, 0];
@@ -391,7 +663,13 @@ export function analyzeWorkspace(
     const dexterous =
       manipNorm >= task.minManipulability && s.jointMargin >= task.minJointMargin;
     const useful =
-      s.meetsApproach && s.collisionFree && s.torqueFeasible && dexterous && s.meetsRoll;
+      s.branchConnected &&
+      s.meetsApproach &&
+      s.collisionFree &&
+      s.torqueFeasible &&
+      s.velocityFeasible &&
+      dexterous &&
+      s.meetsRoll;
 
     if (useful) {
       usefulCount++;
@@ -401,12 +679,15 @@ export function analyzeWorkspace(
       usefulVoxels.add(`${vx},${vy},${vz}`);
     }
     if (s.torqueFeasible) torquePassCount++;
+    if (s.velocityFeasible) velPassCount++;
     if (s.collisionFree) colPassCount++;
     if (s.meetsApproach) approachPassCount++;
     if (s.meetsRoll) rollPassCount++;
     if (s.torqueRatio > maxTorqueRatioOverall) maxTorqueRatioOverall = s.torqueRatio;
     if (s.achievableRollDeg > maxSampleRoll) maxSampleRoll = s.achievableRollDeg;
     sumSampleRoll += s.achievableRollDeg;
+    sumLinSpeed += s.maxLinearSpeedMs;
+    sumAngSpeed += s.maxAngularSpeedDegS;
 
     sumManip += s.manip;
     sumManipNorm += manipNorm;
@@ -425,9 +706,12 @@ export function analyzeWorkspace(
       torqueRatio: s.torqueRatio,
       jointMargin: s.jointMargin,
       achievableRollDeg: s.achievableRollDeg,
+      maxLinearSpeedMs: s.maxLinearSpeedMs,
+      maxAngularSpeedDegS: s.maxAngularSpeedDegS,
       inTargetZone: s.inTargetZone,
       meetsApproach: s.meetsApproach,
       meetsRoll: s.meetsRoll,
+      velocityFeasible: s.velocityFeasible,
       collisionFree: s.collisionFree,
       torqueFeasible: s.torqueFeasible,
       dexterous,
@@ -454,30 +738,44 @@ export function analyzeWorkspace(
     reachableGridPoints.length > 0
       ? reachableGridPoints.reduce((a, b) => a + b.manipulability, 0) /
         reachableGridPoints.length
-      : sampleCount > 0
-      ? sumManip / sampleCount
+      : actualSampleCount > 0
+      ? sumManip / actualSampleCount
       : 0;
   const meanTargetManipNorm =
     reachableGridPoints.length > 0
       ? reachableGridPoints.reduce((a, b) => a + b.manipulabilityNorm, 0) /
         reachableGridPoints.length
-      : sampleCount > 0
-      ? sumManipNorm / sampleCount
+      : actualSampleCount > 0
+      ? sumManipNorm / actualSampleCount
       : 0;
   const meanTargetIso =
     reachableGridPoints.length > 0
       ? reachableGridPoints.reduce((a, b) => a + b.isotropy, 0) /
         reachableGridPoints.length
-      : sampleCount > 0
-      ? sumIso / sampleCount
+      : actualSampleCount > 0
+      ? sumIso / actualSampleCount
       : 0;
   const meanAchievableRoll =
     reachableGridPoints.length > 0
       ? reachableGridPoints.reduce((a, b) => a + b.achievableRollDeg, 0) /
         reachableGridPoints.length
-      : sampleCount > 0
-      ? sumSampleRoll / sampleCount
+      : actualSampleCount > 0
+      ? sumSampleRoll / actualSampleCount
       : lastJointSpanHalfDeg;
+  const meanMaxLinearSpeedMs =
+    actualSampleCount > 0
+      ? sumLinSpeed / actualSampleCount
+      : reachableGridPoints.length > 0
+      ? reachableGridPoints.reduce((a, b) => a + b.maxLinearSpeedMs, 0) /
+        reachableGridPoints.length
+      : 0;
+  const meanMaxAngularSpeedDegS =
+    actualSampleCount > 0
+      ? sumAngSpeed / actualSampleCount
+      : reachableGridPoints.length > 0
+      ? reachableGridPoints.reduce((a, b) => a + b.maxAngularSpeedDegS, 0) /
+        reachableGridPoints.length
+      : 0;
   const maxGridRoll = reachableGridPoints.reduce(
     (mx, g) => Math.max(mx, g.achievableRollDeg),
     0
@@ -530,6 +828,19 @@ export function analyzeWorkspace(
       `${Math.round((failTorque / totalGrid) * 100)}% of target points exceed static joint torque margin for ${task.payloadKg.toFixed(1)} kg payload — reduce outreach or choose a higher-payload arm.`
     );
   }
+  if (failVelocity > 0 || (enforceSingleBranch && (blockedByVelocityCount > 0 || blockedByBranchFlipCount > 0))) {
+    const parts: string[] = [];
+    if (reqLinearSpeed > 0) parts.push(`v ≥ ${reqLinearSpeed.toFixed(2)} m/s`);
+    if (reqAngularSpeed > 0) parts.push(`ω ≥ ${reqAngularSpeed.toFixed(0)}°/s`);
+    const specStr = parts.length > 0 ? parts.join(" & ") : "URDF joint velocity limits";
+    bottlenecks.push(
+      `Velocity / branch continuity: ${
+        failVelocity > 0 ? `${Math.round((failVelocity / totalGrid) * 100)}% of target points fail ${specStr}` : `enforcing single-branch continuity (${specStr})`
+      } (mean guaranteed v_max = ${meanMaxLinearSpeedMs.toFixed(2)} m/s, ω_max = ${meanMaxAngularSpeedDegS.toFixed(0)}°/s${
+        enforceSingleBranch ? `; ${blockedByBranchFlipCount} branch flips & ${blockedByVelocityCount} speed spikes blocked` : ""
+      }).`
+    );
+  }
   if (failRoll > 0 && requiredRollDeg > 0) {
     bottlenecks.push(
       `${Math.round((failRoll / totalGrid) * 100)}% of target points cannot complete continuous axial rotation Δθz = ±${requiredRollDeg}° (${requiredRollDeg * 2}° sweep about tool0 +Z) without hitting joint limits or colliding (mean achievable: ±${meanAchievableRoll.toFixed(0)}°) — align the forearm axis with ẑ_TCP via mounting/tooling, or select an arm with ±360° distal-axis travel.`
@@ -560,7 +871,7 @@ export function analyzeWorkspace(
     totalReachableVolumeLiters: totalVolL,
     usefulVolumeLiters: usefulVolL,
     usefulFractionPct:
-      sampleCount > 0 ? Number(((usefulCount / sampleCount) * 100).toFixed(1)) : 0,
+      actualSampleCount > 0 ? Number(((usefulCount / actualSampleCount) * 100).toFixed(1)) : 0,
     targetCoveragePct: Number(targetCoveragePct.toFixed(1)),
     targetReachOnlyPct: Number(targetReachOnlyPct.toFixed(1)),
     meanManipulability: Number(meanTargetManip.toFixed(4)),
@@ -573,17 +884,17 @@ export function analyzeWorkspace(
       max: Number.isFinite(bboxMax[0]) ? bboxMax : [robot.maxReachM, robot.maxReachM, robot.maxReachM],
     },
     torqueFeasiblePct:
-      sampleCount > 0 ? Number(((torquePassCount / sampleCount) * 100).toFixed(1)) : 100,
+      actualSampleCount > 0 ? Number(((torquePassCount / actualSampleCount) * 100).toFixed(1)) : 100,
     maxTorqueUtilizationPct: Number(Math.min(300, maxTorqueRatioOverall * 100).toFixed(1)),
     collisionFreePct:
-      sampleCount > 0 ? Number(((colPassCount / sampleCount) * 100).toFixed(1)) : 100,
+      actualSampleCount > 0 ? Number(((colPassCount / actualSampleCount) * 100).toFixed(1)) : 100,
     approachPassPct:
-      sampleCount > 0 ? Number(((approachPassCount / sampleCount) * 100).toFixed(1)) : 100,
+      actualSampleCount > 0 ? Number(((approachPassCount / actualSampleCount) * 100).toFixed(1)) : 100,
     rollPassPct:
       requiredRollDeg <= 0
         ? 100
-        : sampleCount > 0
-        ? Number(((rollPassCount / sampleCount) * 100).toFixed(1))
+        : actualSampleCount > 0
+        ? Number(((rollPassCount / actualSampleCount) * 100).toFixed(1))
         : Number(
             (
               (targetGrid.filter((g) => g.reachable && g.meetsRoll).length /
@@ -593,6 +904,23 @@ export function analyzeWorkspace(
           ),
     meanAchievableRollDeg: Number(meanAchievableRoll.toFixed(1)),
     maxAchievableRollDeg: Number(maxAchievableRoll.toFixed(1)),
+    velocityFeasiblePct:
+      reqLinearSpeed <= 0 && reqAngularSpeed <= 0 && !enforceSingleBranch
+        ? 100
+        : actualSampleCount > 0
+        ? Number(((velPassCount / actualSampleCount) * 100).toFixed(1))
+        : Number(
+            (
+              (targetGrid.filter((g) => g.reachable && g.velocityFeasible).length /
+                Math.max(1, gridReachable)) *
+              100
+            ).toFixed(1)
+          ),
+    meanMaxLinearSpeedMs: Number(meanMaxLinearSpeedMs.toFixed(2)),
+    meanMaxAngularSpeedDegS: Number(meanMaxAngularSpeedDegS.toFixed(0)),
+    singleBranchContinuous: enforceSingleBranch,
+    blockedByVelocityCount,
+    blockedByBranchFlipCount,
     jointUtilization,
     manipulabilityHistogram: [
       { bin: "0–20%", count: histBins[0] },

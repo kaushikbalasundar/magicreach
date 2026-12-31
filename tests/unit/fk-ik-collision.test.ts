@@ -6,6 +6,7 @@ import {
   computeApproachErrorDeg,
   computeContinuousEeRollSpan,
   computeForwardKinematics,
+  computeVelocityCapabilities,
   DEFAULT_MOUNT,
   DEFAULT_TASK,
   getApproachAxis,
@@ -363,5 +364,65 @@ describe("Continuous End-Effector Roll Sweep (±270°)", () => {
     expect(iso50.indices.length).toBeGreaterThan(0);
     expect(iso50.positions.length).toBeGreaterThan(0);
     expect(iso50.volumeLiters).toBeGreaterThanOrEqual(iso80.volumeLiters);
+  });
+});
+
+describe("Linear & Angular Velocity Bounds and Single-Branch Continuous Workspace", () => {
+  it("computes realistic positive linear (m/s) and angular (deg/s) TCP speed bounds and flags violations", () => {
+    const kuka = getRobotById("kuka-lbr-med-7")!;
+    const fk = computeForwardKinematics(kuka, [0, 0.55, 0, -1.15, 0, 0.9, 0], DEFAULT_MOUNT);
+
+    const lowReq = computeVelocityCapabilities(kuka, fk, 0.15, 30);
+    expect(lowReq.maxLinearSpeedMs).toBeGreaterThan(0.15);
+    expect(lowReq.maxAngularSpeedDegS).toBeGreaterThan(30);
+    expect(lowReq.maxAxialSpinDegS).toBeGreaterThan(30);
+    expect(lowReq.feasible).toBe(true);
+
+    const excessiveLinear = computeVelocityCapabilities(kuka, fk, 8.0, 0);
+    expect(excessiveLinear.feasible).toBe(false);
+    expect(excessiveLinear.linearRatio).toBeGreaterThan(1.0);
+
+    const excessiveAngular = computeVelocityCapabilities(kuka, fk, 0, 900);
+    expect(excessiveAngular.feasible).toBe(false);
+    expect(excessiveAngular.angularRatio).toBeGreaterThan(1.0);
+  });
+
+  it("solves a single-branch aspect-connected continuous workspace that shrinks under high linear & rotational speed limits", () => {
+    const kuka = getRobotById("kuka-lbr-med-7")!;
+    const moderate = analyzeWorkspace(
+      kuka,
+      DEFAULT_MOUNT,
+      {
+        ...DEFAULT_TASK,
+        approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
+        obstacles: [],
+        payloadKg: 1.5,
+        enforceSingleBranch: true,
+        maxCartesianSpeedMs: 0.25,
+        maxAngularSpeedDegS: 60,
+      },
+      { sampleCount: 600 }
+    );
+
+    const extreme = analyzeWorkspace(
+      kuka,
+      DEFAULT_MOUNT,
+      {
+        ...DEFAULT_TASK,
+        approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
+        obstacles: [],
+        payloadKg: 1.5,
+        enforceSingleBranch: true,
+        maxCartesianSpeedMs: 2.5,
+        maxAngularSpeedDegS: 360,
+      },
+      { sampleCount: 600 }
+    );
+
+    expect(moderate.metrics.singleBranchContinuous).toBe(true);
+    expect(moderate.metrics.usefulVolumeLiters).toBeGreaterThan(0);
+    expect(moderate.metrics.meanMaxLinearSpeedMs).toBeGreaterThan(0.1);
+    expect(moderate.metrics.meanMaxAngularSpeedDegS).toBeGreaterThan(20);
+    expect(extreme.metrics.usefulVolumeLiters).toBeLessThan(moderate.metrics.usefulVolumeLiters);
   });
 });

@@ -103,6 +103,15 @@ function loadTask(flags: Record<string, string | boolean>): TaskConstraintSpec {
   if (typeof toolRzFlag === "string") {
     task.requiredEeRollDeg = Math.max(0, Math.min(360, Number.parseFloat(toolRzFlag) || 0));
   }
+  if (flags["single-branch"] === true || flags["single-branch"] === "true") {
+    task.enforceSingleBranch = true;
+  }
+  if (typeof flags["linear-speed"] === "string") {
+    task.maxCartesianSpeedMs = Math.max(0, Number.parseFloat(flags["linear-speed"]) || 0);
+  }
+  if (typeof flags["angular-speed"] === "string") {
+    task.maxAngularSpeedDegS = Math.max(0, Number.parseFloat(flags["angular-speed"]) || 0);
+  }
   return task;
 }
 
@@ -152,6 +161,9 @@ Common Options:
   --approach <mode>                   any | top-down | horizontal-x | horizontal-y | bottom-up
   --max-tilt <deg>                    Approach cone half-angle ∠(ẑ_TCP, â_d) in degrees
   --tool-rz <deg>                     Required continuous axial rotation Δθz (±deg) about tool0 +Z (alias: --ee-roll)
+  --single-branch                     Solve aspect-connected single-branch continuous workspace (no elbow flips)
+  --linear-speed <m/s>                Required guaranteed isotropic linear TCP speed (m/s)
+  --angular-speed <deg/s>             Required guaranteed isotropic angular TCP speed (deg/s)
   --payload <kg>                      End-effector payload mass in kg
   --base-pos <x,y,z>                  Base mount position in meters
   --base-rpy <r,p,y>                  Base mount orientation in radians
@@ -256,6 +268,8 @@ async function main() {
           yoshikawaManipulability: Number(sol.ellipsoid.yoshikawa.toFixed(5)),
           isotropy: Number(sol.ellipsoid.isotropy.toFixed(3)),
           maxTorqueUtilizationPct: Number((sol.maxTorqueRatio * 100).toFixed(1)),
+          maxLinearSpeedMs: sol.maxLinearSpeedMs ?? 0,
+          maxAngularSpeedDegS: sol.maxAngularSpeedDegS ?? 0,
           achievableEeRollDeg: roll.achievableRollDeg,
           eeRollSpanDeg: roll.totalSpanDeg,
           meetsEeRoll: (task.requiredEeRollDeg ?? 0) <= 0 || roll.achievableRollDeg >= (task.requiredEeRollDeg ?? 0) - 1,

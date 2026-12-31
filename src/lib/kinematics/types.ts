@@ -165,6 +165,16 @@ export interface TaskConstraintSpec {
   minReachabilityPct?: number;
   /** Geometry shape used by the useful workspace volume solver and 3D bubble visualizer. */
   bubbleShape?: BubbleShape;
+  /**
+   * When true, solves a strictly single-branch (aspect-connected) continuous workspace
+   * via warm-started 6-connected BFS flood-fill from one seed configuration — guaranteeing
+   * adjacent points never require elbow-up/elbow-down flips or velocity spikes.
+   */
+  enforceSingleBranch?: boolean;
+  /** Required guaranteed translational TCP speed in every direction (m/s). 0 disables linear speed check. */
+  maxCartesianSpeedMs?: number;
+  /** Required guaranteed rotational TCP speed in every direction (deg/s). 0 disables angular speed check. */
+  maxAngularSpeedDegS?: number;
 }
 
 export interface LinkPose {
@@ -218,6 +228,10 @@ export interface IKSolution {
   achievableRollDeg?: number;
   /** Total continuous uninterrupted roll sweep span (deg) around TCP +Z axis. */
   rollSpanDeg?: number;
+  /** Guaranteed worst-case linear TCP speed (m/s) within URDF joint velocity limits. */
+  maxLinearSpeedMs?: number;
+  /** Guaranteed worst-case angular TCP speed (deg/s) within URDF joint velocity limits. */
+  maxAngularSpeedDegS?: number;
 }
 
 export interface WorkspaceSample {
@@ -230,9 +244,12 @@ export interface WorkspaceSample {
   torqueRatio: number;
   jointMargin: number;
   achievableRollDeg: number;
+  maxLinearSpeedMs: number;
+  maxAngularSpeedDegS: number;
   inTargetZone: boolean;
   meetsApproach: boolean;
   meetsRoll: boolean;
+  velocityFeasible: boolean;
   collisionFree: boolean;
   torqueFeasible: boolean;
   dexterous: boolean;
@@ -245,6 +262,7 @@ export interface TargetGridPoint {
   useful: boolean;
   meetsApproach: boolean;
   meetsRoll: boolean;
+  velocityFeasible: boolean;
   collisionFree: boolean;
   torqueFeasible: boolean;
   dexterous: boolean;
@@ -254,6 +272,8 @@ export interface TargetGridPoint {
   torqueRatio: number;
   achievableRollDeg: number;
   rollSpanDeg: number;
+  maxLinearSpeedMs: number;
+  maxAngularSpeedDegS: number;
   jointAngles?: number[];
   failureReason?: string;
 }
@@ -289,6 +309,12 @@ export interface WorkspaceMetrics {
   rollPassPct: number;
   meanAchievableRollDeg: number;
   maxAchievableRollDeg: number;
+  velocityFeasiblePct: number;
+  meanMaxLinearSpeedMs: number;
+  meanMaxAngularSpeedDegS: number;
+  singleBranchContinuous: boolean;
+  blockedByVelocityCount?: number;
+  blockedByBranchFlipCount?: number;
   jointUtilization: JointUtilizationStat[];
   manipulabilityHistogram: Array<{ bin: string; count: number }>;
   bottlenecks: string[];
@@ -415,4 +441,7 @@ export const DEFAULT_TASK: TaskConstraintSpec = {
   requiredEeRollDeg: 0,
   minReachabilityPct: 80,
   bubbleShape: "organic",
+  enforceSingleBranch: false,
+  maxCartesianSpeedMs: 0,
+  maxAngularSpeedDegS: 0,
 };
