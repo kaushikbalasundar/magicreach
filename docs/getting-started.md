@@ -4,28 +4,21 @@ This guide walks you from a fresh checkout to your first 3D workspace analysis, 
 
 ---
 
-## 1. Install & Launch
+## 1. Install & Launch with Pixi
 
-MagicReach runs as a unified **Pixi + ROS 2** workspace (recommended), or as a standalone Node.js web app if you only want the browser studio.
+MagicReach is managed end-to-end by **[Pixi](https://pixi.sh)**, which automatically provisions ROS 2 Jazzy (via RoboStack), Node.js 22, Python 3.12, and `colcon` on Linux, macOS, and Windows—no manual system setup or Docker needed.
 
-### Option A: Pixi + ROS 2 (Recommended — Works on Linux, macOS & Windows)
-If you have [Pixi](https://pixi.sh) installed:
 ```bash
-git clone https://github.com/kaushikbalasundar/magicreach.git
+git clone git@github.com:kaushikbalasundar/magicreach.git
 cd magicreach
 
 pixi install             # Installs ROS 2 Jazzy + Node.js 22 + Python 3.12 + colcon
-pixi run web-install     # Installs web UI packages
+pixi run web-install     # Installs 3D web studio packages
 pixi run build-ros       # Compiles the ROS 2 magicreach_ros package
 pixi run web-dev         # Opens the 3D Studio at http://localhost:3000
 ```
-*(Want both the ROS 2 node and the 3D Studio running together? Use `pixi run dev`.)*
 
-### Option B: Web Studio Only (Node.js 22+)
-```bash
-npm install
-npm run dev
-```
+*(Want both the ROS 2 node and the 3D Studio running together? Use `pixi run dev`.)*
 
 Open **[http://localhost:3000](http://localhost:3000)** in your browser. No API keys or accounts are needed—MagicReach ships with a built-in robotics NLP engine and local browser Web Worker kinematics solver.
 

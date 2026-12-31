@@ -526,7 +526,7 @@ export function ReportDrawer({
           <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 text-[11px] text-slate-400">
             <span>
               Automate this check in CI or AI agents via{" "}
-              <code className="text-sky-300">npm run cli -- analyze --arm {robot.id}</code> (see{" "}
+              <code className="text-sky-300">pixi run cli analyze --arm {robot.id} --brief</code> (see{" "}
               <code className="text-purple-300">AGENTS.md</code>).
             </span>
             <Download className="h-4 w-4 shrink-0 text-slate-500" />

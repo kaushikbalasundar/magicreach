@@ -65,7 +65,7 @@ Open the **Arms & URDF** tab in the left sidebar and drop either:
 
 ### Validating a URDF via CLI Before Uploading
 ```bash
-npm run cli -- validate-urdf --urdf ./path/to/my_arm.zip
+pixi run cli validate-urdf --urdf ./path/to/my_arm.zip
 ```
 This prints the detected DOF, `baseLink`, `tipLink`, joint limits, effort ratings, and estimated reach in JSON.
 

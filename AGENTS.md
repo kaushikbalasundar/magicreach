@@ -17,11 +17,11 @@ Always follow standard ROS / URDF conventions when calling MagicReach:
 
 ## 2. Headless CLI Commands for Agents
 
-Run commands directly via `npm run cli -- <command> [flags]`. Every command outputs **strict JSON** to `stdout`.
+Run commands directly via `pixi run cli <command> [flags]`. Every command outputs **strict JSON** to `stdout`.
 
 ### A. Discover Available Prebuilt Arms
 ```bash
-npm run cli -- list-arms
+pixi run cli list-arms
 ```
 Returns all 12 curated arms across three categories:
 - **Industrial**: `ur5e`, `ur10e`, `franka-panda`, `abb-irb120`, `fanuc-lrmate-200id`
@@ -30,14 +30,14 @@ Returns all 12 curated arms across three categories:
 
 ### B. Validate a Custom URDF or ZIP Bundle
 ```bash
-npm run cli -- validate-urdf --urdf ./path/to/robot.urdf
-npm run cli -- validate-urdf --urdf ./path/to/robot_with_meshes.zip
+pixi run cli validate-urdf --urdf ./path/to/robot.urdf
+pixi run cli validate-urdf --urdf ./path/to/robot_with_meshes.zip
 ```
 Use this first whenever a user supplies an unknown URDF to inspect DOF, joint limits, effort ratings, and estimated reach.
 
 ### C. Analyze Useful Workspace for a Task
 ```bash
-npm run cli -- analyze \
+pixi run cli analyze \
   --arm seeed-rebot-b601 \
   --center 0.35,0,0.12 \
   --size 0.35,0.30,0.14 \
@@ -47,23 +47,23 @@ npm run cli -- analyze \
 ```
 Or pass full JSON specifications for obstacles, custom approach vectors, and mounting:
 ```bash
-npm run cli -- analyze --arm kuka-lbr-med-7 --task ./task.json --mount ./mount.json
+pixi run cli analyze --arm kuka-lbr-med-7 --task ./task.json --mount ./mount.json
 ```
 
 ### D. Envision Optimal Configurations (Mounting, TCP & Arm Comparison)
 ```bash
-npm run cli -- optimize-config --arm ur5e --task ./task.json
+pixi run cli optimize-config --arm ur5e --task ./task.json
 ```
 Evaluates tabletop-optimized, elevated pedestal, overhead/ceiling inverted, 35° forward-tilted pedestal, rear wall mount, and angled 45° wrist/TCP bracket — plus benchmarks alternative arms from the catalog.
 
 ### E. Compare All Arms for a Task
 ```bash
-npm run cli -- compare-arms --category all --center 0.45,0,0.20 --size 0.5,0.4,0.2 --payload 3.5 --approach top-down
+pixi run cli compare-arms --category all --center 0.45,0,0.20 --size 0.5,0.4,0.2 --payload 3.5 --approach top-down
 ```
 
 ### F. Check a Single 3D Target Pose (IK + Manipulability + Torque + Collision)
 ```bash
-npm run cli -- check-pose --arm franka-panda --target 0.50,0.15,0.25 --approach top-down --payload 1.5
+pixi run cli check-pose --arm franka-panda --target 0.50,0.15,0.25 --approach top-down --payload 1.5
 ```
 
 ---

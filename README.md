@@ -10,7 +10,7 @@
 > 3. **Envision & Decide in 30 Seconds:** Preview optimal mounts (tabletop, pedestal, overhead ceiling, rear-wall, 35° tilted, angled wrist TCP) and alternative arms as live **3D holographic ghosts**, read the **30-Second Decision Brief** (`GO` / `CONDITIONAL` / `NO-GO`), and export HTML/Markdown/JSON reports.
 
 ```text
-$ npm run cli -- optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
+$ pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
 
 [CONDITIONAL] Partially viable: Seeed reBot Arm B601 covers 66.7% — a mount adjustment can optimize it.
 Why:    33% of target points collide with Workbench Surface — elevate base on a pedestal or invert mount above workspace.

@@ -5,10 +5,10 @@
 > Run two commands to decide whether a robot can do a task and find the optimal mount/arm:
 > ```bash
 > # 1. Get an instant 30-second Go/No-Go brief + top fix
-> npm run cli -- optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
+> pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
 >
 > # 2. Or omit --brief to get full machine-readable JSON (includes summary30s + ranked candidates)
-> npm run cli -- optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8
+> pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8
 > ```
 > For full autonomous decision rules (when to switch mounts vs switch arms), see [`AGENTS.md`](../AGENTS.md).
 
@@ -16,7 +16,7 @@
 
 ## 1. CLI Command Reference
 
-Invoke via `npm run cli -- <command> [flags]` (powered by `tsx bin/magicreach.ts`).
+Invoke via `pixi run cli <command> [flags]` (powered by `tsx bin/magicreach.ts`).
 
 | Command | Purpose | Key Flags |
 | --- | --- | --- |
@@ -103,6 +103,6 @@ Every `analyze` and `optimize-config` response includes a `summary30s` object (a
 
 Gate robot cell layout changes automatically in GitHub Actions or local scripts:
 ```bash
-DECISION=$(npm run cli -- analyze --arm kuka-lbr-med-7 --task ./cell_task.json --mount ./cell_mount.json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.summary30s.decision)")
+DECISION=$(pixi run cli analyze --arm kuka-lbr-med-7 --task ./cell_task.json --mount ./cell_mount.json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.summary30s.decision)")
 test "$DECISION" = "GO" || { echo "Workspace check failed: $DECISION"; exit 1; }
 ```
