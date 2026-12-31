@@ -50,11 +50,11 @@ export function solveUsefulWorkspaceVolume(
 
   if (samples.length === 0) {
     const shapes: Record<BubbleShape, SolvedShapeBubble> = {
-      organic: emptyBubble("organic", "Organic Bubble", fallbackCenter),
-      sphere: emptyBubble("sphere", "Sphere Bubble", fallbackCenter),
-      ellipsoid: emptyBubble("ellipsoid", "Ellipsoid Bubble", fallbackCenter),
-      cylinder: emptyBubble("cylinder", "Cylinder Bubble", fallbackCenter),
-      cuboid: emptyBubble("cuboid", "Cuboid Bubble", fallbackCenter),
+      organic: emptyBubble("organic", "Freeform Iso-Surface", fallbackCenter),
+      sphere: emptyBubble("sphere", "Inscribed Sphere", fallbackCenter),
+      ellipsoid: emptyBubble("ellipsoid", "Inscribed Ellipsoid", fallbackCenter),
+      cylinder: emptyBubble("cylinder", "Inscribed Cylinder", fallbackCenter),
+      cuboid: emptyBubble("cuboid", "Inscribed Cuboid", fallbackCenter),
     };
     return {
       thresholdPct,
@@ -204,7 +204,7 @@ export function solveUsefulWorkspaceVolume(
   const organicVolL = Number((qualifyingVoxels.length * voxelVolLiters).toFixed(1));
   const organicBubble: SolvedShapeBubble = {
     shape: "organic",
-    label: "Organic Bubble",
+    label: "Freeform Iso-Surface",
     center: organicCenter.map((n) => Number(n.toFixed(3))) as Vec3,
     volumeLiters: organicVolL,
     achievedReachabilityPct:

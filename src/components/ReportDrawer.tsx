@@ -85,7 +85,7 @@ export function ReportDrawer({
     { label: "Approach Tilt", count: approachFail, color: "#eab308" },
     { label: "Collision", count: colFail, color: "#f97316" },
     { label: "Torque Overload", count: torqueFail, color: "#ec4899" },
-    { label: "EE Roll Limit", count: rollFail, color: "#38bdf8" },
+    { label: "Tool-Z Spin (Rz) Limit", count: rollFail, color: "#38bdf8" },
     { label: "Near Singularity", count: dexFail, color: "#6366f1" },
   ].filter((x) => x.count > 0);
 

@@ -60,10 +60,10 @@ export function buildExecutiveSummary30s(
   // Root-cause diagnosis in 1 crisp sentence
   const primaryBottleneck = m.bottlenecks[0] || "Constraints evaluated across target grid.";
   const reqRoll = analysis.task.requiredEeRollDeg ?? 0;
-  const rollClause = reqRoll > 0 ? `, continuous ±${reqRoll}° EE roll` : "";
+  const rollClause = reqRoll > 0 ? `, continuous tool-Z rotation Δθz = ±${reqRoll}° about ẑ_TCP` : "";
   const diagnosis =
     decision === "GO"
-      ? `All key constraints (reach, ${analysis.task.approach.mode} ±${analysis.task.approach.maxTiltDeg}° approach${rollClause}, ${analysis.task.payloadKg} kg static torque, and obstacle clearance) are satisfied with ${(m.meanManipulabilityNorm * 100).toFixed(0)}% dexterity.`
+      ? `All SE(3) task constraints (reach, approach cone ∠(ẑ_TCP, â_d) ≤ ${analysis.task.approach.maxTiltDeg}°${rollClause}, ${analysis.task.payloadKg} kg static gravity torque, and obstacle clearance) are satisfied with ${(m.meanManipulabilityNorm * 100).toFixed(0)}% normalized Yoshikawa manipulability.`
       : primaryBottleneck;
 
   // Single highest-leverage recommendation
@@ -139,10 +139,10 @@ export function buildExecutiveSummary30s(
     const rollStatus: CheckStatus =
       rollPct >= 88 ? "pass" : rollPct >= 50 ? "warn" : "fail";
     checks.push({
-      label: `EE Roll (±${reqRoll}°)`,
+      label: `Tool-Z Rz (±${reqRoll}°)`,
       value: `${rollPct}%`,
       status: rollStatus,
-      detail: `Mean ±${m.meanAchievableRollDeg.toFixed(0)}° (peak ±${m.maxAchievableRollDeg.toFixed(0)}°)`,
+      detail: `Mean Δθz ±${m.meanAchievableRollDeg.toFixed(0)}° (peak ±${m.maxAchievableRollDeg.toFixed(0)}° about ẑ_TCP)`,
     });
   }
 

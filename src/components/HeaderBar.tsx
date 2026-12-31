@@ -99,29 +99,32 @@ export function HeaderBar({
             <span className="hidden h-4 w-px bg-[#272b34] lg:inline-block" />
             <div className="hidden items-center gap-4 font-mono text-[11px] tabular lg:flex">
               {activeSolved && solvedVolume && (
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5" title="Feasible task-space volume where SE(3) reachability density ρ(p) ≥ threshold">
                   <span
                     className={`h-2 w-2 rounded-full ${
                       activeSolved.volumeLiters > 0 ? "bg-emerald-500" : "bg-red-500"
                     }`}
                   />
                   <span className="text-zinc-400">
-                    Solved (≥{solvedVolume.thresholdPct}%)
+                    Feasible (ρ≥{solvedVolume.thresholdPct}%)
                   </span>
                   <span className="font-semibold text-emerald-400">
                     {activeSolved.volumeLiters} L
                   </span>
                 </div>
               )}
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5" title="Total reachable kinematic workspace volume">
                 <span className={`h-2 w-2 rounded-full ${statusDot}`} />
-                <span className="text-zinc-400">Max Reach</span>
+                <span className="text-zinc-400">Reach Env</span>
                 <span className="text-zinc-200">{m.totalReachableVolumeLiters} L</span>
               </div>
               {(analysis?.task.requiredEeRollDeg ?? 0) > 0 && (
-                <div className="flex items-center gap-1.5">
+                <div
+                  className="flex items-center gap-1.5"
+                  title="Fraction of poses supporting continuous axial rotation Rz(θz) about tool0 +Z axis"
+                >
                   <span className="text-zinc-400">
-                    Roll ±{analysis.task.requiredEeRollDeg}°
+                    Rz ±{analysis.task.requiredEeRollDeg}°
                   </span>
                   <span
                     className={
@@ -136,14 +139,14 @@ export function HeaderBar({
                   </span>
                 </div>
               )}
-              <div className="flex items-center gap-1.5">
-                <span className="text-zinc-400">Dex</span>
+              <div className="flex items-center gap-1.5" title="Mean normalized Yoshikawa manipulability w / w_max">
+                <span className="text-zinc-400">w/w_max</span>
                 <span className="text-zinc-200">
                   {(m.meanManipulabilityNorm * 100).toFixed(0)}%
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-zinc-400">Torque</span>
+              <div className="flex items-center gap-1.5" title="Peak static gravity torque utilization ‖τ_g / τ_max‖∞">
+                <span className="text-zinc-400">τ/τ_max</span>
                 <span
                   className={
                     m.maxTorqueUtilizationPct > 100

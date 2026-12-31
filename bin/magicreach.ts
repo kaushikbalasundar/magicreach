@@ -99,8 +99,9 @@ function loadTask(flags: Record<string, string | boolean>): TaskConstraintSpec {
   if (typeof flags.payload === "string") {
     task.payloadKg = Number.parseFloat(flags.payload) || 0;
   }
-  if (typeof flags["ee-roll"] === "string") {
-    task.requiredEeRollDeg = Math.max(0, Math.min(360, Number.parseFloat(flags["ee-roll"]) || 0));
+  const toolRzFlag = flags["tool-rz"] ?? flags["ee-roll"];
+  if (typeof toolRzFlag === "string") {
+    task.requiredEeRollDeg = Math.max(0, Math.min(360, Number.parseFloat(toolRzFlag) || 0));
   }
   return task;
 }
@@ -149,9 +150,9 @@ Common Options:
   --center <x,y,z>                    Target zone center in meters (world Z-up)
   --size <dx,dy,dz>                   Target zone extents in meters
   --approach <mode>                   any | top-down | horizontal-x | horizontal-y | bottom-up
-  --max-tilt <deg>                    Max allowed approach deviation in degrees
-  --ee-roll <deg>                     Required continuous EE roll half-range (±deg, e.g. 270 for 540° sweep)
-  --payload <kg>                      End-effector payload in kg
+  --max-tilt <deg>                    Approach cone half-angle ∠(ẑ_TCP, â_d) in degrees
+  --tool-rz <deg>                     Required continuous axial rotation Δθz (±deg) about tool0 +Z (alias: --ee-roll)
+  --payload <kg>                      End-effector payload mass in kg
   --base-pos <x,y,z>                  Base mount position in meters
   --base-rpy <r,p,y>                  Base mount orientation in radians
   --tcp-offset <x,y,z>                TCP offset in meters

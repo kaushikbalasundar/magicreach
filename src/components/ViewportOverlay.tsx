@@ -46,17 +46,17 @@ interface ViewportOverlayProps {
 }
 
 const VIZ_OPTIONS: Array<{ id: VizMode; label: string }> = [
-  { id: "bubbles", label: "Bubbles" },
-  { id: "roll", label: "EE Roll" },
-  { id: "useful", label: "Points" },
-  { id: "manipulability", label: "Dexterity" },
-  { id: "torque", label: "Torque" },
+  { id: "bubbles", label: "Envelope" },
+  { id: "roll", label: "Tool Rz" },
+  { id: "useful", label: "Samples" },
+  { id: "manipulability", label: "Manipulability" },
+  { id: "torque", label: "Torque τ" },
   { id: "voxels", label: "Voxels" },
   { id: "target-grid", label: "Target Grid" },
 ];
 
 const BUBBLE_SHAPES: Array<{ id: BubbleShape; label: string }> = [
-  { id: "organic", label: "Freeform" },
+  { id: "organic", label: "Iso-Surface" },
   { id: "sphere", label: "Sphere" },
   { id: "ellipsoid", label: "Ellipsoid" },
   { id: "cylinder", label: "Cylinder" },
@@ -231,8 +231,8 @@ export function ViewportOverlay({
               </div>
               {solvedVolume && (
                 <span className="font-mono text-zinc-200 tabular">
-                  Solved: <strong className="text-emerald-400">{solvedVolume.shapes[bubbleShape].volumeLiters} L</strong>
-                  {" · "}≥{solvedVolume.thresholdPct}% reachable · {solvedVolume.shapes[bubbleShape].dimensionsLabel}
+                  Feasible: <strong className="text-emerald-400">{solvedVolume.shapes[bubbleShape].volumeLiters} L</strong>
+                  {" · "}ρ(p) ≥ {solvedVolume.thresholdPct}% · {solvedVolume.shapes[bubbleShape].dimensionsLabel}
                 </span>
               )}
             </>
@@ -240,18 +240,19 @@ export function ViewportOverlay({
           {vizMode === "useful" && (
             <>
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Useful
+                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Feasible SE(3)
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-blue-500" /> Reachable only
+                <span className="h-2 w-2 rounded-full bg-blue-500" /> Kinematic reach only
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-zinc-600" /> Blocked
+                <span className="h-2 w-2 rounded-full bg-zinc-600" /> Collision / torque fail
               </span>
             </>
           )}
           {vizMode === "roll" && (
             <>
+              <span className="font-mono text-zinc-400">Δθz about ẑ_TCP:</span>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 ≥±{Math.max(180, analysis?.task.requiredEeRollDeg ?? 270)}°
@@ -267,16 +268,16 @@ export function ViewportOverlay({
               </span>
               {analysis && (
                 <span className="font-mono text-zinc-300">
-                  · Useful: {analysis.metrics.usefulVolumeLiters} L ({analysis.metrics.rollPassPct}% roll pass)
+                  · Feasible: {analysis.metrics.usefulVolumeLiters} L ({analysis.metrics.rollPassPct}% Rz pass)
                 </span>
               )}
             </>
           )}
           {vizMode === "manipulability" && (
             <div className="flex items-center gap-2">
-              <span>Singular</span>
+              <span>Singular (w→0)</span>
               <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-blue-500 via-emerald-400 to-yellow-300" />
-              <span>High dexterity</span>
+              <span>Isotropic (w→w_max)</span>
             </div>
           )}
           {vizMode === "torque" && (
@@ -328,16 +329,16 @@ export function ViewportOverlay({
                 IK {lastIk.success ? "Solved" : "Clamped"}
               </span>
               <span className="text-zinc-400">
-                err {(lastIk.positionErrorM * 1000).toFixed(1)} mm · tilt{" "}
+                ‖e_p‖ {(lastIk.positionErrorM * 1000).toFixed(1)} mm · ∠(ẑ,â){" "}
                 {lastIk.orientationErrorDeg.toFixed(1)}°
               </span>
             </div>
             <div className="mt-1 flex gap-3 text-[10px] text-zinc-400">
-              <span>Iso {(lastIk.ellipsoid.isotropy * 100).toFixed(0)}%</span>
-              <span>Torque {(lastIk.maxTorqueRatio * 100).toFixed(0)}%</span>
+              <span>σ_min/σ_max {(lastIk.ellipsoid.isotropy * 100).toFixed(0)}%</span>
+              <span>τ_max {(lastIk.maxTorqueRatio * 100).toFixed(0)}%</span>
               {typeof lastIk.achievableRollDeg === "number" && (
-                <span className="text-sky-300">
-                  Roll ±{lastIk.achievableRollDeg.toFixed(0)}°
+                <span className="text-sky-300" title="Continuous axial rotation Rz(θz) achievable about tool0 +Z axis">
+                  Δθz ±{lastIk.achievableRollDeg.toFixed(0)}°
                 </span>
               )}
               <span className={lastIk.collisionFree ? "text-emerald-400" : "text-red-400"}>

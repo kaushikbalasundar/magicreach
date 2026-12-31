@@ -334,7 +334,7 @@ export function analyzeWorkspace(
       failureReason = `Static torque ${(ik.maxTorqueRatio * 100).toFixed(0)}% exceeds safety limit`;
     } else if (!meetsRoll) {
       failRoll++;
-      failureReason = `EE roll ±${achievableRollDeg.toFixed(0)}° < required ±${requiredRollDeg}° (${rollSpanDeg.toFixed(0)}° sweep)`;
+      failureReason = `Continuous tool-Z rotation Δθz = ±${achievableRollDeg.toFixed(0)}° < required ±${requiredRollDeg}° (${rollSpanDeg.toFixed(0)}° sweep about ẑ_TCP)`;
     } else if (!dexterous) {
       failDexterity++;
       failureReason = `Near singularity / low manipulability (${(manipNorm * 100).toFixed(0)}%)`;
@@ -532,19 +532,19 @@ export function analyzeWorkspace(
   }
   if (failRoll > 0 && requiredRollDeg > 0) {
     bottlenecks.push(
-      `${Math.round((failRoll / totalGrid) * 100)}% of target points cannot complete a continuous ±${requiredRollDeg}° (${requiredRollDeg * 2}° sweep) EE roll without hitting joint stops or colliding (mean achievable: ±${meanAchievableRoll.toFixed(0)}°) — align the forearm with the tool axis via overhead/tilted mounting, or use a ±360° wrist-roll arm.`
+      `${Math.round((failRoll / totalGrid) * 100)}% of target points cannot complete continuous axial rotation Δθz = ±${requiredRollDeg}° (${requiredRollDeg * 2}° sweep about tool0 +Z) without hitting joint limits or colliding (mean achievable: ±${meanAchievableRoll.toFixed(0)}°) — align the forearm axis with ẑ_TCP via mounting/tooling, or select an arm with ±360° distal-axis travel.`
     );
   }
   if (failDexterity > 0) {
     bottlenecks.push(
-      `${Math.round((failDexterity / totalGrid) * 100)}% of target points sit near kinematic singularities or joint stops (low manipulability).`
+      `${Math.round((failDexterity / totalGrid) * 100)}% of target points sit near kinematic singularities or joint stops (low Yoshikawa manipulability).`
     );
   }
   if (bottlenecks.length === 0) {
     bottlenecks.push(
       requiredRollDeg > 0
-        ? `All target zone points pass reachability, approach angle, continuous ±${requiredRollDeg}° EE roll, collision, torque, and dexterity constraints.`
-        : "All target zone points pass reachability, approach angle, collision, torque, and dexterity constraints."
+        ? `All target points satisfy reachability, approach cone ∠(ẑ_TCP, â_d), continuous tool-Z rotation Δθz = ±${requiredRollDeg}°, obstacle clearance, static gravity torque, and manipulability constraints.`
+        : "All target points satisfy reachability, approach cone ∠(ẑ_TCP, â_d), obstacle clearance, static gravity torque, and manipulability constraints."
     );
   }
 

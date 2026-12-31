@@ -77,12 +77,12 @@ const WORKTABLE_OBS = {
 const TASK_TEMPLATES: TaskTemplate[] = [
   {
     id: "ee-roll-270",
-    label: "±270° EE Roll",
-    desc: "Continuous 540° tool spin",
+    label: "±270° Tool-Z Spin",
+    desc: "540° continuous Rz(θz) about ẑ_TCP",
     preferredViz: "bubbles",
     build: (robot) => ({
       id: "ee-roll-270",
-      summary: "Continuous ±270° (540° total) end-effector roll workspace study",
+      summary: "Continuous ±270° (540° total) axial rotation Rz(θz) about tool0 +Z axis",
       targetZone: {
         label: "Continuous Roll Zone",
         shape: "box",
@@ -505,23 +505,26 @@ export function LeftSidebar({
       {/* ==================== TAB 1: STRUCTURED CAD TASK & VOLUME SOLVER ==================== */}
       {activeTab === "task" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
-          {/* Section 0: Solved Useful Workspace Volume (0-100% Reachability + Bubble Shapes) */}
+          {/* Section 0: Feasible Task-Space Volume (Iso-Reachability ρ(p) + Envelope Geometry) */}
           <div className="p-3 space-y-2.5 bg-[#151820]">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-zinc-100">
-                Solved Useful Workspace
+              <span
+                className="text-[11px] font-semibold text-zinc-100"
+                title="Solved 3D task-space volume V(ρ) where local SE(3) pose feasibility density ρ(p) ≥ threshold"
+              >
+                Feasible Task-Space Volume
               </span>
               <span className="font-mono text-xs font-semibold text-emerald-400 tabular">
                 {solvedVolume ? `${solvedVolume.shapes[bubbleShape].volumeLiters} L` : "—"}
               </span>
             </div>
 
-            {/* 0-100% Reachability Threshold Slider */}
+            {/* 0-100% Iso-Reachability Density Slider */}
             <div className="space-y-1.5 rounded border border-[#272b34] bg-[#101216] p-2.5">
               <div className="flex items-center justify-between font-mono text-[10px]">
-                <span className="text-zinc-300">Required Reachability</span>
+                <span className="text-zinc-300">Reachability Density ρ(p)</span>
                 <span className="font-semibold text-sky-300 tabular">
-                  ≥ {minReachabilityPct}% of points
+                  ≥ {minReachabilityPct}% SE(3) poses
                 </span>
               </div>
 
@@ -563,7 +566,7 @@ export function LeftSidebar({
                 return (
                   <div className="pt-1.5">
                     <div className="mb-1 flex justify-between text-[9px] text-zinc-500">
-                      <span>Volume vs. Reachability (0% → 100%)</span>
+                      <span>Volume V(ρ) vs. Density ρ (0–100%)</span>
                       <span className="font-mono">max {maxV} L</span>
                     </div>
                     <div className="grid grid-cols-7 items-end gap-1 h-9">
@@ -577,7 +580,7 @@ export function LeftSidebar({
                               onMinReachabilityChange(pt.thresholdPct);
                               onSelectPresetViz?.("bubbles");
                             }}
-                            title={`≥${pt.thresholdPct}% reachable → ${pt.volumeLiters} L`}
+                            title={`ρ(p) ≥ ${pt.thresholdPct}% → ${pt.volumeLiters} L`}
                             className="flex h-full flex-col items-center justify-end gap-0.5"
                           >
                             <div
@@ -598,11 +601,11 @@ export function LeftSidebar({
               })()}
             </div>
 
-            {/* Bubble Shape Selector + Solved Dimensions */}
+            {/* Envelope Geometry Selector + Solved Dimensions */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[10px]">
                 <span className="font-medium uppercase tracking-wider text-zinc-500">
-                  Workspace Bubble Shape
+                  Envelope Geometry
                 </span>
                 {solvedVolume && (
                   <span className="font-mono text-zinc-300">
@@ -613,7 +616,7 @@ export function LeftSidebar({
               <div className="grid grid-cols-5 gap-1">
                 {(
                   [
-                    { id: "organic", label: "Freeform" },
+                    { id: "organic", label: "Iso-Surf" },
                     { id: "sphere", label: "Sphere" },
                     { id: "ellipsoid", label: "Ellips." },
                     { id: "cylinder", label: "Cyl." },
@@ -682,24 +685,29 @@ export function LeftSidebar({
             </div>
           </div>
 
-          {/* Section B: End-Effector Orientation & Continuous Roll */}
+          {/* Section B: Task-Space Orientation SO(3) — Tool-Z Axial Rotation & Approach Cone */}
           <div className="p-3 space-y-3">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
                 <RotateCw className="h-3.5 w-3.5 text-blue-400" />
-                EE Roll &amp; Orientation
+                Task-Space Orientation — SO(3)
               </span>
-              <span className="font-mono text-[10px] text-zinc-500">Tool +Z axis</span>
+              <span className="font-mono text-[10px] text-zinc-500">tool0 (ẑ_TCP)</span>
             </div>
 
-            {/* Continuous EE Roll Sweep */}
+            {/* Continuous Axial Rotation Rz(θz) about tool0 +Z */}
             <div className="space-y-2 rounded border border-[#252830] bg-[#101216] p-2.5">
               <div className="flex items-center justify-between font-mono text-[10px]">
-                <span className="text-zinc-300">Continuous EE Roll</span>
+                <span
+                  className="text-zinc-300"
+                  title="Uninterrupted rotation Rz(θz) about the end-effector approach axis ẑ_TCP with TCP position and ẑ_TCP held fixed"
+                >
+                  Tool-Z Axial Spin (Δθz)
+                </span>
                 <span className={requiredRollDeg > 0 ? "font-semibold text-emerald-400" : "text-zinc-500"}>
                   {requiredRollDeg === 0
-                    ? "Off"
-                    : `±${requiredRollDeg}° (${requiredRollDeg * 2}° sweep)`}
+                    ? "Free"
+                    : `±${requiredRollDeg}° (${requiredRollDeg * 2}° about ẑ_TCP)`}
                 </span>
               </div>
 
@@ -719,7 +727,7 @@ export function LeftSidebar({
                         : "border-[#272b34] bg-[#151820] text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
-                    {deg === 0 ? "Off" : `±${deg}°`}
+                    {deg === 0 ? "Free" : `±${deg}°`}
                   </button>
                 ))}
               </div>
@@ -738,27 +746,27 @@ export function LeftSidebar({
 
               {flangeLimitText && (
                 <div className="text-[10px] leading-snug text-zinc-500">
-                  Flange joint: <span className="font-mono text-zinc-400">{flangeLimitText}</span>
+                  Distal axis: <span className="font-mono text-zinc-400">{flangeLimitText}</span>
                   {requiredRollDeg > 180 && activeRobot.dof >= 7 && (
-                    <span> · 7-DOF null-space swivel enabled</span>
+                    <span> · null-space (I − J⁺J) swivel active</span>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Tool Approach Direction */}
+            {/* Desired Approach Vector â_d (alignment of tool0 +Z axis) */}
             <div className="space-y-1.5">
               <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Tool Approach Axis
+                Approach Vector â_d (ẑ_TCP Alignment)
               </div>
               <div className="grid grid-cols-5 gap-1">
                 {(
                   [
-                    { id: "any", label: "Any" },
-                    { id: "top-down", label: "Top -Z" },
-                    { id: "horizontal-x", label: "Front +X" },
-                    { id: "horizontal-y", label: "Side +Y" },
-                    { id: "bottom-up", label: "Up +Z" },
+                    { id: "any", label: "Free" },
+                    { id: "top-down", label: "-Z Down" },
+                    { id: "horizontal-x", label: "+X Fwd" },
+                    { id: "horizontal-y", label: "+Y Lat" },
+                    { id: "bottom-up", label: "+Z Up" },
                   ] as const
                 ).map((m) => (
                   <button
@@ -779,8 +787,8 @@ export function LeftSidebar({
             {task.approach.mode !== "any" && (
               <label className="block space-y-1">
                 <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span>Max Approach Tilt Cone</span>
-                  <span className="text-zinc-200 tabular">±{task.approach.maxTiltDeg}°</span>
+                  <span>Approach Cone Half-Angle ∠(ẑ_TCP, â_d)</span>
+                  <span className="text-zinc-200 tabular">≤ {task.approach.maxTiltDeg}°</span>
                 </div>
                 <input
                   type="range"
@@ -947,16 +955,16 @@ export function LeftSidebar({
             )}
           </div>
 
-          {/* Section D: Payload & Quality Thresholds */}
+          {/* Section D: Payload & Manipulability */}
           <div className="p-3 space-y-2.5">
             <span className="block text-[11px] font-semibold text-zinc-200">
-              Payload &amp; Quality Margins
+              Payload &amp; Manipulability
             </span>
 
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1">
                 <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span>Payload</span>
+                  <span>Payload m</span>
                   <span className="text-zinc-200 tabular">{task.payloadKg.toFixed(1)} kg</span>
                 </div>
                 <input
@@ -974,7 +982,9 @@ export function LeftSidebar({
 
               <label className="space-y-1">
                 <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span>Min Dexterity</span>
+                  <span title="Minimum normalized Yoshikawa manipulability index w(q)/w_max = sqrt(det(Jv Jv^T)) / w_max">
+                    Min w / w_max
+                  </span>
                   <span className="text-zinc-200 tabular">
                     {Math.round(task.minManipulability * 100)}%
                   </span>
