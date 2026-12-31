@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   analyzeWorkspace,
+  checkChainCollisions,
   computeContinuousEeRollSpan,
+  computeForwardKinematics,
   DEFAULT_MOUNT,
   DEFAULT_TASK,
   envisionConfigurations,
@@ -11,6 +13,7 @@ import {
   parseUrdfFromZip,
   solveInverseKinematics,
   solveUsefulWorkspaceVolume,
+  vec3Dist,
   type ApproachMode,
   type BubbleShape,
   type ConfigCandidate,
@@ -159,7 +162,9 @@ export function StudioApp() {
           approachParam === "any" ||
           approachParam === "top-down" ||
           approachParam === "horizontal-x" ||
+          approachParam === "horizontal-neg-x" ||
           approachParam === "horizontal-y" ||
+          approachParam === "horizontal-neg-y" ||
           approachParam === "bottom-up"
         ) {
           const axisMap: Record<ApproachMode, Vec3> = {
@@ -167,7 +172,9 @@ export function StudioApp() {
             "top-down": [0, 0, -1],
             "bottom-up": [0, 0, 1],
             "horizontal-x": [1, 0, 0],
+            "horizontal-neg-x": [-1, 0, 0],
             "horizontal-y": [0, 1, 0],
+            "horizontal-neg-y": [0, -1, 0],
             custom: [0, 0, -1],
           };
           next.approach = { ...next.approach, mode: approachParam, axis: axisMap[approachParam] };
@@ -337,18 +344,38 @@ export function StudioApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRobot.id, mount, task]);
 
-  // Auto-pose the arm into the solved workspace center so arm & ellipsoid dynamically update
+  // Auto-pose the arm into a guaranteed collision-free & self-collision-free pose inside the solved workspace
   useEffect(() => {
     if (!solvedVolume?.recommendedPoseTarget) return;
-    const sol = solveInverseKinematics(activeRobot, solvedVolume.recommendedPoseTarget, {
+    const target = solvedVolume.recommendedPoseTarget;
+    const sol = solveInverseKinematics(activeRobot, target, {
       mount,
       approach: task.approach,
       obstacles: task.obstacles,
       payloadKg: task.payloadKg,
-      maxIterations: 40,
+      maxIterations: 45,
       multiStart: true,
     });
-    if (sol.success) setJointAngles(sol.jointAngles);
+    if (sol.success && sol.collisionFree) {
+      setJointAngles(sol.jointAngles);
+      return;
+    }
+    // Fallback: pick the closest already-verified collision-free useful sample
+    if (analysis && analysis.samples.length > 0) {
+      let bestSample: typeof analysis.samples[number] | null = null;
+      let bestDist = Infinity;
+      for (const s of analysis.samples) {
+        if (!s.useful || !s.collisionFree) continue;
+        const d = vec3Dist(s.position, target);
+        if (d < bestDist) {
+          bestDist = d;
+          bestSample = s;
+        }
+      }
+      if (bestSample) {
+        setJointAngles(bestSample.jointAngles);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeRobot.id,
@@ -360,12 +387,21 @@ export function StudioApp() {
     mount.baseRpy[1],
     mount.tcpOffset[2],
     task.approach.mode,
+    task.approach.axis[0],
+    task.approach.axis[1],
+    task.approach.axis[2],
     task.requiredEeRollDeg,
     task.payloadKg,
     solvedVolume?.recommendedPoseTarget?.[0],
     solvedVolume?.recommendedPoseTarget?.[1],
     solvedVolume?.recommendedPoseTarget?.[2],
   ]);
+
+  const livePoseCollision = useMemo(() => {
+    const fk = computeForwardKinematics(activeRobot, jointAngles, mount);
+    const col = checkChainCollisions(fk, task.obstacles);
+    return col.collisionFree ? null : (col.collidingObstacle ?? "Self-collision");
+  }, [activeRobot, jointAngles, mount, task.obstacles]);
 
   // Optimizer
   const runEnvision = useCallback(
@@ -648,6 +684,7 @@ export function StudioApp() {
             interactionMode={interactionMode}
             onInteractionModeChange={setInteractionMode}
             lastIk={lastIk}
+            liveCollisionLabel={livePoseCollision}
             analysis={analysis}
             isComputing={isComputing}
           />

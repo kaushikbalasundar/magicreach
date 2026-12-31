@@ -44,6 +44,7 @@ interface ViewportOverlayProps {
   interactionMode: InteractionMode;
   onInteractionModeChange: (m: InteractionMode) => void;
   lastIk: IKSolution | null;
+  liveCollisionLabel?: string | null;
   analysis: WorkspaceAnalysisResult | null;
   isComputing: boolean;
 }
@@ -89,6 +90,7 @@ export function ViewportOverlay({
   interactionMode,
   onInteractionModeChange,
   lastIk,
+  liveCollisionLabel,
   analysis,
   isComputing,
 }: ViewportOverlayProps) {
@@ -186,10 +188,15 @@ export function ViewportOverlay({
         </div>
       </div>
 
-      {/* Subtle computing status */}
+      {/* Subtle computing status & live collision guard */}
       {isComputing && (
         <div className="pointer-events-none absolute top-13 left-1/2 z-20 -translate-x-1/2 rounded border border-[#2d323e] bg-[#13151a]/95 px-3 py-1 font-mono text-[11px] text-zinc-300">
           Solving workspace...
+        </div>
+      )}
+      {!isComputing && liveCollisionLabel && (
+        <div className="pointer-events-none absolute top-13 left-1/2 z-20 -translate-x-1/2 rounded border border-red-500/60 bg-red-950/90 px-3 py-1 font-mono text-[11px] font-medium text-red-200">
+          Collision blocked: {liveCollisionLabel}
         </div>
       )}
 

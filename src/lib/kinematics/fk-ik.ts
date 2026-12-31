@@ -129,42 +129,175 @@ function pointInExpandedBox(p: Vec3, box: ObstacleBox, radius: number): boolean 
 }
 
 /**
- * Checks robot link chain against obstacle keep-out boxes.
+ * Exact minimum Euclidean distance between two 3D line segments P(s) = p1 + s*(q1-p1)
+ * and Q(t) = p2 + t*(q2-p2), s,t in [0, 1] (Ericson, Real-Time Collision Detection).
+ */
+export function distSegmentToSegment(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3): number {
+  const d1x = q1[0] - p1[0], d1y = q1[1] - p1[1], d1z = q1[2] - p1[2];
+  const d2x = q2[0] - p2[0], d2y = q2[1] - p2[1], d2z = q2[2] - p2[2];
+  const rx = p1[0] - p2[0], ry = p1[1] - p2[1], rz = p1[2] - p2[2];
+  const a = d1x * d1x + d1y * d1y + d1z * d1z;
+  const e = d2x * d2x + d2y * d2y + d2z * d2z;
+  const f = d2x * rx + d2y * ry + d2z * rz;
+
+  let s = 0;
+  let t = 0;
+  const EPS = 1e-10;
+
+  if (a <= EPS && e <= EPS) {
+    return Math.hypot(rx, ry, rz);
+  }
+  if (a <= EPS) {
+    t = clamp(f / e, 0, 1);
+  } else {
+    const c = d1x * rx + d1y * ry + d1z * rz;
+    if (e <= EPS) {
+      s = clamp(-c / a, 0, 1);
+    } else {
+      const b = d1x * d2x + d1y * d2y + d1z * d2z;
+      const denom = a * e - b * b;
+      s = denom !== 0 ? clamp((b * f - c * e) / denom, 0, 1) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = clamp(-c / a, 0, 1);
+      } else if (t > 1) {
+        t = 1;
+        s = clamp((b - c) / a, 0, 1);
+      }
+    }
+  }
+
+  const c1x = p1[0] + d1x * s, c1y = p1[1] + d1y * s, c1z = p1[2] + d1z * s;
+  const c2x = p2[0] + d2x * t, c2y = p2[1] + d2y * t, c2z = p2[2] + d2z * t;
+  return Math.hypot(c1x - c2x, c1y - c2y, c1z - c2z);
+}
+
+/**
+ * Checks link-vs-link and distal-link-vs-base-housing self-collision along the robot's
+ * kinematic chain using scale-adaptive 3D capsules.
+ *
+ * Zero-length / co-located joint hops (e.g. spherical wrists) are merged first so
+ * consecutive physical links never trigger false positives at shared joints.
+ */
+export function checkSelfCollisions(
+  fk: ForwardKinematicsResult
+): { collisionFree: boolean; collidingObstacle?: string } {
+  const pts = fk.chainPositions;
+  if (pts.length < 3) return { collisionFree: true };
+
+  // Collapse near-zero joint hops (< 18 mm) into distinct physical link segments
+  const nodes: Vec3[] = [pts[0]];
+  let totalChainLen = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const d = vec3Dist(pts[i], nodes[nodes.length - 1]);
+    if (d >= 0.018 || i === pts.length - 1) {
+      if (d >= 0.005) {
+        totalChainLen += d;
+        nodes.push(pts[i]);
+      }
+    }
+  }
+  const segCount = nodes.length - 1;
+  if (segCount < 3) return { collisionFree: true };
+
+  const segLengths = new Array<number>(segCount);
+  const cumArc = new Array<number>(segCount + 1).fill(0);
+  for (let i = 0; i < segCount; i++) {
+    segLengths[i] = vec3Dist(nodes[i], nodes[i + 1]);
+    cumArc[i + 1] = cumArc[i] + segLengths[i];
+  }
+
+  // Scale capsule radii proportionally to robot chain length (works for 35cm hobbyist to 2m industrial arms)
+  const rBase = clamp(totalChainLen * 0.075, 0.040, 0.088);
+  const rLink = clamp(totalChainLen * 0.034, 0.018, 0.042);
+  const rTool = clamp(totalChainLen * 0.022, 0.014, 0.028);
+
+  const segRadius = (idx: number) => {
+    if (idx === 0) return rBase;
+    if (idx === segCount - 1) return rTool;
+    return rLink;
+  };
+
+  // 1. Check all non-adjacent link capsule pairs (j >= i + 2) separated by real chain arc length
+  // (skipping pairs separated only by a short shoulder/wrist offset knuckle < 1.6*(ra+rb))
+  for (let i = 0; i < segCount - 2; i++) {
+    const a0 = nodes[i];
+    const a1 = nodes[i + 1];
+    const ra = segRadius(i);
+
+    for (let j = i + 2; j < segCount; j++) {
+      const rb = segRadius(j);
+      const arcBetween = cumArc[j] - cumArc[i + 1];
+      if (arcBetween < (ra + rb) * 1.6) {
+        continue;
+      }
+
+      const dist = distSegmentToSegment(a0, a1, nodes[j], nodes[j + 1]);
+      if (dist < ra + rb) {
+        const label =
+          i === 0 ? "Self-collision (base/shoulder)" : "Self-collision (link-link)";
+        return { collisionFree: false, collidingObstacle: label };
+      }
+    }
+  }
+
+  // 2. Guard spherical base footprint at nodes[0] against all distal segments well beyond the shoulder
+  const baseOrigin = nodes[0];
+  for (let j = 2; j < segCount; j++) {
+    const rb = segRadius(j);
+    if (cumArc[j] < (rBase + rb) * 2.2) continue;
+    const dist = distSegmentToSegment(baseOrigin, baseOrigin, nodes[j], nodes[j + 1]);
+    if (dist < rBase + rb) {
+      return { collisionFree: false, collidingObstacle: "Self-collision (base housing)" };
+    }
+  }
+
+  return { collisionFree: true };
+}
+
+/**
+ * Checks robot link chain against both scene obstacle keep-out boxes
+ * and self-collision (link-vs-link & link-vs-base).
  * Skips the very first base link segment touching a table surface so tabletop mounting works cleanly.
  */
 export function checkChainCollisions(
   fk: ForwardKinematicsResult,
   obstacles: ObstacleBox[],
-  linkRadius = 0.025
+  linkRadius = 0.025,
+  checkSelf = true
 ): { collisionFree: boolean; collidingObstacle?: string } {
-  if (!obstacles || obstacles.length === 0) {
-    return { collisionFree: true };
-  }
   const pts = fk.chainPositions;
-  if (pts.length < 2) return { collisionFree: true };
-
-  for (const obs of obstacles) {
-    const startSeg = obs.kind === "table" ? 1 : 0;
-    for (let s = startSeg; s < pts.length - 1; s++) {
-      const p0 = pts[s];
-      const p1 = pts[s + 1];
-      const segLen = vec3Dist(p0, p1);
-      const steps = Math.max(2, Math.min(8, Math.ceil(segLen / 0.05)));
-      // Skip t=0 on first non-table-exempted segment if mounted on the table
-      const startK = obs.kind === "table" && s === 1 ? 1 : 0;
-      for (let k = startK; k <= steps; k++) {
-        const t = k / steps;
-        const p: Vec3 = [
-          p0[0] + (p1[0] - p0[0]) * t,
-          p0[1] + (p1[1] - p0[1]) * t,
-          p0[2] + (p1[2] - p0[2]) * t,
-        ];
-        if (pointInExpandedBox(p, obs, linkRadius)) {
-          return { collisionFree: false, collidingObstacle: obs.label };
+  if (obstacles && obstacles.length > 0 && pts.length >= 2) {
+    for (const obs of obstacles) {
+      const startSeg = obs.kind === "table" ? 1 : 0;
+      for (let s = startSeg; s < pts.length - 1; s++) {
+        const p0 = pts[s];
+        const p1 = pts[s + 1];
+        const segLen = vec3Dist(p0, p1);
+        const steps = Math.max(2, Math.min(8, Math.ceil(segLen / 0.05)));
+        // Skip t=0 on first non-table-exempted segment if mounted on the table
+        const startK = obs.kind === "table" && s === 1 ? 1 : 0;
+        for (let k = startK; k <= steps; k++) {
+          const t = k / steps;
+          const p: Vec3 = [
+            p0[0] + (p1[0] - p0[0]) * t,
+            p0[1] + (p1[1] - p0[1]) * t,
+            p0[2] + (p1[2] - p0[2]) * t,
+          ];
+          if (pointInExpandedBox(p, obs, linkRadius)) {
+            return { collisionFree: false, collidingObstacle: obs.label };
+          }
         }
       }
     }
   }
+
+  if (checkSelf) {
+    const selfRes = checkSelfCollisions(fk);
+    if (!selfRes.collisionFree) return selfRes;
+  }
+
   return { collisionFree: true };
 }
 
@@ -178,8 +311,12 @@ export function getApproachAxis(approach: ApproachConstraint): Vec3 | null {
       return [0, 0, 1];
     case "horizontal-x":
       return [1, 0, 0];
+    case "horizontal-neg-x":
+      return [-1, 0, 0];
     case "horizontal-y":
       return [0, 1, 0];
+    case "horizontal-neg-y":
+      return [0, -1, 0];
     case "custom":
       return vec3Norm(approach.axis);
   }
@@ -440,13 +577,22 @@ export function solveInverseKinematics(
       approachAxis && res.orientErrDeg > maxTiltDeg
         ? (res.orientErrDeg - maxTiltDeg) * DEG2RAD * 0.25
         : res.orientErrDeg * DEG2RAD * 0.01;
-    const cost = res.posErr + orientPenalty;
+    const converged =
+      res.posErr <= positionToleranceM * 1.5 &&
+      (!approachAxis || res.orientErrDeg <= maxTiltDeg + 1.5);
+    const colOk = converged ? checkChainCollisions(res.fk, obstacles).collisionFree : true;
+    const colPenalty = colOk ? 0 : 0.45;
+    const cost = res.posErr + orientPenalty + colPenalty;
     if (cost < bestCost) {
       bestCost = cost;
       best = res;
     }
-    // Early exit if clean convergence
-    if (res.posErr <= positionToleranceM && (!approachAxis || res.orientErrDeg <= maxTiltDeg)) {
+    // Early exit only when cleanly converged AND collision/self-collision free
+    if (
+      res.posErr <= positionToleranceM &&
+      (!approachAxis || res.orientErrDeg <= maxTiltDeg) &&
+      colOk
+    ) {
       break;
     }
   }
@@ -546,8 +692,8 @@ export function computeContinuousEeRollSpan(
   const y0: Vec3 = [m0[1], m0[5], m0[9]];
   const z0: Vec3 = [m0[2], m0[6], m0[10]];
 
-  // Quick check: if initial pose already collides, 0 roll
-  if (obstacles.length > 0 && !checkChainCollisions(fk0, obstacles).collisionFree) {
+  // Quick check: if initial pose already self-collides or collides with scene obstacles, 0 roll
+  if (!checkChainCollisions(fk0, obstacles).collisionFree) {
     return { posRollDeg: 0, negRollDeg: 0, totalSpanDeg: 0, achievableRollDeg: 0 };
   }
 
@@ -713,7 +859,7 @@ export function computeContinuousEeRollSpan(
       if (posErr > positionToleranceM || orientErrRad > orientTolRad) {
         break;
       }
-      if (obstacles.length > 0 && !checkChainCollisions(fk, obstacles).collisionFree) {
+      if (!checkChainCollisions(fk, obstacles).collisionFree) {
         break;
       }
       // Enforce URDF joint velocity limits along every continuous axial spin step when angular speed is required

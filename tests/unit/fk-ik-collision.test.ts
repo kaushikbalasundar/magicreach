@@ -3,6 +3,7 @@ import {
   analyzeWorkspace,
   buildFreeformIsoSurface,
   checkChainCollisions,
+  checkSelfCollisions,
   computeApproachErrorDeg,
   computeContinuousEeRollSpan,
   computeForwardKinematics,
@@ -18,7 +19,7 @@ import {
   type ObstacleBox,
   type Vec3,
 } from "../../src/lib/kinematics";
-import { getRobotById } from "../../src/lib/robots/catalog";
+import { getRobotById, getRobotCatalog } from "../../src/lib/robots/catalog";
 
 function expectWithinJointLimits(robotId: string, angles: number[]) {
   const robot = getRobotById(robotId)!;
@@ -139,7 +140,9 @@ describe("Approach Orientation Constraints", () => {
     expect(getApproachAxis({ mode: "top-down", axis: [0, 0, 0], maxTiltDeg: 20 })).toEqual([0, 0, -1]);
     expect(getApproachAxis({ mode: "bottom-up", axis: [0, 0, 0], maxTiltDeg: 20 })).toEqual([0, 0, 1]);
     expect(getApproachAxis({ mode: "horizontal-x", axis: [0, 0, 0], maxTiltDeg: 20 })).toEqual([1, 0, 0]);
+    expect(getApproachAxis({ mode: "horizontal-neg-x", axis: [0, 0, 0], maxTiltDeg: 20 })).toEqual([-1, 0, 0]);
     expect(getApproachAxis({ mode: "horizontal-y", axis: [0, 0, 0], maxTiltDeg: 20 })).toEqual([0, 1, 0]);
+    expect(getApproachAxis({ mode: "horizontal-neg-y", axis: [0, 0, 0], maxTiltDeg: 20 })).toEqual([0, -1, 0]);
     expect(getApproachAxis({ mode: "any", axis: [0, 0, -1], maxTiltDeg: 20 })).toBeNull();
 
     expect(
@@ -424,5 +427,40 @@ describe("Linear & Angular Velocity Bounds and Single-Branch Continuous Workspac
     expect(moderate.metrics.meanMaxLinearSpeedMs).toBeGreaterThan(0.1);
     expect(moderate.metrics.meanMaxAngularSpeedDegS).toBeGreaterThan(20);
     expect(extreme.metrics.usefulVolumeLiters).toBeLessThan(moderate.metrics.usefulVolumeLiters);
+  });
+});
+
+describe("Self-Collision Detection & Avoidance Across All 12 Library Arms", () => {
+  it("passes all 12 built-in arms at their neutral homeAngles without false positives", () => {
+    for (const robot of getRobotCatalog()) {
+      const fk = computeForwardKinematics(robot, robot.homeAngles, DEFAULT_MOUNT);
+      const res = checkSelfCollisions(fk);
+      expect(res.collisionFree, `${robot.id} home pose flagged: ${res.collidingObstacle}`).toBe(true);
+    }
+  });
+
+  it("detects self-intersection when an arm folds back into its own base housing", () => {
+    const rebot = getRobotById("seeed-rebot-b601")!;
+    // Fold Seeed reBot B601 tightly shut (joint3 = 0 collapses forearm through base/shoulder)
+    const fkFolded = computeForwardKinematics(rebot, [0, -0.7854, 0, 0, 0.6109, 0], DEFAULT_MOUNT);
+    const col = checkSelfCollisions(fkFolded);
+    expect(col.collisionFree).toBe(false);
+    expect(col.collidingObstacle).toContain("Self-collision");
+
+    // Also verify checkChainCollisions reports self-collision even with zero scene obstacles
+    const chainCol = checkChainCollisions(fkFolded, []);
+    expect(chainCol.collisionFree).toBe(false);
+    expect(chainCol.collidingObstacle).toContain("Self-collision");
+  });
+
+  it("steers IK away from self-colliding branches for valid workspace targets", () => {
+    const rebot = getRobotById("seeed-rebot-b601")!;
+    const ik = solveInverseKinematics(rebot, [0.32, 0.0, 0.25], {
+      mount: DEFAULT_MOUNT,
+      approach: { mode: "horizontal-x", axis: [1, 0, 0], maxTiltDeg: 35 },
+      multiStart: true,
+    });
+    expect(ik.success).toBe(true);
+    expect(ik.collisionFree).toBe(true);
   });
 });

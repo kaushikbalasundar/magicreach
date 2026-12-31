@@ -358,7 +358,7 @@ export function getRobotCatalog(): RobotModel[] {
       "abb-irb120": [0, 15, -25, 0, 40, 0],
       "fanuc-lrmate-200id": [0, 15, -25, 0, -50, 0],
       "ufactory-xarm6": [0, -25, -55, 0, 80, 0],
-      "seeed-rebot-b601": [0, -45, 70, 0, 35, 0],
+      "seeed-rebot-b601": [0, -105, -80, 0, 30, 0],
     };
     const homeDeg = defaultHomesDeg[spec.id] ?? spec.homeAnglesDeg;
     const model = parseUrdf(urdfXml, {

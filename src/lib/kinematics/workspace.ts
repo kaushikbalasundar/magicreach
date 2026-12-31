@@ -294,7 +294,7 @@ export function analyzeWorkspace(
       const velCap = computeVelocityCapabilities(robot, fk, reqLinearSpeed, reqAngularSpeed);
       const colEnd = checkChainCollisions(fk, task.obstacles);
       let collisionFree = colEnd.collisionFree;
-      if (collisionFree && parentQ && task.obstacles.length > 0) {
+      if (collisionFree && parentQ) {
         const qMid = q.map((val, k) => 0.5 * (val + parentQ[k]));
         const fkMid = computeForwardKinematics(robot, qMid, mount);
         if (!checkChainCollisions(fkMid, task.obstacles).collisionFree) {

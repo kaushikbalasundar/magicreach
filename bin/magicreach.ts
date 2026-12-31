@@ -87,7 +87,9 @@ function loadTask(flags: Record<string, string | boolean>): TaskConstraintSpec {
       "top-down": [0, 0, -1],
       "bottom-up": [0, 0, 1],
       "horizontal-x": [1, 0, 0],
+      "horizontal-neg-x": [-1, 0, 0],
       "horizontal-y": [0, 1, 0],
+      "horizontal-neg-y": [0, -1, 0],
       custom: [0, 0, -1],
     };
     task.approach.mode = mode;
@@ -158,7 +160,7 @@ Common Options:
   --mount <mount.json>                MountConfig JSON file
   --center <x,y,z>                    Target zone center in meters (world Z-up)
   --size <dx,dy,dz>                   Target zone extents in meters
-  --approach <mode>                   any | top-down | horizontal-x | horizontal-y | bottom-up
+  --approach <mode>                   any | top-down | bottom-up | horizontal-x | horizontal-neg-x | horizontal-y | horizontal-neg-y | custom
   --max-tilt <deg>                    Approach cone half-angle ∠(ẑ_TCP, â_d) in degrees
   --tool-rz <deg>                     Required continuous axial rotation Δθz (±deg) about tool0 +Z (alias: --ee-roll)
   --single-branch                     Solve aspect-connected single-branch continuous workspace (no elbow flips)

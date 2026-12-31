@@ -80,7 +80,9 @@ function mergeTaskPatch(
       ap.mode === "any" ||
       ap.mode === "top-down" ||
       ap.mode === "horizontal-x" ||
+      ap.mode === "horizontal-neg-x" ||
       ap.mode === "horizontal-y" ||
+      ap.mode === "horizontal-neg-y" ||
       ap.mode === "bottom-up" ||
       ap.mode === "custom"
     ) {

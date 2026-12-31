@@ -108,7 +108,9 @@ export type ApproachMode =
   | "any"
   | "top-down"
   | "horizontal-x"
+  | "horizontal-neg-x"
   | "horizontal-y"
+  | "horizontal-neg-y"
   | "bottom-up"
   | "custom";
 

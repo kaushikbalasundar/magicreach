@@ -171,12 +171,36 @@ export function LeftSidebar({
       "top-down": [0, 0, -1],
       "bottom-up": [0, 0, 1],
       "horizontal-x": [1, 0, 0],
+      "horizontal-neg-x": [-1, 0, 0],
       "horizontal-y": [0, 1, 0],
-      custom: [0, 0, -1],
+      "horizontal-neg-y": [0, -1, 0],
+      custom: task.approach.axis,
     };
     onTaskChange({
       ...task,
       approach: { ...task.approach, mode, axis: axes[mode] },
+    });
+  };
+
+  // Spherical coordinates for Custom approach vector â_d = [cos(el)*cos(az), cos(el)*sin(az), sin(el)]
+  const customAzDeg = Math.round(
+    Math.atan2(task.approach.axis[1], task.approach.axis[0]) * RAD2DEG
+  );
+  const customElDeg = Math.round(
+    Math.asin(Math.max(-1, Math.min(1, task.approach.axis[2]))) * RAD2DEG
+  );
+  const updateCustomAxis = (azDeg: number, elDeg: number) => {
+    const az = azDeg * DEG2RAD;
+    const el = elDeg * DEG2RAD;
+    const cEl = Math.cos(el);
+    const axis: Vec3 = [
+      Number((cEl * Math.cos(az)).toFixed(4)),
+      Number((cEl * Math.sin(az)).toFixed(4)),
+      Number(Math.sin(el).toFixed(4)),
+    ];
+    onTaskChange({
+      ...task,
+      approach: { ...task.approach, mode: "custom", axis },
     });
   };
 
@@ -433,14 +457,17 @@ export function LeftSidebar({
                 </span>
               </div>
 
-              <div className="grid grid-cols-5 gap-1">
+              <div className="grid grid-cols-4 gap-1">
                 {(
                   [
                     { id: "any", label: "Any" },
                     { id: "top-down", label: "-Z" },
-                    { id: "horizontal-x", label: "+X" },
-                    { id: "horizontal-y", label: "+Y" },
                     { id: "bottom-up", label: "+Z" },
+                    { id: "custom", label: "Custom" },
+                    { id: "horizontal-x", label: "+X" },
+                    { id: "horizontal-neg-x", label: "-X" },
+                    { id: "horizontal-y", label: "+Y" },
+                    { id: "horizontal-neg-y", label: "-Y" },
                   ] as const
                 ).map((m) => (
                   <button
@@ -459,6 +486,44 @@ export function LeftSidebar({
                   </button>
                 ))}
               </div>
+
+              {task.approach.mode === "custom" && (
+                <div className="grid grid-cols-2 gap-2.5 pt-1 border-t border-[#20232c]">
+                  <label className="space-y-0.5">
+                    <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                      <span>Azimuth φ</span>
+                      <span className="text-zinc-200 tabular">{customAzDeg}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-180}
+                      max={180}
+                      step={5}
+                      value={customAzDeg}
+                      onChange={(e) => updateCustomAxis(Number(e.target.value), customElDeg)}
+                      className="w-full"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                      <span>Elevation θ</span>
+                      <span className="text-zinc-200 tabular">{customElDeg}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-90}
+                      max={90}
+                      step={5}
+                      value={customElDeg}
+                      onChange={(e) => updateCustomAxis(customAzDeg, Number(e.target.value))}
+                      className="w-full"
+                    />
+                  </label>
+                  <div className="col-span-2 font-mono text-[9px] text-zinc-500">
+                    â_d = [{task.approach.axis.map((v) => v.toFixed(2)).join(", ")}]
+                  </div>
+                </div>
+              )}
 
               {task.approach.mode !== "any" && (
                 <div className="space-y-1 pt-0.5">
