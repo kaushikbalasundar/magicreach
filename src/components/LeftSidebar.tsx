@@ -57,11 +57,24 @@ interface LeftSidebarProps {
 }
 
 const EXAMPLE_PROMPTS = [
-  "Pick & place 1.5 kg parts from a 45×35 cm deep bin with top-down vertical approach",
-  "Surgical ultrasound probe scanning a 35×30 cm patient torso with high dexterity and 2.5 kg payload",
-  "Desktop LeRobot PCB inspection over a 25×20 cm board, 0.3 kg camera, rear wall behind arm",
-  "CNC shelf loading at 55 cm distance, 40 cm height, horizontal insertion, 4 kg workpiece",
+  "Pick & place parts from a 45×35 cm worktray with top-down approach",
+  "Surgical ultrasound probe scanning a 35×30 cm patient torso with high dexterity",
+  "Desktop LeRobot PCB inspection over a 25×20 cm board using a lightweight camera",
+  "CNC shelf loading at 55 cm distance and 40 cm height with horizontal insertion",
 ];
+
+function renderFormattedText(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) =>
+    part.startsWith("**") && part.endsWith("**") ? (
+      <strong key={i} className="font-semibold text-white">
+        {part.slice(2, -2)}
+      </strong>
+    ) : (
+      <React.Fragment key={i}>{part}</React.Fragment>
+    )
+  );
+}
 
 export function LeftSidebar({
   activeTab,
@@ -225,7 +238,7 @@ export function LeftSidebar({
                       : "border border-slate-800 bg-slate-900/80 text-slate-200"
                   }`}
                 >
-                  <div>{msg.content}</div>
+                  <div>{renderFormattedText(msg.content)}</div>
 
                   {msg.parsedSignals && msg.parsedSignals.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1">
@@ -761,18 +774,18 @@ export function LeftSidebar({
                     </p>
 
                     <div className="mt-2.5 flex items-center justify-between gap-2">
-                      <div className="flex gap-2 font-mono text-[10px] text-slate-400">
-                        <span>Dex {(c.meanManipulabilityNorm * 100).toFixed(0)}%</span>
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-400">
+                        <span className="whitespace-nowrap">Dex {(c.meanManipulabilityNorm * 100).toFixed(0)}%</span>
                         <span>•</span>
                         <span
-                          className={
+                          className={`whitespace-nowrap ${
                             c.maxTorqueUtilizationPct > 100 ? "text-rose-400" : "text-slate-300"
-                          }
+                          }`}
                         >
                           Torque {c.maxTorqueUtilizationPct}%
                         </span>
                         <span>•</span>
-                        <span>Score {c.score}</span>
+                        <span className="whitespace-nowrap">Score {c.score}</span>
                       </div>
 
                       <div className="flex items-center gap-1.5">

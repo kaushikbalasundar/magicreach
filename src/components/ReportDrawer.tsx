@@ -372,11 +372,11 @@ export function ReportDrawer({
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-800 text-[11px] text-slate-400">
-                      <th className="pb-2">Configuration</th>
-                      <th className="pb-2">Arm</th>
-                      <th className="pb-2">Coverage</th>
-                      <th className="pb-2">Dexterity</th>
-                      <th className="pb-2">Torque</th>
+                      <th className="pb-2 pr-3">Configuration</th>
+                      <th className="pb-2 pr-3">Arm</th>
+                      <th className="pb-2 pr-3">Coverage</th>
+                      <th className="pb-2 pr-3">Dexterity</th>
+                      <th className="pb-2 pr-3">Torque</th>
                       <th className="pb-2 text-right">Action</th>
                     </tr>
                   </thead>

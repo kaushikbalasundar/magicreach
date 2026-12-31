@@ -312,12 +312,12 @@ export const DEFAULT_MOUNT: MountConfig = {
 
 export const DEFAULT_TASK: TaskConstraintSpec = {
   id: "default-pick-place",
-  summary: "Tabletop pick-and-place over a 45×35 cm worktray with top-down approach and 1.2 kg payload",
+  summary: "Tabletop pick-and-place over a 42×34 cm worktray with top-down approach and 1.2 kg payload",
   targetZone: {
     label: "Worktray Zone",
     shape: "box",
-    center: [0.42, 0.0, 0.14],
-    size: [0.45, 0.35, 0.16],
+    center: [0.46, 0.0, 0.22],
+    size: [0.42, 0.34, 0.16],
   },
   approach: {
     mode: "top-down",

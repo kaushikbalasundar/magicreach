@@ -413,7 +413,7 @@ export function Viewport3D({
       0.02,
       40
     );
-    camera.position.set(1.35, 1.05, 1.45);
+    camera.position.set(1.75, 1.38, 1.85);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -429,7 +429,7 @@ export function Viewport3D({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
-    controls.target.set(0.32, 0.25, 0);
+    controls.target.set(0.28, 0.42, 0);
     controls.maxDistance = 8;
     controls.minDistance = 0.25;
     controlsRef.current = controls;
