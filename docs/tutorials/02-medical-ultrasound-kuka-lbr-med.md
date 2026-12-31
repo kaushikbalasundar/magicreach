@@ -24,6 +24,8 @@ Your clinical constraints:
 3. Select **KUKA LBR Med 7 R800** (`7-DOF • 800 mm reach • 7 kg payload`).
    - *(Tip: If your probe or imaging head exceeds 7 kg, you can switch in one click to the **KUKA LBR Med 14 R820**, rated for 14 kg.)*
 
+![KUKA LBR Med 7 R800 selected under the Medical filter with 3D Voxels workspace shell and Base Mount controls](../assets/t2-kuka-lbr-med-7-voxels.png)
+
 ---
 
 ## Step 2: Test the Initial Low-Table Placement
@@ -85,6 +87,10 @@ Checks: Task Coverage=88.9% (PASS) | Dexterity=97% (PASS) | Torque Safety=45.4% 
 ```
 
 In a single height adjustment—without changing robots or compromising IEC 60601 certification—you went from **`70.4% (CONDITIONAL)`** to **`88.9% (GO)`** with **97% dexterity** and **45.4% peak static torque**!
+
+> **Tip:** In the 3D Studio, switch to **Target Grid** and open the **Joint Jogger** to inspect all 7 joints (`lbr_A1` through `lbr_A7`) and verify clearance around the patient volume before exporting to ROS 2.
+
+![Inspecting KUKA LBR Med 7 Target Grid probes and 7-DOF Joint Jogger in MagicReach](../assets/t3-urdf-upload-and-joints.png)
 
 ---
 

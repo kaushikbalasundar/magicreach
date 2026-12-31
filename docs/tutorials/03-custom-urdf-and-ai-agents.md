@@ -34,6 +34,8 @@ MagicReach prints the detected `dof`, `baseLink`, `tipLink`, `estimatedMaxReachM
 2. Click the dashed **Upload Custom `.URDF` or `.ZIP`** dropzone and select your file.
 3. Your robot immediately appears at the top of the catalog, renders in 3D, and runs the full workspace & configuration envisioner!
 
+![Upload Custom URDF or ZIP dropzone alongside live Target Grid and Joint Jogger in MagicReach](../assets/t3-urdf-upload-and-joints.png)
+
 ---
 
 ## Part 2: Automate Decisions with AI Agents (`AGENTS.md`)
@@ -62,6 +64,8 @@ When an agent is asked *"Can our UR5e or reBot B601 reach every bin on this work
      --payload 2.0
    ```
    The agent checks `reachable === true`, `collisionFree === true`, `isotropy >= 0.15`, and `maxTorqueUtilizationPct <= 85`.
+
+![Envision Configuration Optimizer ranking mount upgrades with coverage, dexterity, and torque scores](../assets/03-envision-configs.png)
 
 ---
 

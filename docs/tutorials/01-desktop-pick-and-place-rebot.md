@@ -42,6 +42,8 @@ Before you screw the arm onto the table and record 100 teleoperation episodes, y
 
 Every time you click a chip or answer a question, the Web Worker silently recomputes 2,400 workspace samples and 48 structured IK probes inside your tray in under 150 ms — without ever freezing the 3D viewport.
 
+![Seeed reBot Arm B601 with Task AI parsed constraint badges and clickable clarifying question chips](../assets/t1-rebot-clarifying.png)
+
 ---
 
 ## Step 3: Read the Decision Brief
@@ -91,6 +93,8 @@ Now let MagicReach solve the problem for you:
 5. Click **`Apply`** (or click **`Apply Top Fix (+25.9%)`** inside the Report Drawer).
 6. Watch the top verdict badge turn green **`OPTIMAL • 100%`** (`GO`)!
 
+![Applying Extended Reach + 45° Angled Wrist TCP lifts Seeed reBot Arm B601 to OPTIMAL 100% coverage](../assets/t1-rebot-optimal.png)
+
 ---
 
 ## Step 6: Export Your Engineering Report & URDF
@@ -98,6 +102,8 @@ Now let MagicReach solve the problem for you:
 1. Open **Kinematic Report** again:
    - Confirm the **Decision Brief** now shows **`GO`**.
    - Click **`HTML`** to download a standalone shareable interactive report (`magicreach-seeed-rebot-b601-report.html`), **`MD`** to paste into a GitHub issue or team wiki, or **`JSON`** for downstream scripts.
+
+![Interactive Kinematic Analysis Report showing GO Decision Brief, 100% coverage, manipulability histogram, and joint utilization](../assets/04-kinematic-report-30s.png)
 2. Click **`.URDF`** in the top header bar if you want to drop the exact robot model into ROS 2, MoveIt 2, or MuJoCo.
 
 ---

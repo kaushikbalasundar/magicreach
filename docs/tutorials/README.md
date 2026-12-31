@@ -1,6 +1,8 @@
 # MagicReach Tutorials
 
-Learn MagicReach by following real, hands-on robotic design workflows from start to finish. Every tutorial uses **real commands and real numbers** verified directly against MagicReach's kinematics engine.
+![MagicReach Desktop Pick-and-Place Tutorial Preview](../assets/t1-rebot-optimal.png)
+
+Learn MagicReach by following real, hands-on robotic design workflows from start to finish. Every tutorial uses **real screenshots, real commands, and real numbers** verified directly against MagicReach's kinematics engine.
 
 | Tutorial | Robot Arm | What You Will Build & Learn | Level |
 | --- | --- | --- | --- |
