@@ -1,0 +1,336 @@
+#!/usr/bin/env tsx
+import fs from "node:fs";
+import path from "node:path";
+import {
+  analyzeWorkspace,
+  DEFAULT_MOUNT,
+  DEFAULT_TASK,
+  envisionConfigurations,
+  parseUrdf,
+  parseUrdfFromZip,
+  solveInverseKinematics,
+  type ApproachMode,
+  type MountConfig,
+  type RobotModel,
+  type TaskConstraintSpec,
+  type Vec3,
+} from "../src/lib/kinematics";
+import { getRobotById, getRobotCatalog } from "../src/lib/robots/catalog";
+
+function parseArgs(argv: string[]) {
+  const positional: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        flags[key] = true;
+      } else {
+        flags[key] = next;
+        i++;
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { positional, flags };
+}
+
+function parseVec3Flag(val: string | boolean | undefined, fallback: Vec3): Vec3 {
+  if (typeof val !== "string") return fallback;
+  const nums = val.split(",").map((s) => Number.parseFloat(s.trim()));
+  if (nums.length !== 3 || nums.some((n) => Number.isNaN(n))) return fallback;
+  return [nums[0], nums[1], nums[2]];
+}
+
+async function loadRobot(flags: Record<string, string | boolean>): Promise<RobotModel> {
+  if (typeof flags.urdf === "string") {
+    const fullPath = path.resolve(flags.urdf);
+    if (fullPath.toLowerCase().endsWith(".zip")) {
+      const buf = fs.readFileSync(fullPath);
+      return parseUrdfFromZip(buf, path.basename(fullPath));
+    }
+    const xml = fs.readFileSync(fullPath, "utf-8");
+    return parseUrdf(xml, { name: path.basename(fullPath, ".urdf") });
+  }
+
+  const armId = typeof flags.arm === "string" ? flags.arm : "ur5e";
+  const found = getRobotById(armId);
+  if (!found) {
+    const available = getRobotCatalog().map((r) => r.id).join(", ");
+    throw new Error(`Unknown arm "${armId}". Available: ${available}`);
+  }
+  return found;
+}
+
+function loadTask(flags: Record<string, string | boolean>): TaskConstraintSpec {
+  let task: TaskConstraintSpec = structuredClone(DEFAULT_TASK);
+  if (typeof flags.task === "string") {
+    const raw = fs.readFileSync(path.resolve(flags.task), "utf-8");
+    const parsed = JSON.parse(raw) as Partial<TaskConstraintSpec>;
+    task = { ...task, ...parsed };
+  }
+  if (typeof flags.center === "string") {
+    task.targetZone.center = parseVec3Flag(flags.center, task.targetZone.center);
+  }
+  if (typeof flags.size === "string") {
+    task.targetZone.size = parseVec3Flag(flags.size, task.targetZone.size);
+  }
+  if (typeof flags.approach === "string") {
+    const mode = flags.approach as ApproachMode;
+    const axisMap: Record<ApproachMode, Vec3> = {
+      any: [0, 0, -1],
+      "top-down": [0, 0, -1],
+      "bottom-up": [0, 0, 1],
+      "horizontal-x": [1, 0, 0],
+      "horizontal-y": [0, 1, 0],
+      custom: [0, 0, -1],
+    };
+    task.approach.mode = mode;
+    task.approach.axis = axisMap[mode] ?? [0, 0, -1];
+  }
+  if (typeof flags["max-tilt"] === "string") {
+    task.approach.maxTiltDeg = Number.parseFloat(flags["max-tilt"]) || task.approach.maxTiltDeg;
+  }
+  if (typeof flags.payload === "string") {
+    task.payloadKg = Number.parseFloat(flags.payload) || 0;
+  }
+  return task;
+}
+
+function loadMount(flags: Record<string, string | boolean>): MountConfig {
+  const mount: MountConfig = structuredClone(DEFAULT_MOUNT);
+  if (typeof flags.mount === "string") {
+    const raw = fs.readFileSync(path.resolve(flags.mount), "utf-8");
+    Object.assign(mount, JSON.parse(raw));
+  }
+  if (typeof flags["base-pos"] === "string") {
+    mount.basePosition = parseVec3Flag(flags["base-pos"], mount.basePosition);
+  }
+  if (typeof flags["base-rpy"] === "string") {
+    mount.baseRpy = parseVec3Flag(flags["base-rpy"], mount.baseRpy);
+  }
+  if (typeof flags["tcp-offset"] === "string") {
+    mount.tcpOffset = parseVec3Flag(flags["tcp-offset"], mount.tcpOffset);
+  }
+  if (typeof flags["tcp-rpy"] === "string") {
+    mount.tcpRpy = parseVec3Flag(flags["tcp-rpy"], mount.tcpRpy);
+  }
+  return mount;
+}
+
+function printHelp() {
+  console.log(`MagicReach CLI — Headless Kinematic Workspace Analysis Engine for AI Agents & Engineers
+
+Usage:
+  npm run cli -- <command> [options]
+
+Commands:
+  list-arms                           List all 12 built-in industrial, medical, and hobbyist arms (JSON)
+  analyze                             Run workspace & task reachability analysis
+  optimize-config                     Envision optimal mountings, TCP offsets, and alternative arms
+  compare-arms                        Benchmark all library arms (or a category) against a task
+  check-pose                          Solve IK, manipulability, torque, and collision for one 3D target point
+  validate-urdf --urdf <file>         Validate a .urdf or .zip file and inspect its kinematic chain
+
+Common Options:
+  --arm <id>                          Built-in robot ID (default: ur5e)
+  --urdf <path>                       Custom .urdf or .zip bundle path
+  --task <task.json>                  TaskConstraintSpec JSON file
+  --mount <mount.json>                MountConfig JSON file
+  --center <x,y,z>                    Target zone center in meters (world Z-up)
+  --size <dx,dy,dz>                   Target zone extents in meters
+  --approach <mode>                   any | top-down | horizontal-x | horizontal-y | bottom-up
+  --max-tilt <deg>                    Max allowed approach deviation in degrees
+  --payload <kg>                      End-effector payload in kg
+  --base-pos <x,y,z>                  Base mount position in meters
+  --base-rpy <r,p,y>                  Base mount orientation in radians
+  --tcp-offset <x,y,z>                TCP offset in meters
+  --target <x,y,z>                    Single target point for check-pose
+  --category <cat>                    Filter for compare-arms: industrial | medical | hobbyist | all
+  --samples <n>                       Monte Carlo sample count (default: 2000)
+`);
+}
+
+async function main() {
+  const { positional, flags } = parseArgs(process.argv.slice(2));
+  const cmd = positional[0];
+
+  if (!cmd || cmd === "help" || flags.help) {
+    printHelp();
+    process.exit(0);
+  }
+
+  if (cmd === "list-arms") {
+    const arms = getRobotCatalog().map((r) => ({
+      id: r.id,
+      name: r.name,
+      manufacturer: r.manufacturer,
+      category: r.category,
+      dof: r.dof,
+      maxReachM: r.maxReachM,
+      payloadKg: r.payloadKg,
+      weightKg: r.weightKg,
+      repeatabilityMm: r.repeatabilityMm,
+      tags: r.tags,
+    }));
+    console.log(JSON.stringify({ count: arms.length, arms }, null, 2));
+    return;
+  }
+
+  if (cmd === "validate-urdf") {
+    const robot = await loadRobot(flags);
+    console.log(
+      JSON.stringify(
+        {
+          valid: true,
+          id: robot.id,
+          name: robot.name,
+          dof: robot.dof,
+          baseLink: robot.baseLink,
+          tipLink: robot.tipLink,
+          estimatedMaxReachM: robot.maxReachM,
+          activeJoints: robot.activeJoints.map((j) => ({
+            name: j.name,
+            type: j.type,
+            axis: j.axis,
+            lower: j.limit.lower,
+            upper: j.limit.upper,
+            effortNm: j.limit.effort,
+          })),
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  if (cmd === "check-pose") {
+    const robot = await loadRobot(flags);
+    const mount = loadMount(flags);
+    const task = loadTask(flags);
+    const target = parseVec3Flag(flags.target, task.targetZone.center);
+    const sol = solveInverseKinematics(robot, target, {
+      mount,
+      approach: task.approach,
+      obstacles: task.obstacles,
+      payloadKg: task.payloadKg,
+      multiStart: true,
+    });
+
+    console.log(
+      JSON.stringify(
+        {
+          robotId: robot.id,
+          target,
+          reachable: sol.success,
+          positionErrorM: Number(sol.positionErrorM.toFixed(5)),
+          orientationErrorDeg: Number(sol.orientationErrorDeg.toFixed(2)),
+          collisionFree: sol.collisionFree,
+          collidingObstacle: sol.collidingObstacle ?? null,
+          yoshikawaManipulability: Number(sol.ellipsoid.yoshikawa.toFixed(5)),
+          isotropy: Number(sol.ellipsoid.isotropy.toFixed(3)),
+          maxTorqueUtilizationPct: Number((sol.maxTorqueRatio * 100).toFixed(1)),
+          jointAnglesRad: sol.jointAngles.map((a) => Number(a.toFixed(4))),
+          torquesNm: sol.torquesNm.map((t) => Number(t.toFixed(2))),
+          tcpPosition: sol.fk.tcpPosition.map((v) => Number(v.toFixed(4))),
+          toolAxis: sol.fk.toolAxis.map((v) => Number(v.toFixed(4))),
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  if (cmd === "analyze") {
+    const robot = await loadRobot(flags);
+    const mount = loadMount(flags);
+    const task = loadTask(flags);
+    const sampleCount =
+      typeof flags.samples === "string" ? Number.parseInt(flags.samples, 10) || 2000 : 2000;
+    const res = analyzeWorkspace(robot, mount, task, { sampleCount });
+    console.log(
+      JSON.stringify(
+        {
+          robotId: res.robotId,
+          robotName: res.robotName,
+          mount: res.mount,
+          task: res.task,
+          metrics: res.metrics,
+          computeTimeMs: res.computeTimeMs,
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  if (cmd === "optimize-config") {
+    const robot = await loadRobot(flags);
+    const mount = loadMount(flags);
+    const task = loadTask(flags);
+    const baseline = analyzeWorkspace(robot, mount, task, {
+      fastTargetOnly: true,
+      targetGridDims: [3, 3, 3],
+    });
+    const candidates = envisionConfigurations(robot, task, {
+      currentMount: mount,
+      baselineCoveragePct: baseline.metrics.targetCoveragePct,
+      libraryArms: getRobotCatalog(),
+      includeArmComparison: flags["no-arm-compare"] !== true,
+    });
+    console.log(
+      JSON.stringify(
+        {
+          baseline: {
+            robotId: robot.id,
+            mount: mount.label,
+            targetCoveragePct: baseline.metrics.targetCoveragePct,
+            verdict: baseline.metrics.verdict,
+          },
+          bestForCurrentArm: candidates.find((c) => c.isCurrentArm) ?? null,
+          bestOverall: candidates[0] ?? null,
+          candidates,
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  if (cmd === "compare-arms") {
+    const task = loadTask(flags);
+    const category = typeof flags.category === "string" ? flags.category : "all";
+    const arms = getRobotCatalog().filter(
+      (r) => category === "all" || r.category === category
+    );
+    const ranked = envisionConfigurations(arms[0], task, {
+      currentMount: DEFAULT_MOUNT,
+      baselineCoveragePct: 0,
+      libraryArms: arms,
+      includeArmComparison: true,
+    });
+    // Keep top candidate per robotId
+    const seen = new Set<string>();
+    const perArm = ranked.filter((c) => {
+      if (seen.has(c.robotId)) return false;
+      seen.add(c.robotId);
+      return true;
+    });
+    console.log(JSON.stringify({ category, taskSummary: task.summary, ranking: perArm }, null, 2));
+    return;
+  }
+
+  throw new Error(`Unknown command "${cmd}". Run with --help to see available commands.`);
+}
+
+main().catch((err) => {
+  console.error(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+  process.exit(1);
+});
