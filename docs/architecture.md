@@ -6,47 +6,70 @@ MagicReach uses a **single pure-TypeScript kinematics core** (`src/lib/kinematic
 
 ---
 
-## 1. End-to-End Runtime Topology
+## 1. Whole-System Architecture Diagram
 
 ```mermaid
 flowchart TB
-    subgraph Browser["Browser (React 19 + Next.js 15 Client)"]
-        UI[StudioApp.tsx<br/>State Coordinator]
-        SIDE[LeftSidebar.tsx<br/>Task AI • Arms/URDF • Envision]
-        VP[Viewport3D.tsx<br/>Three.js WebGL + OrbitControls + Mesh Loaders]
-        REP[ReportDrawer.tsx<br/>30s Decision Brief + SVG Charts + Exporters]
-        WW[kinematics.worker.ts<br/>Off-Main-Thread Worker]
-        UI <--> SIDE
-        UI <--> VP
-        UI <--> REP
-        UI <-->|postMessage / WorkerRequest| WW
+    subgraph Entry["User & Agent Entry Points"]
+        direction LR
+        USER["Browser User\n3D CAD Workbench"]
+        DEV["Terminal / CI\npixi run cli"]
+        AGENT["AI Agents\nAGENTS.md Playbook"]
+        ROS_EXT["External ROS 2 Stack\nRViz2 / MoveIt 2 / Nodes"]
     end
 
-    subgraph Server["Next.js API Route (Lightweight)"]
-        API[/api/assistant/route.ts]
-        LLM[llm-client.ts<br/>Gemini / OpenAI / Anthropic]
-        FB[fallback-parser.ts<br/>Deterministic Robotics NLP]
-        API --> LLM
-        LLM -.->|No key or offline| FB
+    subgraph Pixi["Unified Pixi Workspace (pixi.toml)"]
+        ENV["RoboStack ROS 2 Jazzy / Kilted • Node.js 22 • Python 3.12 • colcon"]
     end
 
-    subgraph Core["Shared Pure-TS Core (Zero DOM Deps)"]
-        KIN[src/lib/kinematics/<br/>urdf-parser • math • fk-ik • workspace • optimizer • summary]
-        CAT[src/lib/robots/<br/>urdf-builder • 12-arm catalog]
+    subgraph WebApp["Browser 3D CAD Workbench (Next.js 15 + React 19 + Three.js)"]
+        HDR["HeaderBar\nLive Coverage / Volume / Dex / Torque"]
+        SIDE["LeftSidebar Inspector\nTask CAD Controls • Robot/URDF + Sample ZIP • Optimize"]
+        VP["Viewport3D + Overlay\nThree.js Y-up • STL/OBJ/DAE • 5 Modes • Slicer • IK Probe • Ghost"]
+        REP["ReportDrawer\nDecision Brief • Histograms • Joint Load • HTML/MD/JSON"]
+        WW["kinematics.worker.ts\nOff-Main-Thread Compute"]
+        HDR --- SIDE
+        SIDE <--> VP
+        VP <--> REP
+        SIDE <-->|postMessage| WW
     end
 
-    subgraph Headless["Headless Node.js Runtime"]
-        CLI[bin/magicreach.ts<br/>JSON + --brief CLI]
-        TEST[tests/kinematics.test.ts<br/>Vitest Suite]
+    subgraph API["Constraint Parser Route (/api/assistant)"]
+        LLM["llm-client.ts\nOptional Gemini / OpenAI / Anthropic"]
+        NLP["fallback-parser.ts\nOffline Robotics NLP + Clarifying Questions"]
+        LLM -.->|No key or offline| NLP
     end
+
+    subgraph Core["Shared Pure-TypeScript Core (src/lib/ — ROS Z-up, Zero DOM)"]
+        URDF["urdf-parser.ts + urdf-builder.ts\n12-Arm Catalog + .URDF / .ZIP Extractor"]
+        KIN["math.ts + fk-ik.ts\nSE(3) • 6xN Jacobian • Ellipsoid • Torque • Multi-Start DLS IK • AABB"]
+        WS["workspace.ts + optimizer.ts\nMonte Carlo Voxels • Target IK Grid • 6 Mounts + Cross-Arm Ranking"]
+        SUM["summary.ts + exporter.ts\nDecision Brief (GO/CONDITIONAL/NO-GO) • HTML / MD / JSON"]
+        URDF --> KIN --> WS --> SUM
+    end
+
+    subgraph ROS2["Headless CLI & Native ROS 2 Package (magicreach_ros)"]
+        CLI["bin/magicreach.ts\nanalyze • optimize-config • compare-arms • check-pose • export-urdf"]
+        BRIDGE["engine_bridge.py + urdf_exporter.py\nZero-Duplication Core Bridge"]
+        NODE["workspace_node.py (rclpy)\n/magicreach/brief • /analysis_json • /workspace_markers • /reanalyze"]
+        RSP["robot_state_publisher\n/robot_description + /tf"]
+        CLI --> BRIDGE --> NODE
+        NODE -->|/joint_states| RSP
+    end
+
+    USER --> WebApp
+    DEV --> CLI
+    AGENT --> CLI
+    AGENT --> NODE
+    ROS_EXT <-->|/target_pose, /task_json, /markers, /tf| NODE
+    ROS_EXT <--> RSP
+    Pixi -.-> WebApp
+    Pixi -.-> ROS2
 
     SIDE <-->|POST /api/assistant| API
-    WW --> KIN
-    VP --> KIN
-    UI --> CAT
-    CLI --> KIN
-    CLI --> CAT
-    TEST --> KIN
+    WW --> Core
+    VP -->|Live Click-to-IK| KIN
+    CLI --> Core
 ```
 
 ---

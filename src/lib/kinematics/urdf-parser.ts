@@ -240,18 +240,22 @@ export function parseUrdf(urdfXml: string, options: ParseUrdfOptions = {}): Robo
   // Find longest kinematic chain (prioritizing actuated joints, or explicit tipLink)
   let bestChain: UrdfJoint[] = [];
   let bestActiveCount = -1;
+  let foundExplicitTip = false;
 
   function dfs(currentLink: string, path: UrdfJoint[], activeCount: number) {
+    if (foundExplicitTip) return;
     const outgoing = childrenByParent.get(currentLink) ?? [];
     if (options.tipLink && currentLink === options.tipLink) {
       bestChain = [...path];
       bestActiveCount = activeCount;
+      foundExplicitTip = true;
       return;
     }
     if (outgoing.length === 0) {
       if (
-        activeCount > bestActiveCount ||
-        (activeCount === bestActiveCount && path.length > bestChain.length)
+        !foundExplicitTip &&
+        (activeCount > bestActiveCount ||
+          (activeCount === bestActiveCount && path.length > bestChain.length))
       ) {
         bestChain = [...path];
         bestActiveCount = activeCount;
@@ -259,6 +263,7 @@ export function parseUrdf(urdfXml: string, options: ParseUrdfOptions = {}): Robo
       return;
     }
     for (const j of outgoing) {
+      if (foundExplicitTip) return;
       // Avoid cycles
       if (path.some((pj) => pj.child === j.child)) continue;
       const isAct = j.type !== "fixed";

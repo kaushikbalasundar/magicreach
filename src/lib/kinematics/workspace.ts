@@ -36,14 +36,19 @@ function createRng(seed: number): () => number {
 }
 
 export function isPointInTargetZone(p: Vec3, zone: TargetZone): boolean {
+  const eps = 1e-6;
   const dx = Math.abs(p[0] - zone.center[0]);
   const dy = Math.abs(p[1] - zone.center[1]);
   const dz = Math.abs(p[2] - zone.center[2]);
   if (zone.shape === "cylinder") {
-    const r = zone.size[0] * 0.5;
-    return dx * dx + dy * dy <= r * r && dz <= zone.size[2] * 0.5;
+    const r = zone.size[0] * 0.5 + eps;
+    return dx * dx + dy * dy <= r * r && dz <= zone.size[2] * 0.5 + eps;
   }
-  return dx <= zone.size[0] * 0.5 && dy <= zone.size[1] * 0.5 && dz <= zone.size[2] * 0.5;
+  return (
+    dx <= zone.size[0] * 0.5 + eps &&
+    dy <= zone.size[1] * 0.5 + eps &&
+    dz <= zone.size[2] * 0.5 + eps
+  );
 }
 
 export function generateTargetGridPoints(
