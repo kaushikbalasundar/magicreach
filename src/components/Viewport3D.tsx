@@ -7,6 +7,7 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js";
 import {
+  buildFreeformIsoSurface,
   computeForwardKinematics,
   computeManipulabilityEllipsoid,
   getApproachAxis,
@@ -909,32 +910,91 @@ export function Viewport3D({
       }
 
       if (bubbleShape === "organic") {
-        // Organic Bubble: smooth translucent shaded spheres forming a volumetric reachability bubble
-        const vox = solvedVolume.qualifyingVoxels.filter((v) => inSlice(v.center));
-        if (vox.length > 0) {
-          const sphereGeo = new THREE.SphereGeometry(1, 18, 14);
-          const mat = new THREE.MeshPhysicalMaterial({
+        // Freeform 3D Iso-Surface Bubble: smooth continuous arbitrary-shape contour (NOT spheres!)
+        const isoMesh = buildFreeformIsoSurface(
+          analysis.samples,
+          solvedVolume.thresholdPct,
+          { smoothingPasses: 3 }
+        );
+        if (isoMesh.indices.length > 0 && isoMesh.positions.length > 0) {
+          const nVerts = isoMesh.positions.length / 3;
+          const posThree = new Float32Array(isoMesh.positions.length);
+          const colVerts = new Float32Array(isoMesh.positions.length);
+
+          for (let i = 0; i < nVerts; i++) {
+            const pRos: Vec3 = [
+              isoMesh.positions[i * 3],
+              isoMesh.positions[i * 3 + 1],
+              isoMesh.positions[i * 3 + 2],
+            ];
+            const p3 = rosToThreeVec(pRos);
+            posThree[i * 3] = p3.x;
+            posThree[i * 3 + 1] = p3.y;
+            posThree[i * 3 + 2] = p3.z;
+
+            const c = reachColor(Math.max(solvedVolume.thresholdPct, isoMesh.values[i]));
+            colVerts[i * 3] = c.r;
+            colVerts[i * 3 + 1] = c.g;
+            colVerts[i * 3 + 2] = c.b;
+          }
+
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.BufferAttribute(posThree, 3));
+          geo.setAttribute("color", new THREE.BufferAttribute(colVerts, 3));
+          geo.setIndex(new THREE.BufferAttribute(isoMesh.indices, 1));
+          geo.computeVertexNormals();
+
+          // Optional Three.js clipping plane when cross-section slicer is active
+          const clipPlanes: THREE.Plane[] = [];
+          if (sliceAxis === "xy") {
+            clipPlanes.push(
+              new THREE.Plane(new THREE.Vector3(0, -1, 0), slicePosition + sliceThickness * 0.5),
+              new THREE.Plane(new THREE.Vector3(0, 1, 0), -(slicePosition - sliceThickness * 0.5))
+            );
+          } else if (sliceAxis === "xz") {
+            clipPlanes.push(
+              new THREE.Plane(new THREE.Vector3(0, 0, 1), slicePosition + sliceThickness * 0.5),
+              new THREE.Plane(new THREE.Vector3(0, 0, -1), -(slicePosition - sliceThickness * 0.5))
+            );
+          } else if (sliceAxis === "yz") {
+            clipPlanes.push(
+              new THREE.Plane(new THREE.Vector3(-1, 0, 0), slicePosition + sliceThickness * 0.5),
+              new THREE.Plane(new THREE.Vector3(1, 0, 0), -(slicePosition - sliceThickness * 0.5))
+            );
+          }
+          if (rendererRef.current) {
+            rendererRef.current.localClippingEnabled = clipPlanes.length > 0;
+          }
+
+          const surfMat = new THREE.MeshPhysicalMaterial({
+            vertexColors: true,
             transparent: true,
             opacity: 0.34,
-            roughness: 0.22,
+            roughness: 0.16,
             metalness: 0.05,
-            clearcoat: 0.6,
+            clearcoat: 0.9,
+            clearcoatRoughness: 0.12,
+            side: THREE.DoubleSide,
             depthWrite: false,
+            clippingPlanes: clipPlanes,
           });
-          const inst = new THREE.InstancedMesh(sphereGeo, mat, vox.length);
-          const dummy = new THREE.Object3D();
-          vox.forEach((v, i) => {
-            const r = v.size * (0.64 + (v.reachabilityPct / 100) * 0.22);
-            dummy.position.copy(rosToThreeVec(v.center));
-            dummy.scale.set(r, r, r);
-            dummy.updateMatrix();
-            inst.setMatrixAt(i, dummy.matrix);
-            inst.setColorAt(i, reachColor(v.reachabilityPct));
+          const surfMesh = new THREE.Mesh(geo, surfMat);
+
+          // Crisp subtle surface contour wireframe so 3D curvature reads clearly against dark background
+          const contourMat = new THREE.MeshBasicMaterial({
+            color: reachColor(solvedVolume.thresholdPct),
+            transparent: true,
+            opacity: 0.14,
+            wireframe: true,
+            depthWrite: false,
+            clippingPlanes: clipPlanes,
           });
-          inst.instanceMatrix.needsUpdate = true;
-          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-          wLayer.add(inst);
-          clickableTargetsRef.current = [...clickableTargetsRef.current, inst];
+          const contourMesh = new THREE.Mesh(geo, contourMat);
+
+          const isoGroup = new THREE.Group();
+          isoGroup.add(surfMesh, contourMesh);
+          wLayer.add(isoGroup);
+          clickableTargetsRef.current = [...clickableTargetsRef.current, surfMesh];
         }
       } else if (active && active.volumeLiters > 0) {
         const bCol = reachColor(Math.max(solvedVolume.thresholdPct, active.achievedReachabilityPct));

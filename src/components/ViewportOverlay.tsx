@@ -56,7 +56,7 @@ const VIZ_OPTIONS: Array<{ id: VizMode; label: string }> = [
 ];
 
 const BUBBLE_SHAPES: Array<{ id: BubbleShape; label: string }> = [
-  { id: "organic", label: "Organic" },
+  { id: "organic", label: "Freeform" },
   { id: "sphere", label: "Sphere" },
   { id: "ellipsoid", label: "Ellipsoid" },
   { id: "cylinder", label: "Cylinder" },

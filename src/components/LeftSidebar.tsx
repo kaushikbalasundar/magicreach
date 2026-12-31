@@ -613,7 +613,7 @@ export function LeftSidebar({
               <div className="grid grid-cols-5 gap-1">
                 {(
                   [
-                    { id: "organic", label: "Organic" },
+                    { id: "organic", label: "Freeform" },
                     { id: "sphere", label: "Sphere" },
                     { id: "ellipsoid", label: "Ellips." },
                     { id: "cylinder", label: "Cyl." },

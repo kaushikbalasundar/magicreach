@@ -4,5 +4,6 @@ export * from "./urdf-parser";
 export * from "./fk-ik";
 export * from "./workspace";
 export * from "./volume-solver";
+export * from "./isosurface";
 export * from "./optimizer";
 export * from "./summary";

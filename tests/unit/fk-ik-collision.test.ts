@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzeWorkspace,
+  buildFreeformIsoSurface,
   checkChainCollisions,
   computeApproachErrorDeg,
   computeContinuousEeRollSpan,
@@ -356,5 +357,11 @@ describe("Continuous End-Effector Roll Sweep (±270°)", () => {
     expect(v80.shapes.ellipsoid.volumeLiters).toBeGreaterThan(0);
     expect(v80.shapes.cylinder.volumeLiters).toBeGreaterThan(0);
     expect(v80.shapes.cuboid.volumeLiters).toBeGreaterThan(0);
+
+    const iso50 = buildFreeformIsoSurface(res.samples, 50);
+    const iso80 = buildFreeformIsoSurface(res.samples, 80);
+    expect(iso50.indices.length).toBeGreaterThan(0);
+    expect(iso50.positions.length).toBeGreaterThan(0);
+    expect(iso50.volumeLiters).toBeGreaterThanOrEqual(iso80.volumeLiters);
   });
 });
