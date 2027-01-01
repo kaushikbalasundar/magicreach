@@ -242,6 +242,12 @@ bool playing
 int32 volume_count
 string message
 `,
+  "magicreach_interfaces/srv/SetSlice": `
+string axis
+float64 position
+---
+bool ok
+`,
 };
 
 export function registerMagicReachInterfaces(node: Node): void {

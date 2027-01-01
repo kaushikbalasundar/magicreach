@@ -351,7 +351,27 @@ ManipulabilityEllipsoid PinocchioModel::computeManipulability(
     ell.axes[i] = evecs.col(src).normalized();
   }
   ell.yoshikawa = ell.radii[0] * ell.radii[1] * ell.radii[2];
-  ell.isotropy = ell.radii[0] > 1e-9 ? std::clamp(ell.radii[2] / ell.radii[0], 0.0, 1.0) : 0.0;
+  const double iso_v =
+      ell.radii[0] > 1e-9 ? std::clamp(ell.radii[2] / ell.radii[0], 0.0, 1.0) : 0.0;
+
+  // For >= 6-DOF arms, also evaluate the full 6-DOF dimensionless Jacobian J_scaled = [Jv; L_c * Jw]
+  // so wrist singularities (e.g. A6 -> 0 on KUKA / J5 -> 0 on 6-DOF) and overhead shoulder
+  // singularities are captured alongside translational elbow/boundary singularities.
+  double iso_full = iso_v;
+  if (fk.jacobian_world.cols() >= 6) {
+    const double Lc = std::clamp(meta_.max_reach_m * 0.35, 0.14, 0.35);
+    Eigen::Matrix<double, 6, Eigen::Dynamic> J_scaled = fk.jacobian_world;
+    J_scaled.bottomRows<3>() *= Lc;
+    const Eigen::Matrix<double, 6, 6> M6 = J_scaled * J_scaled.transpose();
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 6, 6>> es6(M6);
+    const double lmin = std::max(0.0, es6.eigenvalues()[0]);
+    const double lmax = std::max(1e-12, es6.eigenvalues()[5]);
+    const double iso_6 = std::clamp(std::sqrt(lmin / lmax), 0.0, 1.0);
+    // Weight full 6-DOF inverse condition number so true wrist singularities (kappa_6 > 18)
+    // and translational elbow/shoulder singularities (kappa_v > 12) both surface clearly.
+    iso_full = std::min(iso_v, iso_6 * 1.45);
+  }
+  ell.isotropy = std::clamp(iso_full, 0.0, 1.0);
   return ell;
 }
 

@@ -487,11 +487,15 @@ WorkspaceAnalysisResult analyzeWorkspace(
     const bool torque_ok = ik.max_torque_ratio <= torque_limit_ratio;
     const auto vel = computeVelocityCapabilities(model, ik.fk, req_lin_speed, req_ang_speed);
     const bool vel_ok = vel.feasible;
-    // Geometric-mean singular value ratio (w / w_max)^(1/3): scales linearly with singular values
-    // so healthy interior poses aren't falsely flagged as singular while true singularities still fail.
-    const double manip_norm = std::min(1.0, std::cbrt(std::max(0.0, ik.ellipsoid.yoshikawa / max_raw_manip)));
+    // Full 6-DOF inverse condition number (isotropy = sigma_min / sigma_max) catches shoulder,
+    // elbow/boundary, and wrist singularities simultaneously (default threshold ~0.072 -> kappa ~14).
+    const double iso_thresh = task.min_manipulability * 0.60;
+    const double cbrt_manip = std::min(1.0, std::cbrt(std::max(0.0, ik.ellipsoid.yoshikawa / max_raw_manip)));
+    const double manip_norm = std::min(cbrt_manip, ik.ellipsoid.isotropy * 1.5);
     const double jmargin = model.minJointMargin(ik.joint_angles);
-    const bool dexterous = manip_norm >= task.min_manipulability && jmargin >= task.min_joint_margin * 0.35;
+    const bool dexterous = ik.ellipsoid.isotropy >= iso_thresh &&
+                           cbrt_manip >= task.min_manipulability &&
+                           jmargin >= task.min_joint_margin * 0.35;
     const bool col_free = ik.collision.collision_free;
 
     double spin_deg = last_joint_half_deg;
@@ -575,9 +579,13 @@ WorkspaceAnalysisResult analyzeWorkspace(
   double sum_manip = 0.0, sum_manip_norm = 0.0, sum_iso = 0.0, sum_spin = 0.0;
   double sum_lin = 0.0, sum_ang = 0.0, max_sample_spin = 0.0, max_torque_overall = 0.0;
 
+  const double iso_thresh = task.min_manipulability * 0.60;
   for (const auto& s : raw_samples) {
-    const double manip_norm = std::min(1.0, std::cbrt(std::max(0.0, s.manip / max_raw_manip)));
-    const bool dex = manip_norm >= task.min_manipulability && s.joint_margin >= task.min_joint_margin * 0.35;
+    const double cbrt_manip = std::min(1.0, std::cbrt(std::max(0.0, s.manip / max_raw_manip)));
+    const double manip_norm = std::min(cbrt_manip, s.isotropy * 1.5);
+    const bool dex = s.isotropy >= iso_thresh &&
+                     cbrt_manip >= task.min_manipulability &&
+                     s.joint_margin >= task.min_joint_margin * 0.35;
     const bool useful = s.branch_connected && s.meets_approach && s.collision_free &&
                         s.torque_feasible && s.velocity_feasible && dex && s.meets_spin;
 

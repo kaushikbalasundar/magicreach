@@ -39,22 +39,47 @@ sensor_msgs::msg::PointField makeField(const std::string& name, uint32_t offset)
   return pf;
 }
 
+double sliceCoord(const magicreach::Vec3& p, const std::string& axis) {
+  if (axis == "xy") return p.z();
+  if (axis == "xz") return p.y();
+  if (axis == "yz") return p.x();
+  return 0.0;
+}
+
+bool passesSliceSlab(const magicreach::Vec3& p, const SliceSpec& slice, double half_thick = 0.09) {
+  if (slice.axis == "none" || slice.axis.empty()) return true;
+  return std::abs(sliceCoord(p, slice.axis) - slice.position) <= half_thick;
+}
+
+bool passesSliceHalfspace(const magicreach::Vec3& p, const SliceSpec& slice) {
+  if (slice.axis == "none" || slice.axis.empty()) return true;
+  return sliceCoord(p, slice.axis) <= slice.position + 0.015;
+}
+
 }  // namespace
 
 sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
     const magicreach::WorkspaceAnalysisResult& analysis,
     const std::string& frame_id,
-    const rclcpp::Time& stamp) {
+    const rclcpp::Time& stamp,
+    const SliceSpec& slice) {
   sensor_msgs::msg::PointCloud2 cloud;
   cloud.header.stamp = stamp;
   cloud.header.frame_id = frame_id;
   cloud.height = 1;
-  // Cap visual PointCloud2 to ~2200 evenly strided points for crisp 60 FPS WebGL rendering
-  const size_t total_n = analysis.samples.size();
+  // Filter by optional cross-section slab, then cap to ~2200 points for 60 FPS WebGL rendering
+  std::vector<size_t> filtered;
+  filtered.reserve(analysis.samples.size());
+  for (size_t i = 0; i < analysis.samples.size(); ++i) {
+    if (passesSliceSlab(analysis.samples[i].position, slice, 0.09)) {
+      filtered.push_back(i);
+    }
+  }
+  const size_t total_n = filtered.size();
   const size_t stride = total_n > 2200 ? (total_n / 2200) : 1;
   std::vector<size_t> indices;
   indices.reserve(std::min<size_t>(total_n, 2400));
-  for (size_t i = 0; i < total_n; i += stride) indices.push_back(i);
+  for (size_t i = 0; i < total_n; i += stride) indices.push_back(filtered[i]);
 
   cloud.width = static_cast<uint32_t>(indices.size());
   cloud.is_bigendian = false;
@@ -107,7 +132,8 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     const magicreach::ManipulabilityEllipsoid& live_ell,
     const std::string& frame_id,
     const rclcpp::Time& stamp,
-    bool include_workspace_envelope) {
+    bool include_workspace_envelope,
+    const SliceSpec& slice) {
   visualization_msgs::msg::MarkerArray arr;
 
   // Clear previous markers cleanly first
@@ -138,11 +164,16 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     m.color = rgba(0.06f, 0.72f, 0.51f, 0.30f);
     m.points.reserve(sv.iso_surface.triangles.size() * 3);
     for (const auto& tri : sv.iso_surface.triangles) {
-      m.points.push_back(toPt(sv.iso_surface.vertices[tri[0]]));
-      m.points.push_back(toPt(sv.iso_surface.vertices[tri[1]]));
-      m.points.push_back(toPt(sv.iso_surface.vertices[tri[2]]));
+      const auto& v0 = sv.iso_surface.vertices[tri[0]];
+      const auto& v1 = sv.iso_surface.vertices[tri[1]];
+      const auto& v2 = sv.iso_surface.vertices[tri[2]];
+      const magicreach::Vec3 tri_c = (v0 + v1 + v2) / 3.0;
+      if (!passesSliceHalfspace(tri_c, slice)) continue;
+      m.points.push_back(toPt(v0));
+      m.points.push_back(toPt(v1));
+      m.points.push_back(toPt(v2));
     }
-    arr.markers.push_back(std::move(m));
+    if (!m.points.empty()) arr.markers.push_back(std::move(m));
   } else if (include_workspace_envelope && sv.active.volume_liters > 0.0) {
     const auto& b = sv.active;
     if (b.shape == magicreach::BubbleShape::Sphere) {
@@ -177,6 +208,48 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
       m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
       arr.markers.push_back(std::move(m));
     }
+  }
+
+  // 1b. Kinematic Singularity Zones (crimson spheres where 6-DOF SVD isotropy drops below threshold)
+  if (include_workspace_envelope && !analysis.samples.empty()) {
+    std::vector<size_t> sing_idx;
+    sing_idx.reserve(analysis.samples.size() / 4);
+    for (size_t i = 0; i < analysis.samples.size(); ++i) {
+      const auto& s = analysis.samples[i];
+      if (!s.dexterous && s.collision_free && passesSliceSlab(s.position, slice, 0.10)) {
+        sing_idx.push_back(i);
+      }
+    }
+    if (!sing_idx.empty()) {
+      auto sm = baseMarker("singularities", 15, visualization_msgs::msg::Marker::SPHERE_LIST);
+      sm.scale.x = sm.scale.y = sm.scale.z = 0.026;
+      const size_t stride = sing_idx.size() > 380 ? (sing_idx.size() / 380) : 1;
+      for (size_t k = 0; k < sing_idx.size(); k += stride) {
+        const auto& s = analysis.samples[sing_idx[k]];
+        sm.points.push_back(toPt(s.position));
+        // Deeper crimson for severe singularities (isotropy < 0.03), bright orange-red near boundary
+        const float sev = s.isotropy < 0.035 ? 1.0f : 0.0f;
+        sm.colors.push_back(rgba(0.96f, sev > 0.5f ? 0.18f : 0.42f, sev > 0.5f ? 0.28f : 0.16f, 0.88f));
+      }
+      arr.markers.push_back(std::move(sm));
+    }
+  }
+
+  // 1c. Cross-Section Slice Plane outline when XY / XZ / YZ cutaway is active
+  if (include_workspace_envelope && slice.axis != "none" && !slice.axis.empty()) {
+    auto sp = baseMarker("slice_plane", 18, visualization_msgs::msg::Marker::LINE_STRIP);
+    sp.scale.x = 0.005;
+    sp.color = rgba(0.22f, 0.74f, 0.97f, 0.75f);
+    const double R = std::max(0.85, analysis.metrics.max_reach_radius_m * 1.15);
+    const double p = slice.position;
+    if (slice.axis == "xy") {
+      sp.points = {toPt({-R, -R, p}), toPt({R, -R, p}), toPt({R, R, p}), toPt({-R, R, p}), toPt({-R, -R, p})};
+    } else if (slice.axis == "xz") {
+      sp.points = {toPt({-R, p, -0.2}), toPt({R, p, -0.2}), toPt({R, p, R + 0.35}), toPt({-R, p, R + 0.35}), toPt({-R, p, -0.2})};
+    } else if (slice.axis == "yz") {
+      sp.points = {toPt({p, -R, -0.2}), toPt({p, R, -0.2}), toPt({p, R, R + 0.35}), toPt({p, -R, R + 0.35}), toPt({p, -R, -0.2})};
+    }
+    arr.markers.push_back(std::move(sp));
   }
 
   // 2. Live Yoshikawa Manipulability Ellipsoid at TCP (yellow translucent ellipsoid)

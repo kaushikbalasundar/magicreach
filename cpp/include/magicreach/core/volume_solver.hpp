@@ -18,6 +18,9 @@ namespace magicreach {
 
 [[nodiscard]] TriangleMesh buildFreeformIsoSurface(
     std::span<const WorkspaceSample> samples,
-    double threshold_pct);
+    double threshold_pct,
+    const MountConfig* mount = nullptr,
+    double base_keepout_r = 0.0,
+    double base_keepout_h = 0.0);
 
 }  // namespace magicreach

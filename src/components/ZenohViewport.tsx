@@ -39,6 +39,7 @@ interface ZenohViewportProps {
   wsUrl: string;
   vizMode: ZenohVizMode;
   showEllipsoid: boolean;
+  showSingularities: boolean;
   showObstacles: boolean;
   publishPointActive: boolean;
   pinGroundZ?: number;
@@ -49,13 +50,14 @@ interface ZenohViewportProps {
 /**
  * Pure upstream zenoh-ros-web/viz 3D ROS 2 viewport.
  * Renders /robot_description (official STL/DAE CAD meshes), /tf, /joint_states (effort),
- * /magicreach/workspace_markers (Surface Nets iso-surface, approach cone, spin spiral, ellipsoid),
+ * /magicreach/workspace_markers (Surface Nets iso-surface, singularities, approach cone, spin spiral, ellipsoid),
  * /magicreach/workspace_cloud (GPU color-by switching), and /magicreach/obstacles InteractiveMarkers.
  */
 export function ZenohViewport({
   wsUrl,
   vizMode,
   showEllipsoid,
+  showSingularities,
   showObstacles,
   publishPointActive,
   pinGroundZ = 0.25,
@@ -66,6 +68,7 @@ export function ZenohViewport({
   const viewerRef = useRef<CreatedViewer | null>(null);
   const handlesRef = useRef<{
     envelope?: DisplayHandle;
+    singularities?: DisplayHandle;
     gizmos?: DisplayHandle;
     ellipsoid?: DisplayHandle;
     grid?: DisplayHandle;
@@ -132,7 +135,12 @@ export function ZenohViewport({
         const envelope = created.addDisplay("marker-array", {
           topic: "/magicreach/workspace_markers",
           qos: QoS.transientLocal,
-          namespaces: ["iso_surface", "inscribed_shape"],
+          namespaces: ["iso_surface", "inscribed_shape", "slice_plane"],
+        });
+        const singularities = created.addDisplay("marker-array", {
+          topic: "/magicreach/workspace_markers",
+          qos: QoS.transientLocal,
+          namespaces: ["singularities"],
         });
         const gizmos = created.addDisplay("marker-array", {
           topic: "/magicreach/workspace_markers",
@@ -173,7 +181,15 @@ export function ZenohViewport({
           qos: QoS.transientLocal,
         });
 
-        handlesRef.current = { envelope, gizmos, ellipsoid, grid, cloud, obstacles };
+        handlesRef.current = {
+          envelope,
+          singularities,
+          gizmos,
+          ellipsoid,
+          grid,
+          cloud,
+          obstacles,
+        };
 
         onViewerReady?.(true);
       } catch {
@@ -193,10 +209,11 @@ export function ZenohViewport({
 
   // Update RViz display visibility & GPU point-cloud coloring live (zero lost latched markers)
   useEffect(() => {
-    const { envelope, gizmos, ellipsoid, grid, cloud, obstacles } = handlesRef.current;
+    const { envelope, singularities, gizmos, ellipsoid, grid, cloud, obstacles } = handlesRef.current;
     if (!envelope || !cloud) return;
 
     envelope.setOptions({ alpha: vizMode === "bubbles" ? 1.0 : 0.0 });
+    singularities?.setOptions({ alpha: showSingularities ? 1.0 : 0.0 });
     grid?.setOptions({ alpha: vizMode === "target-grid" ? 1.0 : 0.0 });
     ellipsoid?.setOptions({ alpha: showEllipsoid ? 1.0 : 0.0 });
     gizmos?.setOptions({
@@ -261,7 +278,7 @@ export function ZenohViewport({
     if (obstacles) {
       obstacles.setOptions({ showDescriptions: showObstacles });
     }
-  }, [vizMode, showEllipsoid, showObstacles]);
+  }, [vizMode, showEllipsoid, showSingularities, showObstacles]);
 
   // Toggle native zenoh-ros-web Publish Point tool for Click-to-IK & Pin Waypoint
   useEffect(() => {

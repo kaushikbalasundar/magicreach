@@ -99,8 +99,9 @@ export function StudioApp() {
 
   const [vizMode, setVizMode] = useState<VizMode>("bubbles");
   const [sliceAxis, setSliceAxis] = useState<SliceAxis>("none");
-  const [slicePosition, setSlicePosition] = useState<number>(0.15);
+  const [slicePosition, setSlicePosition] = useState<number>(0.0);
   const [showEllipsoid, setShowEllipsoid] = useState<boolean>(true);
+  const [showSingularities, setShowSingularities] = useState<boolean>(true);
   const [showObstacles, setShowObstacles] = useState<boolean>(true);
   const [clickToIkEnabled, setClickToIkEnabled] = useState<boolean>(false);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>("ik");
@@ -540,6 +541,13 @@ export function StudioApp() {
     [activeRobotId, task, minReachabilityPct, bubbleShape, sendSolveWorkspace]
   );
 
+  // Publish live cross-section slice plane (3D | XY | XZ | YZ) to ROS 2 node (< 5 ms)
+  useEffect(() => {
+    const client = clientRef.current;
+    if (!client || rosStatus !== "open") return;
+    client.setSlice(sliceAxis, slicePosition).catch(() => {});
+  }, [sliceAxis, slicePosition, rosStatus]);
+
   // Publish pinned 3D waypoints + datum X/Y/Z measurement lines to ROS 2 (/magicreach/waypoints)
   useEffect(() => {
     const client = clientRef.current;
@@ -662,6 +670,7 @@ export function StudioApp() {
             wsUrl={wsUrl}
             vizMode={zenohVizMode}
             showEllipsoid={showEllipsoid}
+            showSingularities={showSingularities}
             showObstacles={showObstacles}
             publishPointActive={clickToIkEnabled || interactionMode === "waypoint"}
             pinGroundZ={mount.basePosition[2] + 0.25}
@@ -722,6 +731,8 @@ export function StudioApp() {
             onSlicePositionChange={setSlicePosition}
             showEllipsoid={showEllipsoid}
             onToggleEllipsoid={() => setShowEllipsoid((v) => !v)}
+            showSingularities={showSingularities}
+            onToggleSingularities={() => setShowSingularities((v) => !v)}
             showObstacles={showObstacles}
             onToggleObstacles={() => setShowObstacles((v) => !v)}
             clickToIkEnabled={clickToIkEnabled}

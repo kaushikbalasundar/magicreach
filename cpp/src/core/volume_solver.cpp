@@ -30,7 +30,10 @@ std::string fmtDim3(const Vec3& s) {
 
 TriangleMesh buildFreeformIsoSurface(
     std::span<const WorkspaceSample> samples,
-    double threshold_pct) {
+    double threshold_pct,
+    const MountConfig* mount,
+    double base_keepout_r,
+    double base_keepout_h) {
   TriangleMesh mesh;
   if (samples.size() < 12) return mesh;
 
@@ -53,13 +56,13 @@ TriangleMesh buildFreeformIsoSurface(
 
   const Vec3 span = bmax - bmin;
   const double max_span = std::max({span.x(), span.y(), span.z(), 0.25});
-  const int res = 22;
-  const double h = std::max(0.03, max_span / (res - 4));
+  const int res = 26;
+  const double h = std::max(0.025, max_span / (res - 4));
   const Vec3 origin = bmin - Vec3::Constant(2.0 * h);
 
-  const int nx = std::clamp(static_cast<int>(std::ceil(span.x() / h)) + 5, 10, 28);
-  const int ny = std::clamp(static_cast<int>(std::ceil(span.y() / h)) + 5, 10, 28);
-  const int nz = std::clamp(static_cast<int>(std::ceil(span.z() / h)) + 5, 10, 28);
+  const int nx = std::clamp(static_cast<int>(std::ceil(span.x() / h)) + 5, 10, 32);
+  const int ny = std::clamp(static_cast<int>(std::ceil(span.y() / h)) + 5, 10, 32);
+  const int nz = std::clamp(static_cast<int>(std::ceil(span.z() / h)) + 5, 10, 32);
   const auto idx = [&](int x, int y, int z) -> size_t {
     return static_cast<size_t>((x * ny + y) * nz + z);
   };
@@ -68,7 +71,7 @@ TriangleMesh buildFreeformIsoSurface(
   std::vector<float> tot_w(total, 0.0f);
   std::vector<float> use_w(total, 0.0f);
   std::vector<float> min_use_d2(total, 1e9f);
-  const double sigma = 0.95 * h;
+  const double sigma = 0.85 * h;
   const double inv2sig2 = 1.0 / (2.0 * sigma * sigma);
   const float max_support_d2 = static_cast<float>((0.95 * h) * (0.95 * h));
 
@@ -102,30 +105,49 @@ TriangleMesh buildFreeformIsoSurface(
     }
   }
 
-  // Signed density field with strict physical-reach support & Bayesian shrinkage
-  // Prevents isolated outer-fringe samples from claiming 90-100% density or inflating beyond robot reach.
+  // Signed density field with strict physical-reach support, base housing keep-out & Bayesian shrinkage
+  // Prevents isolated outer-fringe samples from claiming 90-100% density or bridging across the robot base.
   const double iso = std::clamp(threshold_pct, 0.0, 100.0) / 100.0;
   const float min_occ = (iso >= 0.75) ? 0.45f : 0.20f;
   const double prior_w = (iso > 0.01) ? 0.22 : 0.0;
   std::vector<float> field(total, -1.0f);
   int inside_voxels = 0;
 
-  for (size_t k = 0; k < total; ++k) {
-    // Must be directly supported by an actual feasible sample within 1.25*h AND meet density support
-    if (tot_w[k] < min_occ || min_use_d2[k] > max_support_d2) {
-      field[k] = -1.0f;
-      continue;
+  const Isometry3 T_base_world =
+      (mount != nullptr) ? mount->worldToBase().inverse() : Isometry3::Identity();
+  const bool carve_base = (mount != nullptr && base_keepout_r > 1e-3 && base_keepout_h > 1e-3);
+
+  for (int ix = 0; ix < nx; ++ix) {
+    for (int iy = 0; iy < ny; ++iy) {
+      for (int iz = 0; iz < nz; ++iz) {
+        const size_t k = idx(ix, iy, iz);
+        if (carve_base) {
+          const Vec3 gp_world(origin.x() + ix * h, origin.y() + iy * h, origin.z() + iz * h);
+          const Vec3 p_base = T_base_world * gp_world;
+          const double r_xy = std::hypot(p_base.x(), p_base.y());
+          // Physical robot base housing & pedestal column keep-out so envelope never swallows the base
+          if (r_xy < base_keepout_r && p_base.z() >= -0.15 && p_base.z() <= base_keepout_h) {
+            field[k] = -1.0f;
+            continue;
+          }
+        }
+        // Must be directly supported by an actual feasible sample within 0.95*h AND meet density support
+        if (tot_w[k] < min_occ || min_use_d2[k] > max_support_d2) {
+          field[k] = -1.0f;
+          continue;
+        }
+        const double rho_raw = static_cast<double>(use_w[k]) / static_cast<double>(tot_w[k]);
+        const double rho = static_cast<double>(use_w[k]) / (static_cast<double>(tot_w[k]) + prior_w);
+        if (iso <= 0.001) {
+          field[k] = (use_w[k] > 0.04f) ? (tot_w[k] - min_occ) : -0.5f;
+        } else if (iso >= 0.999) {
+          field[k] = (tot_w[k] >= 0.75f && rho_raw >= 0.985) ? static_cast<float>(rho_raw - 0.985) : -0.5f;
+        } else {
+          field[k] = static_cast<float>(rho - iso);
+        }
+        if (field[k] >= 0.0f) inside_voxels++;
+      }
     }
-    const double rho_raw = static_cast<double>(use_w[k]) / static_cast<double>(tot_w[k]);
-    const double rho = static_cast<double>(use_w[k]) / (static_cast<double>(tot_w[k]) + prior_w);
-    if (iso <= 0.001) {
-      field[k] = (use_w[k] > 0.04f) ? (tot_w[k] - min_occ) : -0.5f;
-    } else if (iso >= 0.999) {
-      field[k] = (tot_w[k] >= 0.75f && rho_raw >= 0.985) ? static_cast<float>(rho_raw - 0.985) : -0.5f;
-    } else {
-      field[k] = static_cast<float>(rho - iso);
-    }
-    if (field[k] >= 0.0f) inside_voxels++;
   }
 
   mesh.volume_liters = static_cast<double>(inside_voxels) * h * h * h * 1000.0;
@@ -436,12 +458,15 @@ std::vector<ContinuousVolumeTour> extractContinuousVolumeTours(
 SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
     std::span<const WorkspaceSample> samples,
     const RobotMetadata& robot,
-    const MountConfig& /*mount*/,
+    const MountConfig& mount,
     double threshold_pct,
     BubbleShape active_shape) {
   SolvedWorkspaceVolume out;
   out.threshold_pct = std::clamp(threshold_pct, 0.0, 100.0);
   out.active_shape = active_shape;
+
+  const double base_keepout_r = std::clamp(robot.max_reach_m * 0.14, 0.065, 0.13);
+  const double base_keepout_h = std::clamp(robot.max_reach_m * 0.36, 0.14, 0.36);
 
   // Collect useful samples for centroid & PCA axes
   std::vector<const WorkspaceSample*> useful_pts;
@@ -480,8 +505,9 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
   centroid /= static_cast<double>(useful_pts.size());
   out.recommended_pose_target = centroid;
 
-  // 1. Freeform Iso-Surface
-  out.iso_surface = buildFreeformIsoSurface(samples, out.threshold_pct);
+  // 1. Freeform Iso-Surface (with base housing cavity carved cleanly)
+  out.iso_surface = buildFreeformIsoSurface(
+      samples, out.threshold_pct, &mount, base_keepout_r, base_keepout_h);
   SolvedBubble organic;
   organic.shape = BubbleShape::Organic;
   organic.label = "Freeform Iso-Surface";
@@ -665,7 +691,8 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
   out.active = out.shapes[static_cast<size_t>(active_shape)];
 
   for (double t : {0.0, 20.0, 40.0, 60.0, 80.0, 90.0, 100.0}) {
-    const auto m = buildFreeformIsoSurface(samples, t);
+    const auto m = buildFreeformIsoSurface(
+        samples, t, &mount, base_keepout_r, base_keepout_h);
     out.volume_curve.emplace_back(t, m.volume_liters);
   }
 

@@ -20,15 +20,23 @@ namespace magicreach_ros {
  *   x, y, z (FLOAT32), rgb (FLOAT32 packed), feasible, manipulability, torque, speed, spin (FLOAT32).
  * Compatible with zenoh-ros-web/viz point-cloud live GPU colorBy switching and RViz2.
  */
+struct SliceSpec {
+  std::string axis{"none"};  // none | xy | xz | yz
+  double position{0.0};
+};
+
 sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
     const magicreach::WorkspaceAnalysisResult& analysis,
     const std::string& frame_id,
-    const rclcpp::Time& stamp);
+    const rclcpp::Time& stamp,
+    const SliceSpec& slice = {});
 
 /**
  * Builds MarkerArray covering:
- *   - iso_surface (TRIANGLE_LIST freeform Surface Nets feasible bubble)
+ *   - iso_surface (TRIANGLE_LIST freeform Surface Nets feasible bubble, supports live cutaway slice)
  *   - inscribed_shape (Sphere / Ellipsoid / Cylinder / Cuboid)
+ *   - singularities (SPHERE_LIST crimson markers where 6-DOF SVD condition number exceeds limit)
+ *   - slice_plane (cyan cross-section frame when XY/XZ/YZ slice is active)
  *   - approach_cone (amber cone at TCP)
  *   - spin_spiral (cyan helical spiral around tool0 +Z)
  *   - ellipsoid (yellow Yoshikawa manipulability ellipsoid at TCP)
@@ -41,7 +49,8 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     const magicreach::ManipulabilityEllipsoid& live_ell,
     const std::string& frame_id,
     const rclcpp::Time& stamp,
-    bool include_workspace_envelope = true);
+    bool include_workspace_envelope = true,
+    const SliceSpec& slice = {});
 
 visualization_msgs::msg::MarkerArray buildReplayMarkersMsg(
     const std::vector<magicreach::ContinuousVolumeTour>& tours,

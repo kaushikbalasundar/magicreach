@@ -351,6 +351,19 @@ export class MagicReachRosClient {
     }
   }
 
+  async setSlice(axis: "none" | "xy" | "xz" | "yz", position: number) {
+    const client = this.node.createClient<
+      { axis: string; position: number },
+      { ok: boolean }
+    >("/magicreach/set_slice", "magicreach_interfaces/srv/SetSlice");
+    try {
+      await client.waitForService(5000);
+      return await client.call({ axis, position }, { timeoutMs: 5000 });
+    } finally {
+      client.close();
+    }
+  }
+
   async solveIk(
     target: [number, number, number],
     useCurrentSeed = true,

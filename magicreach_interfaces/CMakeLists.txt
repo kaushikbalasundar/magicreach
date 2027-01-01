@@ -26,6 +26,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/OptimizeConfig.srv"
   "srv/SetJointState.srv"
   "srv/ControlReplay.srv"
+  "srv/SetSlice.srv"
   DEPENDENCIES std_msgs geometry_msgs
 )
 

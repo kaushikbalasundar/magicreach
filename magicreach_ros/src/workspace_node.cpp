@@ -14,6 +14,7 @@
 #include "magicreach_interfaces/srv/optimize_config.hpp"
 #include "magicreach_interfaces/srv/select_robot.hpp"
 #include "magicreach_interfaces/srv/set_joint_state.hpp"
+#include "magicreach_interfaces/srv/set_slice.hpp"
 #include "magicreach_interfaces/srv/solve_ik.hpp"
 
 #include <geometry_msgs/msg/point_stamped.hpp>
@@ -263,6 +264,24 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
           res->message = "Replaying " + tours[static_cast<size_t>(replay_vol_idx_)].label;
         });
 
+    srv_slice_ = this->create_service<magicreach_interfaces::srv::SetSlice>(
+        "/magicreach/set_slice",
+        [this](const std::shared_ptr<magicreach_interfaces::srv::SetSlice::Request> req,
+               std::shared_ptr<magicreach_interfaces::srv::SetSlice::Response> res) {
+          std::lock_guard<std::mutex> lk(state_mtx_);
+          slice_.axis = req->axis.empty() ? "none" : req->axis;
+          slice_.position = req->position;
+          if (workspace_solved_) {
+            const auto stamp = this->now();
+            const auto fk = active_robot_->model->computeForwardKinematics(current_q_, mount_);
+            const auto ell = active_robot_->model->computeManipulability(fk);
+            pub_cloud_->publish(buildWorkspaceCloudMsg(last_analysis_, "world", stamp, slice_));
+            pub_markers_->publish(buildWorkspaceMarkersMsg(
+                last_analysis_, fk, ell, "world", stamp, true, slice_));
+          }
+          res->ok = true;
+        });
+
     // Native zenoh-ros-web Publish Point tool -> Click-to-IK
     sub_clicked_ = this->create_subscription<geometry_msgs::msg::PointStamped>(
         "/clicked_point", 10,
@@ -402,8 +421,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     // Refresh live ellipsoid at 10 Hz during replay
     if (++replay_ell_div_ >= 3) {
       replay_ell_div_ = 0;
-      pub_markers_->publish(
-          buildWorkspaceMarkersMsg(last_analysis_, fk, ell, "world", stamp, workspace_solved_));
+      pub_markers_->publish(buildWorkspaceMarkersMsg(
+          last_analysis_, fk, ell, "world", stamp, workspace_solved_, slice_));
     }
   }
 
@@ -456,8 +475,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     const auto col = collision_->checkAllCollisions(fk, task_.obstacles);
 
     publishTfAndJointsLocked();
-    pub_markers_->publish(
-        buildWorkspaceMarkersMsg(last_analysis_, fk, ell, "world", stamp, workspace_solved_));
+    pub_markers_->publish(buildWorkspaceMarkersMsg(
+        last_analysis_, fk, ell, "world", stamp, workspace_solved_, slice_));
 
     last_state_msg_.header.stamp = stamp;
     last_state_msg_.workspace_solved = workspace_solved_;
@@ -523,7 +542,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     const auto ell = active_robot_->model->computeManipulability(fk);
     const auto col = collision_->checkAllCollisions(fk, task_.obstacles);
 
-    pub_markers_->publish(buildWorkspaceMarkersMsg(last_analysis_, fk, ell, "world", stamp, true));
+    pub_markers_->publish(buildWorkspaceMarkersMsg(
+        last_analysis_, fk, ell, "world", stamp, true, slice_));
     last_state_msg_ = toStateMsg(
         last_analysis_, active_robot_->metadata, active_robot_->model.get(), col, true, stamp);
     pub_state_->publish(last_state_msg_);
@@ -592,8 +612,9 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     const auto col = collision_->checkAllCollisions(fk, task_.obstacles);
 
     publishTfAndJointsLocked();
-    pub_cloud_->publish(buildWorkspaceCloudMsg(last_analysis_, "world", stamp));
-    pub_markers_->publish(buildWorkspaceMarkersMsg(last_analysis_, fk, ell, "world", stamp, true));
+    pub_cloud_->publish(buildWorkspaceCloudMsg(last_analysis_, "world", stamp, slice_));
+    pub_markers_->publish(buildWorkspaceMarkersMsg(
+        last_analysis_, fk, ell, "world", stamp, true, slice_));
     pub_replay_markers_->publish(buildClearMarkersMsg("world", stamp));
     syncInteractiveObstaclesLocked();
 
@@ -624,6 +645,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
   magicreach_interfaces::msg::WorkspaceState last_state_msg_;
   bool workspace_solved_{false};
   int last_sample_count_{1400};
+  SliceSpec slice_{};
 
   // Continuous reachable volume replay state (driven at 30 Hz)
   bool replay_playing_{false};
@@ -655,6 +677,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
   rclcpp::Service<magicreach_interfaces::srv::OptimizeConfig>::SharedPtr srv_opt_;
   rclcpp::Service<magicreach_interfaces::srv::SetJointState>::SharedPtr srv_joints_;
   rclcpp::Service<magicreach_interfaces::srv::ControlReplay>::SharedPtr srv_replay_;
+  rclcpp::Service<magicreach_interfaces::srv::SetSlice>::SharedPtr srv_slice_;
   rclcpp::Subscription<geometry_msgs::msg::PointStamped>::SharedPtr sub_clicked_;
   rclcpp::TimerBase::SharedPtr timer_;
 };

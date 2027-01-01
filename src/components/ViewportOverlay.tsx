@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Crosshair,
   Eye,
@@ -42,6 +43,8 @@ interface ViewportOverlayProps {
   onSlicePositionChange: (v: number) => void;
   showEllipsoid: boolean;
   onToggleEllipsoid: () => void;
+  showSingularities: boolean;
+  onToggleSingularities: () => void;
   showObstacles: boolean;
   onToggleObstacles: () => void;
   clickToIkEnabled: boolean;
@@ -94,6 +97,8 @@ export function ViewportOverlay({
   onSlicePositionChange,
   showEllipsoid,
   onToggleEllipsoid,
+  showSingularities,
+  onToggleSingularities,
   showObstacles,
   onToggleObstacles,
   clickToIkEnabled,
@@ -212,6 +217,19 @@ export function ViewportOverlay({
           >
             <Orbit className="h-3.5 w-3.5" />
             Ellipsoid
+          </button>
+
+          <button
+            onClick={onToggleSingularities}
+            title="Highlight kinematic singularity zones (6-DOF SVD shoulder, elbow & wrist singularities)"
+            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+              showSingularities
+                ? "border-rose-500/70 bg-rose-500/15 text-rose-200"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-300"
+            }`}
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Singularities
           </button>
 
           <button
