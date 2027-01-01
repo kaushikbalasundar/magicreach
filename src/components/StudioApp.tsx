@@ -568,12 +568,28 @@ export function StudioApp() {
     [activeRobotId, task, minReachabilityPct, bubbleShape, sendSolveWorkspace]
   );
 
-  // Publish live cross-section slice plane (3D | XY | XZ | YZ) to ROS 2 node (< 5 ms)
-  useEffect(() => {
-    const client = clientRef.current;
-    if (!client || rosStatus !== "open") return;
-    client.setSlice(sliceAxis, slicePosition).catch(() => {});
-  }, [sliceAxis, slicePosition, rosStatus]);
+  // Publish live cross-section slice plane ONLY on explicit user interaction (never on passive reconnect)
+  const handleSliceAxisChange = useCallback(
+    (axis: SliceAxis) => {
+      setSliceAxis(axis);
+      const client = clientRef.current;
+      if (client && readyForCommandsRef.current) {
+        client.setSlice(axis, slicePosition).catch(() => {});
+      }
+    },
+    [slicePosition]
+  );
+
+  const handleSlicePositionChange = useCallback(
+    (pos: number) => {
+      setSlicePosition(pos);
+      const client = clientRef.current;
+      if (client && readyForCommandsRef.current) {
+        client.setSlice(sliceAxis, pos).catch(() => {});
+      }
+    },
+    [sliceAxis]
+  );
 
   // Publish pinned 3D waypoints + datum X/Y/Z measurement lines to ROS 2 (/magicreach/waypoints)
   useEffect(() => {
@@ -761,9 +777,9 @@ export function StudioApp() {
             onBubbleShapeChange={handleBubbleShapeChange}
             solvedVolume={solvedVolume}
             sliceAxis={sliceAxis}
-            onSliceAxisChange={setSliceAxis}
+            onSliceAxisChange={handleSliceAxisChange}
             slicePosition={slicePosition}
-            onSlicePositionChange={setSlicePosition}
+            onSlicePositionChange={handleSlicePositionChange}
             showEllipsoid={showEllipsoid}
             onToggleEllipsoid={() => setShowEllipsoid((v) => !v)}
             showSingularities={showSingularities}

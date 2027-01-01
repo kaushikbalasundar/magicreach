@@ -149,6 +149,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
               active_robot_ = service_->getRobot(req->robot_id);
             }
             mount_ = magicreach::MountConfig{};
+            slice_ = SliceSpec{};
             current_q_ = active_robot_->model->homeAngles();
             publishPreviewLocked();
             logSessionEventLocked("select_robot", {{"robot_id", active_robot_->metadata.id}, {"custom", !req->urdf_xml.empty()}}, 0.0);
@@ -427,10 +428,10 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
   }
 
   void stopReplayLocked() {
-    if (!replay_playing_) return;
+    const bool was_playing = replay_playing_;
     replay_playing_ = false;
     pub_replay_markers_->publish(buildClearMarkersMsg("world", this->now()));
-    publishReplayStatusLocked();
+    if (was_playing) publishReplayStatusLocked();
   }
 
   void stepReplayLocked(double dt) {

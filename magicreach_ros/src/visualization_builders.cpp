@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 namespace magicreach_ros {
 
@@ -77,14 +78,20 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
     }
   }
   const size_t total_n = filtered.size();
-  const size_t stride = total_n > 2200 ? (total_n / 2200) : 1;
+  constexpr uint32_t kFixedCloudWidth = 2400;
+  const size_t stride = total_n > kFixedCloudWidth ? ((total_n + kFixedCloudWidth - 1) / kFixedCloudWidth) : 1;
   std::vector<size_t> indices;
-  indices.reserve(std::min<size_t>(total_n, 2400));
-  for (size_t i = 0; i < total_n; i += stride) indices.push_back(filtered[i]);
+  indices.reserve(std::min<size_t>(total_n, kFixedCloudWidth));
+  for (size_t i = 0; i < total_n && indices.size() < kFixedCloudWidth; i += stride) {
+    indices.push_back(filtered[i]);
+  }
 
-  cloud.width = static_cast<uint32_t>(indices.size());
+  // Always emit a constant-width PointCloud2 (unused tail padded with NaN positions) so
+  // WebGL / zenoh-ros-web InterleavedBuffer GPU uploads never shrink byteLength and throw
+  // THREE.WebGLAttributes buffer-resize errors across previews, slices, or re-solves.
+  cloud.width = kFixedCloudWidth;
   cloud.is_bigendian = false;
-  cloud.is_dense = true;
+  cloud.is_dense = false;
 
   // 9 float32 fields = 36 bytes per point (GPU-ready for zenoh-ros-web point-cloud colorBy!)
   cloud.fields = {
@@ -123,6 +130,11 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
         static_cast<float>(s.achievable_spin_deg),
     };
     std::memcpy(cloud.data.data() + out_i * 36, vals, sizeof(vals));
+  }
+  const float nan_f = std::numeric_limits<float>::quiet_NaN();
+  const float pad_vals[9] = {nan_f, nan_f, nan_f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  for (size_t out_i = indices.size(); out_i < kFixedCloudWidth; ++out_i) {
+    std::memcpy(cloud.data.data() + out_i * 36, pad_vals, sizeof(pad_vals));
   }
   return cloud;
 }

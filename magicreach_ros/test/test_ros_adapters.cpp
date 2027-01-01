@@ -36,7 +36,16 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
 
   const rclcpp::Time stamp(0, 0, RCL_ROS_TIME);
   const auto cloud = buildWorkspaceCloudMsg(res, "world", stamp);
-  EXPECT_GT(cloud.width, 0u);
+  const auto cloud_sliced = buildWorkspaceCloudMsg(res, "world", stamp, SliceSpec{"xz", 0.0});
+  magicreach::WorkspaceAnalysisResult empty_res;
+  const auto cloud_empty = buildWorkspaceCloudMsg(empty_res, "world", stamp);
+  // Constant fixed-width PointCloud2 prevents WebGL InterleavedBuffer byteLength shrink crashes
+  EXPECT_EQ(cloud.width, 2400u);
+  EXPECT_EQ(cloud_sliced.width, cloud.width);
+  EXPECT_EQ(cloud_empty.width, cloud.width);
+  EXPECT_EQ(cloud.data.size(), 2400u * 36u);
+  EXPECT_EQ(cloud_sliced.data.size(), cloud.data.size());
+  EXPECT_EQ(cloud_empty.data.size(), cloud.data.size());
   EXPECT_EQ(cloud.fields.size(), 9u);
   EXPECT_EQ(cloud.point_step, 36u);
 
