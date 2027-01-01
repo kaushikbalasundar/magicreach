@@ -126,17 +126,28 @@ export function ZenohViewport({
           cellSize: 0.25,
           color: 0x262b36,
         });
-        created.addDisplay("tf", {
-          axesLength: 0.08,
-          showNames: false,
-          showLinks: false,
-        });
+        // Retry-resilient mesh fetcher so brief server restarts never permanently cache a failed STL/DAE fetch
+        const resilientMeshFetch = async (url: string): Promise<Response> => {
+          let lastErr: unknown;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const res = await fetch(url);
+              if (res.ok || res.status === 404) return res;
+              lastErr = new Error(`HTTP ${res.status}`);
+            } catch (err) {
+              lastErr = err;
+            }
+            await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+          }
+          throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+        };
         created.addDisplay("robot-model", {
           topic: "/robot_description",
           mode: "tf",
           packageUrls: {
             magicreach_meshes: `${origin}/meshes`,
           },
+          fetch: resilientMeshFetch,
           effort: false,
         });
 
