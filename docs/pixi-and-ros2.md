@@ -1,90 +1,95 @@
-# Pixi & ROS 2 Integration Guide
+# Pixi & ROS 2 Lyrical Integration Guide
 
-## Quickstart
+MagicReach runs natively on **ROS 2 Lyrical** (`robostack-lyrical`) over **`rmw_zenoh_cpp`** via Pixi—no Docker, no system apt installs, and 100% compatible with RViz2 and downstream ROS 2 pipelines.
 
-Run MagicReach natively with **ROS 2 Lyrical** on Linux, macOS, or Windows — zero Docker, zero system apt installs:
+---
+
+## 1. Quickstart
+
 ```bash
-pixi install             # Provisions RoboStack ROS 2 Lyrical + Node.js 22 + Python 3.14 + colcon
-pixi run web-install     # Installs web studio npm packages
-pixi run build-ros       # Compiles magicreach_ros with colcon
-pixi run ros-brief       # Runs ROS 2 workspace_node once & prints the Decision Brief
-pixi run dev             # Launches ROS 2 node + robot_state_publisher + 3D Web Studio together
+pixi install             # Provisions ROS 2 Lyrical, Pinocchio, TRAC-IK, Coal, CMake & Node.js 22
+pixi run web-install     # Installs Next.js 15 & zenoh-ros-web
+pixi run build-cpp       # Builds C++20 libmagicreach_core & magicreach_cli
+pixi run build-ros       # Builds magicreach_interfaces & magicreach_ros with colcon
+pixi run dev             # Starts rmw_zenohd + magicreach_ros + 3D Web Studio
 ```
-Want RViz2 as well? Use `pixi run -e desktop ros-rviz`.
+
+Or run each process in its own terminal:
+
+```bash
+pixi run router          # Stock rmw_zenohd (TCP 7491 + browser WS 7492)
+pixi run ros-node        # C++20 magicreach_ros node + robot_state_publisher
+pixi run web-start       # Next.js 3D Web Studio (after pixi run web-build)
+```
+
+For desktop RViz2 visualization alongside the web studio:
+
+```bash
+pixi run -e desktop ros-rviz
+```
 
 ---
 
-## 1. Pixi Environments (`pixi.toml`)
+## 2. Pixi Environments (`pixi.toml`)
 
-| Environment | Flag | ROS 2 Distro | Included Extras |
+| Environment | Flag | ROS 2 Distro | Included Packages |
 | --- | --- | --- | --- |
-| **`default`** | *(default)* | ROS 2 **Lyrical** (`robostack-lyrical`) | `ros-base`, `robot_state_publisher`, `joint_state_publisher`, `tf2_ros`, `xacro`, `colcon`, `nodejs 22`, `pytest` |
-| **`desktop`** | `-e desktop` | ROS 2 **Lyrical** | Everything in `default` + `ros-lyrical-rviz2` |
+| **`default`** | *(default)* | **ROS 2 Lyrical** (`robostack-lyrical`) | `ros-base`, `rmw-zenoh-cpp`, `pinocchio`, `trac-ik-lib`, `coal`, `kdl-parser`, `interactive-markers`, `robot-state-publisher`, `tf2-ros`, `colcon`, `nodejs 22` |
+| **`desktop`** | `-e desktop` | **ROS 2 Lyrical** | Everything in `default` + `ros-lyrical-rviz2` |
+
+Activation environment variables set automatically by Pixi:
+- `MAGICREACH_ROOT=$PIXI_PROJECT_ROOT`
+- `RMW_IMPLEMENTATION=rmw_zenoh_cpp`
+- `ZENOH_ROUTER_PORT=7491`, `ZENOH_ROUTER_WS_PORT=7492`
+- `ZENOH_CONFIG_OVERRIDE='connect/endpoints=["tcp/127.0.0.1:7491"]'`
 
 ---
 
-## 2. ROS 2 Package Graph (`magicreach_ros`)
+## 3. ROS 2 Services & Topics (`magicreach_interfaces` + `magicreach_ros`)
 
-```mermaid
-flowchart LR
-    EXT[External ROS 2 Node / RViz2] -->|/magicreach/target_pose<br/>PoseStamped| NODE[magicreach_workspace_node]
-    EXT -->|/magicreach/task_json<br/>String| NODE
-    EXT <-->|/magicreach/reanalyze<br/>std_srvs/Trigger| NODE
-    NODE -->|engine_bridge.py| CORE[Shared MagicReach<br/>Kinematics Core]
-    NODE -->|/magicreach/brief<br/>String| BRIEF[Decision Brief]
-    NODE -->|/magicreach/analysis_json<br/>String| JSON[Metrics + Envisioned Configs]
-    NODE -->|/magicreach/workspace_markers<br/>MarkerArray| RVIZ[RViz2]
-    NODE -->|/joint_states<br/>JointState| RSP[robot_state_publisher]
-    RSP -->|/tf & /robot_description| RVIZ
-```
+### Services (8)
 
----
+| Service | Type | Purpose |
+| --- | --- | --- |
+| `/magicreach/list_robots` | `magicreach_interfaces/srv/ListRobots` | Returns metadata for all 12 built-in arms (plus any uploaded custom URDFs) |
+| `/magicreach/select_robot` | `magicreach_interfaces/srv/SelectRobot` | Switches active arm by `robot_id` or loads custom `urdf_xml` |
+| `/magicreach/analyze_workspace` | `magicreach_interfaces/srv/AnalyzeWorkspace` | Runs fast preview (`preview_only=true`) or full workspace solve (`sample_count`) |
+| `/magicreach/solve_ik` | `magicreach_interfaces/srv/SolveIK` | Single-pose TRAC-IK + Coal collision + Pinocchio torque + velocity + Tool-Z spin |
+| `/magicreach/set_joint_state` | `magicreach_interfaces/srv/SetJointState` | Sets live joint angles (or resets home) and returns collision status |
+| `/magicreach/optimize_config` | `magicreach_interfaces/srv/OptimizeConfig` | Ranks mount archetypes and optional cross-arm alternatives |
+| `/magicreach/control_replay` | `magicreach_interfaces/srv/ControlReplay` | Starts/stops 30 Hz Solution Replay inside active continuous volume(s) |
+| `/magicreach/set_slice` | `magicreach_interfaces/srv/SetSlice` | Updates `none`, `xy`, `xz`, or `yz` cross-section cutaway plane |
 
-## 3. ROS 2 Topics, Services & Parameters
+### Published Topics (10)
 
-### Published Topics
 | Topic | Message Type | QoS | Description |
 | --- | --- | --- | --- |
-| `/magicreach/brief` | `std_msgs/msg/String` | `TRANSIENT_LOCAL` | 4-line **Decision Brief** (`GO`/`CONDITIONAL`/`NO-GO`, diagnosis, top fix, 4 health checks) |
-| `/magicreach/analysis_json` | `std_msgs/msg/String` | `TRANSIENT_LOCAL` | Complete JSON payload containing `analysis`, `optimization`, and `summary30s` |
-| `/magicreach/workspace_markers` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | Target volume box, approach cone arrow, obstacle boxes, and floating verdict text for RViz2 |
-| `/magicreach/ik_result` | `std_msgs/msg/String` | Default | Live IK result JSON emitted whenever `/magicreach/target_pose` receives a pose |
-| `/joint_states` | `sensor_msgs/msg/JointState` | Default (10 Hz) | Active joint configuration driving `robot_state_publisher` and TF |
-
-### Subscribed Topics & Services
-| Interface | Type | Description |
-| --- | --- | --- |
-| `/magicreach/target_pose` | `geometry_msgs/msg/PoseStamped` | Solves damped-least-squares IK in real time, updates `/joint_states`, and publishes `/magicreach/ik_result` |
-| `/magicreach/task_json` | `std_msgs/msg/String` | Replaces the active `TaskConstraintSpec` JSON and immediately re-runs workspace analysis + markers |
-| `/magicreach/reanalyze` | `std_srvs/srv/Trigger` | Re-runs analysis & configuration optimizer and returns the Decision Brief in `response.message` |
-
-### Launch Arguments (`magicreach.launch.py`)
-```bash
-# Launch with KUKA LBR Med 7 medical arm and 3.5 kg payload
-pixi run bash -c "source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py arm_id:=kuka-lbr-med-7 payload_kg:=3.5"
-
-# Launch with Seeed reBot Arm B601 + RViz2
-pixi run -e desktop bash -c "source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py arm_id:=seeed-rebot-b601 payload_kg:=0.8 launch_rviz:=true"
-
-# Launch with your own custom URDF file
-pixi run bash -c "source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py urdf_path:=/abs/path/to/my_arm.urdf"
-
-# Export any built-in arm's URDF for MoveIt 2 or Gazebo
-pixi run bash -c "source install/setup.bash && ros2 run magicreach_ros export_urdf --arm seeed-rebot-b601 --out ./rebot.urdf"
-```
+| `/robot_description` | `std_msgs/msg/String` | `TRANSIENT_LOCAL` | Active arm URDF XML (republished only on robot change) |
+| `/joint_states` | `sensor_msgs/msg/JointState` | Default | Live joint positions and static gravity torques |
+| `/tf` | `tf2_msgs/msg/TFMessage` | Default | Full link transform tree in `world` frame |
+| `/magicreach/state` | `magicreach_interfaces/msg/WorkspaceState` | `TRANSIENT_LOCAL` | Full analysis metrics, solved `SO(3)` shape bubbles, volume curve & tours |
+| `/magicreach/solve_progress` | `magicreach_interfaces/msg/SolveProgress` | Default | Real-time percentage, phase label, and sample progress |
+| `/magicreach/replay_status` | `magicreach_interfaces/msg/ReplayStatus` | `TRANSIENT_LOCAL` | Live Solution Replay playback state |
+| `/magicreach/workspace_markers` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | `iso_surface`, `inscribed_shape` (rotated `SO(3)`), `reach_envelope`, `singularities`, `slice_plane`, `target_grid` |
+| `/magicreach/live_gizmos` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | `approach_cone`, `spin_spiral`, `ellipsoid`, `obstacles`, `target_zone_box` |
+| `/magicreach/workspace_cloud` | `sensor_msgs/msg/PointCloud2` | `TRANSIENT_LOCAL` | Fixed `6,000`-point cloud with `feasible`, `manipulability`, `torque`, `speed`, `spin` fields |
+| `/magicreach/replay_markers` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | Active replay target dots & path lines |
 
 ---
 
 ## 4. All Pixi Tasks
 
-| Command | Action |
+| Task | Description |
 | --- | --- |
+| `pixi run build-cpp` | Configure & build C++20 `libmagicreach_core`, `magicreach_cli`, and GoogleTests |
+| `pixi run test-cpp` | Run all **19 C++20 GoogleTests** |
+| `pixi run cli <cmd>` | Run native C++20 headless CLI (`schema`, `analyze`, `compare-arms`, etc.) |
+| `pixi run build-ros` | Compile `magicreach_interfaces` and `magicreach_ros` with `colcon` |
+| `pixi run test-ros` | Run all **3 ROS 2 Lyrical tests** |
+| `pixi run router` | Start stock `rmw_zenohd` (TCP 7491 + WS 7492) |
+| `pixi run ros-node` | Launch `magicreach_ros` node + `robot_state_publisher` |
+| `pixi run -e desktop ros-rviz` | Launch `magicreach_ros` with RViz2 |
 | `pixi run web-install` | Install Node.js frontend dependencies |
-| `pixi run build-ros` | Compile `magicreach_ros` with `colcon build --symlink-install` |
-| `pixi run ros-brief` | Run one-shot ROS 2 analysis node and print the Decision Brief |
-| `pixi run ros-node` | Launch `magicreach_workspace_node` + `robot_state_publisher` |
-| `pixi run -e desktop ros-rviz` | Launch ROS 2 nodes + preconfigured RViz2 viewport |
-| `pixi run web-dev` | Run the 3D Next.js Web Studio at `http://localhost:3000` |
-| `pixi run dev` | Run BOTH ROS 2 nodes and the 3D Web Studio together |
-| `pixi run test` | Run BOTH Vitest (`npm test`) and ROS 2 `pytest` suites |
-| `pixi run brief` | Run quick CLI Decision Brief demo |
+| `pixi run web-build` | Type-check, lint & build production Next.js bundle |
+| `pixi run dev` | Run router + ROS 2 node + Web Studio together |
+| `pixi run test` | Run C++20, ROS 2, and Web test suites together |

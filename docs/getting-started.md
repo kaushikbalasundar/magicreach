@@ -1,111 +1,112 @@
 # Getting Started with MagicReach
 
-This guide walks you from a fresh checkout to your first 3D workspace analysis, mount optimization, and exported kinematic report in under 5 minutes.
+This guide takes you from a fresh checkout to your first 3D workspace solve, arbitrarily oriented `SO(3)` inscribed shape extraction, Solution Replay, and shareable spec export.
 
 ---
 
 ## 1. Install & Launch with Pixi
 
-MagicReach is managed end-to-end by **[Pixi](https://pixi.sh)**, which automatically provisions ROS 2 Lyrical (via RoboStack), Node.js 22, Python 3.14, and `colcon` on Linux, macOS, and Windows—no manual system setup or Docker needed.
+MagicReach is managed end-to-end by **[Pixi](https://pixi.sh)**, which provisions **ROS 2 Lyrical** (via RoboStack), **Pinocchio 4.1**, **TRAC-IK 2.2**, **Coal 3.0**, CMake/Ninja, and Node.js 22 natively—no Docker required.
 
 ```bash
 git clone git@github.com:kaushikbalasundar/magicreach.git
 cd magicreach
 
-pixi install             # Installs ROS 2 Lyrical + Node.js 22 + Python 3.14 + colcon
-pixi run web-install     # Installs 3D web studio packages
-pixi run build-ros       # Compiles the ROS 2 magicreach_ros package
-pixi run web-dev         # Opens the 3D Studio at http://localhost:3000
+pixi install             # Provisions ROS 2 Lyrical + C++20 robotics libraries + Node.js 22
+pixi run web-install     # Installs Next.js 15 + upstream zenoh-ros-web
+pixi run build-cpp       # Builds C++20 libmagicreach_core, magicreach_cli & tests
+pixi run build-ros       # Compiles magicreach_interfaces & magicreach_ros with colcon
+pixi run dev             # Starts rmw_zenohd + magicreach_ros + 3D Web Studio
 ```
 
-*(Want both the ROS 2 node and the 3D Studio running together? Use `pixi run dev`.)*
-
-Open **[http://localhost:3000](http://localhost:3000)** in your browser. No API keys or accounts are needed—MagicReach ships with a built-in robotics NLP engine and local browser Web Worker kinematics solver.
+Open **`http://localhost:3005`** (or `http://localhost:3000` when running `pixi run web-dev` directly). Wait for the green **`ROS 2 · Zenoh`** status badge in the top bar.
 
 ---
 
-## 2. Visual Tour of the 3D Studio
+## 2. Visual Tour of the 3-Step Studio
 
-MagicReach is organized into **three visual zones** so you can go from a plain-English task to a verified robot mount in under a minute:
+MagicReach organizes cell evaluation into three progressive stages:
 
 ```mermaid
 flowchart TB
-    TOP["① Top Command Bar — Active Arm • Live Verdict Badge • Envision (+XX%) • Kinematic Report • .URDF • AI Settings"]
-    subgraph MAIN["Interactive Studio"]
+    TOP["① Command Bar — Active Arm • Feasible / Max Reach • Share • Copy MD • Report • .URDF"]
+    subgraph MAIN["Interactive 3D Studio (zenoh-ros-web)"]
       direction LR
-      LEFT["② Left Control Studio<br/>• Task AI (NL Chat + Clarifying Chips)<br/>• Arms & URDF (12 Arms + .URDF/.ZIP)<br/>• Envision (Mounts + 3D Ghost Overlay)"]
-      VIEW["③ Live 3D WebGL Viewport<br/>• 5 Heatmap/Voxel Modes<br/>• Click-to-IK + 3D Ellipsoid<br/>• XY/XZ/YZ Cross-Section Slicer"]
+      LEFT["② 3-Step Workflow Inspector<br/>1. Arm & SE(3) Motion<br/>2. Scene & Mount<br/>3. Solve, Shapes, Replay & Optimize"]
+      VIEW["③ Live 3D WebGL Viewport<br/>Envelope + Max Reach • Optional Samples<br/>IK Probe • Singularities • Slice • PNG"]
     end
     TOP --> MAIN
 ```
 
+### Step 1 — Arm & SE(3) Motion
+
+Select any of the **12 built-in robot arms** (or drop a custom `.urdf` / `.zip` bundle), then set your task's tool orientation constraints:
+- **Approach Axis (`ẑ_TCP`):** Choose `Any`, `-Z`, `+Z`, `+X`, `-X`, `+Y`, `-Y`, or `Custom` (azimuth/elevation) plus a cone half-angle slider (`±5°..±80°`).
+- **Continuous Tool-Z Spin (`Δθz`):** Enforce uninterrupted axial rotation about `tool0 +Z` (`Off`, `±90°`, `±180°`, `±360°`, or custom).
+- **End-Effector Tool:** Set payload mass (auto-checked against manufacturer rated max payload) and axial tool length.
+- **TCP Speed Limits & Branch Continuity:** Independently enforce guaranteed isotropic linear/angular TCP speeds and `1-Branch` continuity (prevents elbow/wrist/redundant-joint flips between adjacent points).
+
+![MagicReach Step 1 with Universal Robots UR5e, amber approach cone, and cyan Tool-Z spin gizmo](./assets/01-studio-overview.png)
+
+### Step 2 — Scene & Mount
+
+Configure the physical workcell before solving:
+- **Target Grid (Optional):** Leave `OFF` to discover the full feasible workspace, or toggle `ON` to evaluate a `3D Box`, `2D Surface`, or `Cylinder` with custom position and Roll/Pitch/Yaw.
+- **Scene Obstacles:** Add `Workbench`, `Rear Wall`, `Side Guard`, or `Overhead Hood` boxes and drag them directly in 3D via ROS 2 `InteractiveMarkers`.
+- **Robot Base Mount:** Switch between `Table`, `Pedestal`, `Ceiling`, `Wall`, and `Tilted` (35°), or fine-tune `Base X / Y / Z`.
+
+![MagicReach Step 2 showing draggable Workbench Surface InteractiveMarker and Robot Base Mount presets](./assets/02-scene-and-obstacles.png)
+
+### Step 3 — Solve Workspace, Inscribed `SO(3)` Shapes & Replay
+
+Click **3 Workspace** to run the multi-threaded C++20 3D Task-Space IK Capability Map (with live progress bar):
+- **Sampling Granularity:** Choose `Coarse` (~500 pts), `Standard` (~1,400 pts), `Fine` (~3,000 pts), or `Ultra` (~5,000 pts).
+- **Removable Active Constraint Chips (`×`):** Click `×` on any active chip (`-Z ±35°`, `Rz ±90°`, `2.0 kg`, `1-Branch`, obstacles) to relax it and watch the workspace expand live without switching tabs.
+- **Reliability Threshold (`ρ(p)`):** Slide from `0%` (outer rim) to `100%` (guaranteed interior core); the sparkline shows volume vs. reliability.
+- **Max Reach vs. Feasible Envelope:** Toggle the amber-gold **Max Reach** outer surface independently, or enable **`Samples`** to view the raw colored `PointCloud2`.
+
+![MagicReach Step 3 showing solved Feasible Iso-Surface, amber-gold Max Reach surface, Sampling Granularity, and removable chips](./assets/03-solved-iso-and-max-reach.png)
+
+#### Arbitrary `SO(3)` Inscribed Shapes & Live Solution Replay
+
+Select `Sphere`, `Ellips.`, `Cyl.`, or `Cuboid` to extract the **largest volume shape in any 3D orientation (`SO(3)`)** that fits strictly inside the feasible iso-surface:
+
+| Rotated `SO(3)` Inscribed Cuboid | Rotated `SO(3)` Inscribed Cylinder + Live Replay | Rotated `SO(3)` Inscribed Ellipsoid |
+| :---: | :---: | :---: |
+| ![Tilted SO(3) Inscribed Cuboid inside UR5e feasible envelope](./assets/04-so3-inscribed-cuboid.png) | ![Tilted SO(3) Inscribed Cylinder with live UR5e Solution Replay inside it](./assets/04-so3-inscribed-cylinder.png) | ![Tilted SO(3) Inscribed Ellipsoid inside UR5e feasible envelope](./assets/04-so3-inscribed-ellipsoid.png) |
+| *345.9 L (43 × 88 × 92 cm) rotated cleanly inside the dome.* | *370.8 L (Ø 112 × 37 cm) with arm replaying poses strictly inside.* | *240.3 L (78 × 77 × 77 cm) aligned to principal axes.* |
+
+Click **Replay Robot Solutions** to animate the real arm visiting collision-free sampled poses inside the active green volume.
+
+#### Cross-Section Slice & 6-DOF SVD Singularities
+
+Use the bottom-left **Slice** bar (`3D`, `XY`, `XZ`, `YZ`) to cut through the workspace and inspect interior dead zones and crimson 6-DOF SVD singularity markers:
+
+![MagicReach XZ cross-section slice cutaway revealing interior workspace and SVD singularities](./assets/05-slice-and-singularities.png)
+
 ---
 
-### ① Studio Overview & Natural-Language Task AI
+## 3. Sharing, Snapshots & Keyboard Shortcuts
 
-Describe your worktray, payload, approach direction, or surrounding walls in plain English. MagicReach highlights the extracted constraints as green badges, resizes the cyan 3D target volume immediately, and shows live reachability probes inside the box.
+- **`Share` (Top Header):** Copies a permalink URL encoding the exact arm, mount, constraints, granularity, and shape (add `&solve=1` to auto-solve on open).
+- **`Copy MD` (Top Header):** Copies a GitHub/Notion/Slack-ready Markdown workspace brief table with all volumes, constraints, and permalink.
+- **`PNG` (Top-Right Viewport):** Exports a crisp CAD spec-card PNG snapshot with robot specs, volumes, and constraints stamped at the bottom-left.
+- **Camera Presets:** `Iso`, `Top`, `Front`, `Side` buttons in the bottom-left bar.
 
-![MagicReach 3D Studio Overview with UR5e, Task AI, and Useful Workspace Cloud](./assets/01-studio-overview.png)
-
-| What You're Seeing | How to Use It |
+| Key | Action |
 | --- | --- |
-| **Top Header Bar** | Shows your loaded robot (`UR5e • 6-DOF • 850mm • 5kg`), live verdict badge, and a purple **`Envision Configs +73%`** badge whenever MagicReach spots a better mount. |
-| **Left Panel — Task AI** | Chat in everyday English or open **Active Task Constraints** at the bottom to tweak distance, size, tilt cone, payload, and obstacles with sliders. |
-| **3D Scene — Cyan Target Box** | Colored IK probe spheres show which exact spots pass (**green**), fail orientation/dexterity (**amber**), or fall out of reach (**red**), with a yellow arrow indicating your desired tool approach. |
-| **3D Manipulability Ellipsoid** | The wireframe egg at the gripper tip visualizes dexterity in real time — notice the flat red disc above when the arm stands near its overhead shoulder singularity! |
+| `1` / `2` / `3` | Switch to Step 1, Step 2, or Step 3 (Solve) |
+| `Space` | Start / Stop Solution Replay (Step 3) |
+| `R` / `T` / `F` / `V` | Camera: Isometric / Top / Front / Side |
+| `M` | Toggle amber-gold Max Reach surface |
+| `S` | Save CAD Spec-Card PNG snapshot |
+| `?` | Toggle Keyboard Shortcuts overlay |
+| `Esc` | Close open overlays |
 
 ---
 
-### ② 12-Arm Catalog, Custom URDF/ZIP Upload & Cross-Section Slicer
+## 4. Troubleshooting & Next Steps
 
-Switch between **12 built-in Industrial, Medical (KUKA LBR Med), and Hobbyist/Embodied-AI arms** (like the **Seeed reBot Arm B601** and **LeRobot SO-101**) or drop in your own `.urdf` / `.zip` bundle. Toggle **Dexterity**, **Torque**, or **Voxels**, and slice through the interior of the workspace with the **Cross-Section Slicer**.
-
-![MagicReach Arms & URDF Catalog with Seeed reBot Arm B601, Dexterity Heatmap, and XZ Cross-Section Slicer](./assets/02-arms-and-dexterity.png)
-
-| Visual Tool | What It Reveals |
-| --- | --- |
-| **Upload `.URDF` or `.ZIP`** | Drop any URDF file (rendered cleanly with procedural links) or `.zip` bundle with `.stl`/`.obj`/`.dae` meshes. |
-| **5 Viewport Modes (Top-Left)** | Switch instantaneously between `Useful`, `Dexterity` (Yoshikawa heatmap), `Torque` (motor load safety), `Voxels` (3D shell in Liters), and `Target Grid`. |
-| **Cross-Section Slicer (Bottom-Left)** | Click `XY`, `XZ`, or `YZ` and drag the plane slider (`Y=0.15m`) to inspect interior dead zones and high-dexterity sweet spots like an MRI scan. |
-| **Click-to-IK + Ellipsoid (Top-Right)** | Click any point in 3D to pose the arm live — here the reBot B601 shows a balanced **green** manipulability ellipsoid right above the worktray. |
-
----
-
-### ③ Envision Configurations & 3D Ghost Comparison
-
-When your default tabletop placement leaves dead zones, open **Envision** to see ranked mountings (*Optimized Tabletop*, *Elevated Pedestal*, *35° Forward-Tilted Pedestal*, *Overhead Ceiling Inverted*, *Rear Wall*, *45° Angled Wrist TCP*) plus alternative arms from the catalog.
-
-![MagicReach Envision Tab ranking mount upgrades with +28% coverage gain](./assets/03-envision-configs.png)
-
-- **Scan the gain badges:** Immediately spot upgrades like **`#1 35° Forward-Tilted Pedestal — 92.6% (+28%)`** or **`#2 Rear Wall Horizontal Mount — 92.6% (+28%)`** alongside Dexterity, Torque %, and composite Score.
-- **Click `Ghost`:** Pins a glowing translucent purple 3D ghost of that candidate mount directly in the viewport so you can compare physical clearance visually before committing.
-- **Click `Apply`:** Adopts the mount (or alternative arm) in one click and re-runs the full workspace analysis.
-
----
-
-### ④ Interactive Kinematic Report & Decision Brief
-
-Click **Kinematic Report** in the top header bar to open the slide-over engineering report — giving you an instant Go/No-Go verdict, root-cause diagnosis, one-click fix, and standalone **HTML**, **Markdown**, or **JSON** exports.
-
-![MagicReach Interactive Kinematic Analysis Report showing the Decision Brief](./assets/04-kinematic-report-30s.png)
-
-## 3. How to Read the Decision Brief
-
-Right at the top of the report drawer (and via `pixi run cli ... --brief`):
-
-1. **Decision Badge (`GO` / `CONDITIONAL` / `NO-GO`):**
-   - **`GO` (≥ 88% useful coverage):** Your current arm and mount cleanly cover the task—you are ready for motion planning or physical build.
-   - **`CONDITIONAL` (65%–87%):** Mostly works, and a small mount tweak (pedestal riser, tilted base, or angled tool bracket) will usually push it to 95–100%.
-   - **`NO-GO` (< 65%):** Don't build this layout yet—read the `Why` and `Next Step` lines first.
-2. **Why:** Explains in one sentence *which* constraint blocked the failing points (out of reach, approach angle too strict, obstacle collision, torque overload, or near-singularity).
-3. **Next Step (with one-click `Apply Top Fix`):** Tells you the single best mount or arm change and the exact coverage gain (for example, `+25.9%`).
-4. **4-Glance Health Strip:** Four `PASS` / `WARN` / `FAIL` tiles covering **Task Coverage**, **Dexterity**, **Torque Safety**, and **Obstacle Clearance**.
-
----
-
-## 4. Common Troubleshooting
-
-- **My custom `.urdf` shows simple cylinders instead of detailed CAD meshes:** Single `.urdf` uploads don't contain binary mesh files, so MagicReach automatically renders clean procedural link geometry while keeping kinematics 100% accurate. To render your real CAD meshes, zip your `.urdf` together with its `.stl`/`.obj`/`.dae` files and upload the `.zip`.
-- **The AI Assistant says "Built-in AI" instead of Gemini / OpenAI / Claude:** MagicReach defaults to its zero-key built-in robotics NLP engine until you add an API key in `.env.local` (copied from `.env.example`) or paste a session key in the **Settings** modal.
-- **Want a plain-English refresher on Jacobians, singularities, manipulability ellipsoids, and torque?** Read **[Robotics Reach & Manipulability Fundamentals](./robotics-fundamentals.md)**.
-- **Where should I go next?** Jump right into **[Tutorial 1: Setting Up a Seeed reBot Arm B601 for Desktop Pick-and-Place](./tutorials/01-desktop-pick-and-place-rebot.md)** for a complete hands-on walkthrough!
+- **Header says ROS 2 router offline:** Make sure `pixi run router` and `pixi run ros-node` are running (or launch all three together with `pixi run dev`).
+- **Payload overload (`0 L` feasible):** If requested payload exceeds the arm's datasheet rating (e.g., `1.5 kg` on `widowx-250-6dof`), MagicReach accurately reports `0 L` with a red overload warning—drop the payload or pick a higher-rated arm.
+- **Next:** Follow **[Tutorial 1: Desktop Pick-and-Place with Seeed reBot Arm B601](./tutorials/01-desktop-pick-and-place-rebot.md)** or automate analysis with **[Headless CLI & AI Agent Guide](./cli-and-agents.md)**.

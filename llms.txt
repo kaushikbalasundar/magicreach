@@ -1,0 +1,25 @@
+# MagicReach
+
+Deterministic C++20 robotic workspace analyzer (Pinocchio 4.1 + TRAC-IK 2.2 + Coal 3.0) with a native ROS 2 Lyrical node (rmw_zenoh_cpp) and zenoh-ros-web 3D studio. Answers whether a robot arm + mount + tool can feasibly perform a task, computes the largest arbitrarily oriented SO(3) Sphere/Ellipsoid/Cylinder/Cuboid strictly inside the feasible iso-surface, and exposes agent-ready JSON CLI and ROS 2 interfaces.
+
+## Start Here (Agents & LLMs)
+- [AGENTS.md](./AGENTS.md): Complete AI agent playbook (when to use/not use, CLI commands, JSON schema, decision tree, ROS 2 services/topics, shareable permalink URLs).
+- Self-describing runtime manifest: `pixi run cli schema`
+
+## Key Capabilities
+- 12 built-in URDF arms (UR5e, UR10e, Franka Panda, ABB IRB 120, FANUC LR Mate 200iD, KUKA LBR Med 7/14, Seeed reBot B601, LeRobot SO-101, WidowX 250 6DOF, uFactory xArm 6, OpenManipulator-X) + custom `.urdf` / `.zip` uploads.
+- Multi-threaded 3D Task-Space IK Capability Map + 6-connected Single-Branch BFS continuous solver.
+- Enforced rated payload, Pinocchio static gravity torque, Coal self/obstacle collision, isotropic TCP linear/angular velocity polytope, 6-DOF SVD singularities, continuous Tool-Z spin (`Rz`).
+- Arbitrarily oriented SO(3) maximum-volume inscribed Sphere, Ellipsoid, Cylinder, and Cuboid with 2-stage rotational polish and strict replay containment.
+- Shareable permalinks (`?arm=...&pts=...&solve=1`), 1-click Markdown spec copy, and CAD PNG snapshot export.
+
+## Core Documentation
+- [README.md](./README.md): Overview, demo video, quick start, and documentation hub.
+- [docs/getting-started.md](./docs/getting-started.md): Pixi setup and visual guided tour of the 3-step studio.
+- [docs/robotics-fundamentals.md](./docs/robotics-fundamentals.md): Plain-English guide to DOF, workspace, FK/IK, Jacobians, singularities, and torque.
+- [docs/architecture.md](./docs/architecture.md): Hexagonal C++20 + ROS 2 Lyrical + zenoh-ros-web architecture and coordinate frames.
+- [docs/cli-and-agents.md](./docs/cli-and-agents.md): Full CLI command reference, JSON schemas, and CI/CD gating examples.
+- [docs/pixi-and-ros2.md](./docs/pixi-and-ros2.md): ROS 2 Lyrical topics, services, launch files, and RViz2 integration.
+- [docs/kinematics-math.md](./docs/kinematics-math.md): Formal kinematics, SO(3) inscribed volume, Jacobian, torque, and velocity polytope math.
+- [docs/robot-catalog-and-urdf.md](./docs/robot-catalog-and-urdf.md): 12-arm specification table and custom URDF/ZIP guide.
+- [docs/tutorials/README.md](./docs/tutorials/README.md): Three worked hands-on tutorials (Seeed reBot, KUKA LBR Med 7, Custom URDF & AI Agents).

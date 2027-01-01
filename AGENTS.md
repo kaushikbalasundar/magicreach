@@ -1,139 +1,168 @@
-# AGENTS.md — Kinematic Reach Analysis & Robot Decision Playbook for MagicReach
+# AGENTS.md — AI Agent Playbook for MagicReach
 
-This repository (**MagicReach**) provides both an interactive 3D web studio and a **headless, deterministic kinematic analysis CLI** designed so AI agents can evaluate robotic arms, validate URDFs, check pose feasibility, and decide optimal mounting/arm configurations before generating motion plans or hardware layouts.
-
----
-
-## 1. Coordinate & Unit Conventions
-
-Always follow standard ROS / URDF conventions when calling MagicReach:
-- **World Frame**: Right-handed **Z-up** (`+X` forward toward workspace, `+Y` left, `+Z` up).
-- **Length**: Meters (`m`).
-- **Angles**: Radians (`rad`) for URDF/joint/RPY fields; degrees (`deg`) where explicitly suffixed (`maxTiltDeg`, `lowerDeg`).
-- **Mass / Torque**: Kilograms (`kg`) and Newton-meters (`N·m`).
-- **Tool Axis**: End-effector pointing axis is the local **`+Z`** axis of `tool0` after applying `mount.tcpOffset` and `mount.tcpRpy`.
+**MagicReach** is a deterministic C++20 kinematic workspace analyzer (Pinocchio 4.1 + TRAC-IK 2.2 + Coal 3.0) with a native ROS 2 Lyrical node (`rmw_zenoh_cpp`) and a `zenoh-ros-web` 3D studio. This guide gives autonomous coding and robotics agents everything needed to evaluate arms, mounts, custom URDFs, and single poses programmatically.
 
 ---
 
-## 2. Headless CLI Commands for Agents
+## 1. What to Use MagicReach For (and When Not To)
 
-Run commands directly via `pixi run cli <command> [flags]`. Every command outputs **strict JSON** to `stdout`.
+**Use MagicReach for:**
+- **Workcell feasibility gating** before trajectory planning or physical fabrication (`GO` / `CONDITIONAL` / `NO-GO`).
+- **Arm & mount selection:** Comparing all 12 built-in arms and 5 mount archetypes (tabletop, pedestal, ceiling inverted, rear wall, 35° tilted).
+- **Sizing guaranteed usable volume:** Computing the continuous iso-reachability surface (`ρ(p) >= threshold`) and the largest **arbitrarily oriented `SO(3)`** Sphere, Ellipsoid, Cylinder, or Cuboid that fits strictly inside it.
+- **Physics & safety checks:** Enforcing manufacturer rated max payload, Pinocchio static gravity torques, Coal self- and obstacle-collision checks, 6-DOF SVD singularities, isotropic linear/angular TCP speeds, continuous Tool-Z axial spin (`Rz`), and continuous `1-Branch` joint continuity.
+- **Custom URDF validation & export:** Validating user-supplied `.urdf` files or exporting built-in URDFs for MoveIt 2, Gazebo, or Isaac Sim.
+- **Human handoff:** Returning a 1-click **shareable permalink URL** (`?arm=...&pts=...&solve=1`) that opens and auto-solves the exact configuration in the 3D Web Studio.
 
-### A. Discover Available Prebuilt Arms
+**Do NOT use MagicReach for:**
+- Time-optimal dynamic trajectory generation, obstacle-avoiding motion planning, or real-time MPC/servo control. Use MoveIt 2, Pinocchio OCP, or your robot controller *after* gating feasibility with MagicReach.
+
+---
+
+## 2. Self-Discovery Command (Call This First)
+
+Always run the self-describing manifest when entering an unfamiliar environment:
+
+```bash
+pixi run cli schema
+```
+
+Outputs a single strict JSON object containing `useWhen`, `notFor`, `conventions`, `decisionThresholds`, `cliCommands`, `cliFlags`, `ros2Interfaces`, and `webPermalink` parameters.
+
+---
+
+## 3. Coordinate & Unit Conventions
+
+- **World Frame:** Right-handed ROS **Z-up** (`+X` forward, `+Y` left, `+Z` up).
+- **Length / Volume:** Meters (`m`) and Liters (`L`).
+- **Angles:** Radians (`rad`) in URDF, joint states, and RPY fields; degrees (`deg`) where explicitly suffixed (`maxTiltDeg`, `achievableToolZSpinDeg`, `maxAngularSpeedDegS`).
+- **Mass / Torque:** Kilograms (`kg`) and Newton-meters (`N·m`).
+- **Tool Approach Axis:** Local `+Z` of `tool0` after applying `mount.tcpOffset` and `mount.tcpRpy`.
+- **Stdout vs. Stderr:** Note that `kdl_parser` may emit `[WARN]` lines if a URDF root link carries inertia; when parsing JSON in scripts, slice from the first `{` character (`s[s.find("{"):]`).
+
+---
+
+## 4. Headless CLI Commands (`pixi run cli`)
+
+Always invoke via `pixi run cli` so Pixi activates `AMENT_PREFIX_PATH` and `MAGICREACH_ROOT`.
+
+### A. List Built-In Arms (12)
 ```bash
 pixi run cli list-arms
 ```
-Returns all 12 curated arms across three categories:
-- **Industrial**: `ur5e`, `ur10e`, `franka-panda`, `abb-irb120`, `fanuc-lrmate-200id`
-- **Medical / Certified 7-DOF**: `kuka-lbr-med-7`, `kuka-lbr-med-14`
-- **Hobbyist / Embodied AI**: `seeed-rebot-b601`, `lerobot-so101`, `widowx-250-6dof`, `ufactory-xarm6`, `openmanipulator-x`
+- **Industrial (5):** `ur5e`, `ur10e`, `franka-panda`, `abb-irb120`, `fanuc-lrmate-200id`
+- **Medical / Certified 7-DOF (2):** `kuka-lbr-med-7`, `kuka-lbr-med-14`
+- **Hobbyist & Embodied AI (5):** `seeed-rebot-b601`, `lerobot-so101`, `widowx-250-6dof`, `ufactory-xarm6`, `openmanipulator-x`
 
-### B. Validate a Custom URDF or ZIP Bundle
+### B. Validate a Custom URDF
 ```bash
 pixi run cli validate-urdf --urdf ./path/to/robot.urdf
-pixi run cli validate-urdf --urdf ./path/to/robot_with_meshes.zip
 ```
-Use this first whenever a user supplies an unknown URDF to inspect DOF, joint limits, effort ratings, and estimated reach.
+Returns `valid`, `dof`, `maxReachM`, `baseLink`, `tipLink`, `homeCollisionFree`, and per-joint `lowerRad`, `upperRad`, `effortNm`, `velocityRadS`.
 
-### C. Analyze Useful Workspace for a Task
+### C. Analyze Useful Workspace & `SO(3)` Inscribed Shapes
 ```bash
+# Freeform workspace (no target zone): concise Decision Brief
+pixi run cli analyze --arm ur5e --approach top-down --payload 2.0 --brief
+
+# Full JSON including arbitrary SO(3) Sphere/Ellipsoid/Cylinder/Cuboid with `axes`
 pixi run cli analyze \
-  --arm seeed-rebot-b601 \
-  --center 0.35,0,0.12 \
-  --size 0.35,0.30,0.14 \
+  --arm ur5e \
+  --mount tilted \
   --approach top-down \
-  --max-tilt 30 \
-  --payload 0.8
+  --max-tilt 35 \
+  --tool-rz 90 \
+  --payload 2.0 \
+  --threshold 80 \
+  --shape cuboid \
+  --samples 3000
 ```
-Or pass full JSON specifications for obstacles, custom approach vectors, and mounting:
-```bash
-pixi run cli analyze --arm kuka-lbr-med-7 --task ./task.json --mount ./mount.json
-```
+- **Granularity `--samples`:** `500` (Coarse), `1400` (Standard, default), `3000` (Fine), `5000` (Ultra).
+- **Optional Target Zone:** Pass `--center x,y,z --size sx,sy,sz` (or `--target-shape box|surface|cylinder`) to compute `targetCoveragePct`. When omitted (`target-shape=none`), `verdict` and `brief` evaluate freeform usable volume directly.
+- **Full JSON configs:** Use `--task ./task.json` and `--mount-file ./mount.json`.
+- **Single-Branch & Speed Limits:** Add `--single-branch --linear-speed 0.25 --angular-speed 60`.
 
-### D. Envision Optimal Configurations (Mounting, TCP & Arm Comparison)
+### D. Check a Single 3D Target Pose
 ```bash
-pixi run cli optimize-config --arm ur5e --task ./task.json
+pixi run cli check-pose --arm kuka-lbr-med-7 --target 0.45,0,0.35 --approach top-down --payload 2.0
 ```
-Evaluates tabletop-optimized, elevated pedestal, overhead/ceiling inverted, 35° forward-tilted pedestal, rear wall mount, and angled 45° wrist/TCP bracket — plus benchmarks alternative arms from the catalog.
+Returns `reachable`, `positionErrorM`, `orientationErrorDeg`, `collisionFree`, `yoshikawaManipulability`, `isotropy`, `maxTorqueUtilizationPct`, `maxLinearSpeedMs`, `maxAngularSpeedDegS`, `achievableToolZSpinDeg`, `jointAnglesRad`, and `torquesNm`.
 
-### E. Compare All Arms for a Task
+### E. Compare All Arms Against a Task
 ```bash
-pixi run cli compare-arms --category all --center 0.45,0,0.20 --size 0.5,0.4,0.2 --payload 3.5 --approach top-down
+pixi run cli compare-arms --approach top-down --payload 2.0 --samples 600
+pixi run cli compare-arms --category medical --approach top-down --payload 5.0
 ```
+Returns arms ranked by `targetCoveragePct` (when target zone set) or `feasibleVolumeLiters` (when freeform).
 
-### F. Check a Single 3D Target Pose (IK + Manipulability + Torque + Collision)
+### F. Optimize Mounts & Alternative Arms
 ```bash
-pixi run cli check-pose --arm franka-panda --target 0.50,0.15,0.25 --approach top-down --payload 1.5
+pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8
+```
+Evaluates tabletop, pedestal, ceiling inverted, wall, 35° tilted pedestal, and angled TCP brackets plus cross-arm benchmarks.
+
+### G. Export Raw URDF XML
+```bash
+pixi run cli export-urdf --arm seeed-rebot-b601 > rebot.urdf
 ```
 
 ---
 
-## 3. Agent Decision Rules for Robot Selection & Workspace Strategy
+## 5. Key JSON Fields Agents Should Read
 
-When an AI agent uses MagicReach to decide **how to use a robot** for a given task, apply the following decision tree in order:
-
-1. **Always Check Coverage Verdict First (`metrics.verdict`)**
-   - `optimal` (`targetCoveragePct >= 88%`): Proceed directly to trajectory/motion planning using the chosen mount.
-   - `viable` (`65% <= targetCoveragePct < 88%`): Run `optimize-config` before accepting; a simple pedestal riser or inverted mount often lifts coverage above 95%.
-   - `marginal` (`30% <= targetCoveragePct < 65%`) or `infeasible` (`< 30%`): **Do not attempt to force motion planning with the current mount.** Inspect `metrics.bottlenecks` and execute the remediation below.
-
-2. **Diagnose Bottlenecks & Choose the Right Remediation**
-   - **Out of kinematic reach**:
-     - Keep target centroid near **50–65% of `maxReachM`** (the dexterity sweet spot). Never place critical task points beyond 88% of `maxReachM` (wrist/elbow singularity boundary).
-     - If the target zone spans > 75% of `maxReachM`, switch to a longer-reach arm via `compare-arms`.
-   - **Approach orientation failures (e.g., top-down pick failing on 4-DOF or 5-DOF hobbyist arms)**:
-     - Prefer **overhead / ceiling inverted mounting** (`baseRpy: [3.1416, 0, 0]`) for top-down tray/bin picking.
-     - Or add an **angled TCP bracket** (`tcpRpy: [0, 0.785, 0]`) to align the tool axis without exhausting wrist pitch limits.
-     - If 6-DOF arbitrary orientation is required across the full volume, avoid 4-DOF (`openmanipulator-x`) and 5-DOF (`lerobot-so101`) arms; upgrade to 6-DOF (`seeed-rebot-b601`, `ur5e`) or 7-DOF (`franka-panda`, `kuka-lbr-med-7`).
-   - **Obstacle collisions (table, walls, bin rims)**:
-     - Elevate the robot on a **pedestal** (`basePosition[2] += 0.16..0.40 m`) to clear tabletop fixtures.
-     - For cluttered shelves or vertical planes, test **rear wall mounting** (`baseRpy: [0, 1.5708, 0]`).
-     - For tight cluttered environments requiring elbow re-configuration, prefer **7-DOF redundant arms** (`franka-panda`, `kuka-lbr-med-7`, `kuka-lbr-med-14`).
-   - **Static torque violations (`maxTorqueUtilizationPct > 85%`)**:
-     - Move the base closer horizontally to shorten the gravity lever arm (`r = ||p_tcp - p_shoulder||`).
-     - Never deploy a configuration with `maxTorqueUtilizationPct > 100%` (static overload) or `> 85%` if dynamic accelerations are expected.
-   - **Low manipulability / near-singularity (`isotropy < 0.15` or `meanManipulabilityNorm < 0.15`)**:
-     - Avoid placing targets directly along the base `Z` axis (overhead shoulder singularity) or at full elbow extension.
-     - Use a **35° tilted pedestal** to rotate the singular cone completely away from the task zone.
-
-3. **Category Selection Heuristics**
-   - **Medical / Surgical / Human-Adjacent Clinical Tasks**: Prefer `kuka-lbr-med-7` (≤7 kg) or `kuka-lbr-med-14` (≤14 kg) for 7-DOF redundancy and certified torque-sensing safety.
-   - **Embodied AI / Imitation Learning / Low-Cost Desktop**: Start with `seeed-rebot-b601` (6-DOF, 2 kg, 620 mm) or `lerobot-so101` (5-DOF, 0.5 kg, 390 mm) or `widowx-250-6dof` (ALOHA tasks).
-   - **Industrial Automation / High Payload / Sub-0.1mm Precision**: Use `abb-irb120` (compact high speed), `fanuc-lrmate-200id` (7 kg), `ur5e` (5 kg cobot), or `ur10e` (12.5 kg, 1300 mm).
+Inside `analyze` JSON output:
+- `brief.decision`: `"GO"` | `"CONDITIONAL"` | `"NO-GO"`
+- `brief.headline`, `brief.diagnosis`, `brief.topAction`
+- `metrics.verdict`: `"optimal"` | `"viable"` | `"marginal"` | `"infeasible"`
+- `metrics.usefulVolumeLiters`, `metrics.totalReachableVolumeLiters`
+- `metrics.targetCoveragePct` (when a target zone is specified)
+- `metrics.meanIsotropy`, `metrics.maxTorqueUtilizationPct`, `metrics.meanMaxLinearSpeedMs`, `metrics.meanMaxAngularSpeedDegS`
+- `metrics.bottlenecks`: Human-readable list of active constraints limiting volume or coverage.
+- `solvedVolume.shapes.<shape>`: `{ center, volumeLiters, dimensionsLabel, radius, height, radii, size, axes }`
+  - `axes` is a right-handed 3×3 orthonormal basis `[col0, col1, col2]` describing the **arbitrary `SO(3)` orientation** of the inscribed `cuboid`, `cylinder` (`axes[2]` is the cylinder axis), or `ellipsoid`.
 
 ---
 
-## 4. Programmatic TypeScript API (For Code Integration)
+## 6. Agent Decision Playbook
 
-Agents modifying or extending this repo can import the engine directly without spawning a subprocess:
+1. **Gate on `brief.decision` / `metrics.verdict` first:**
+   - `optimal` / `GO`: Proceed to motion planning or present the shareable browser link.
+   - `viable` / `CONDITIONAL`: Run `optimize-config` before locking the layout; a pedestal or tilted mount often recovers 15–35% coverage.
+   - `marginal` or `infeasible` / `NO-GO`: **Stop.** Do not force motion planning. Read `metrics.bottlenecks`.
+2. **Remediate the exact bottleneck:**
+   - **Payload exceeds rated limit (`0 L` feasible):** Immediately switch arms via `compare-arms --payload <kg>`.
+   - **Approach cone fails on 4-DOF/5-DOF arm:** Test `ceiling` inverted mount or upgrade to 6-DOF (`seeed-rebot-b601`, `ur5e`) or 7-DOF (`franka-panda`, `kuka-lbr-med-7`).
+   - **Obstacle collisions:** Raise base (`--mount pedestal` / `--base-pos 0,0,0.25`), try `--mount wall` or `--mount ceiling`, or switch to a 7-DOF redundant arm.
+   - **Static torque > 85%:** Move base closer horizontally (keep target centroid near 50–65% of `maxReachM`) or select a higher-payload arm.
+   - **Low isotropy (`< 0.15`):** Avoid targets directly above the shoulder or at full reach; test `--mount tilted` (35°) to rotate the singular cone out of the task volume.
+   - **Speed limit infeasible:** Check `meanMaxLinearSpeedMs` / `meanMaxAngularSpeedDegS` and compare faster industrial arms (`abb-irb120`, `fanuc-lrmate-200id`, `ur5e`).
 
-```ts
-import {
-  analyzeWorkspace,
-  envisionConfigurations,
-  solveInverseKinematics,
-  parseUrdf,
-  DEFAULT_MOUNT,
-  DEFAULT_TASK,
-} from "./src/lib/kinematics";
-import { getRobotById, getRobotCatalog } from "./src/lib/robots/catalog";
+---
+
+## 7. Live ROS 2 Lyrical Integration (`rmw_zenoh_cpp`)
+
+When driving the live node (`pixi run router` + `pixi run ros-node`):
+
+- **Services:** `/magicreach/list_robots`, `/magicreach/select_robot`, `/magicreach/analyze_workspace`, `/magicreach/solve_ik`, `/magicreach/set_joint_state`, `/magicreach/optimize_config`, `/magicreach/control_replay`, `/magicreach/set_slice`
+- **Topics:** `/robot_description` (`transient_local`), `/joint_states`, `/tf`, `/magicreach/state` (`transient_local`), `/magicreach/solve_progress`, `/magicreach/replay_status` (`transient_local`), `/magicreach/workspace_markers` (`transient_local`), `/magicreach/live_gizmos` (`transient_local`), `/magicreach/workspace_cloud` (`transient_local`), `/magicreach/replay_markers` (`transient_local`)
+
+---
+
+## 8. Shareable Browser Permalink Format (Human Review Handoff)
+
+Agents can return a pre-solved link directly to the user whenever the studio is running:
+
+```text
+http://localhost:3005/?arm=ur5e&mount=tilted&app=top-down&tilt=35&spin=90&pay=2.0&pts=3000&shape=cylinder&solve=1
 ```
 
+Supported parameters: `arm`, `mount`, `bpos` (`x,y,z`), `brpy` (`r,p,y`), `tcp` (mm), `app`, `tilt` (deg), `axis` (`x,y,z`), `spin` (deg), `pay` (kg), `v` (m/s), `w` (deg/s), `branch=1`, `thr` (0–100), `shape`, `tz`, `tzc`, `tzs`, `pts` (`500|1400|3000|5000`), `solve=1`.
+
 ---
 
-## 5. Pixi & ROS 2 Runtime Integration
+## 9. Verification Commands
 
-MagicReach ships with a **Pixi + ROS 2** package (`pixi.toml` + `magicreach_ros/`). Agents operating in a live ROS 2 graph can also interact directly over ROS 2 interfaces:
-
-- **One-shot ROS 2 Decision Brief:** `pixi run ros-brief`
-- **Topics:** subscribe to `/magicreach/brief` (`std_msgs/String`) or `/magicreach/analysis_json` (`std_msgs/String`); publish a `geometry_msgs/PoseStamped` to `/magicreach/target_pose` to solve live IK and update `/joint_states`; publish `TaskConstraintSpec` JSON to `/magicreach/task_json` to re-analyze dynamically.
-- **Service:** call `/magicreach/reanalyze` (`std_srvs/Trigger`) to re-evaluate and get the updated Decision Brief in `response.message`.
-- **URDF export for MoveIt 2 / Gazebo:** `pixi run cli export-urdf --arm <id>`
-
-## 6. Development & Verification Commands
-
-- `pixi run build-ros` — Build `magicreach_ros` with `colcon`
-- `pixi run dev` — Start ROS 2 `magicreach_ros` + 3D Web Studio at `http://localhost:3000`
-- `pixi run test` — Run both Vitest (TypeScript) and Pytest (ROS 2 bridge) test suites
-- `pixi run web-build` — Type-check and build production Next.js bundle
-- `pixi run cli help` — Print CLI reference
+- `pixi run test-cpp` — Run all 19 C++20 GoogleTests (kinematics, Coal, TRAC-IK, payload limits, velocity polytope, `SO(3)` tilted-lobe shapes, sampling granularity).
+- `pixi run test-ros` — Run all 3 ROS 2 Lyrical adapter tests.
+- `pixi run web-build` — Type-check, lint, and build the Next.js Web Studio.
+- `pixi run test` — Run C++20, ROS 2, and Web test suites together.

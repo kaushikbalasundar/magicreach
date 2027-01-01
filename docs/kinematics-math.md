@@ -1,114 +1,97 @@
-# Kinematics, Workspace & Scoring Math Reference
+# Kinematics, `SO(3)` Volume & Scoring Math Reference
+
+MagicReach computes all kinematics, collisions, dynamics, velocity polytopes, and inscribed volumes in its C++20 core (`cpp/`) using **Pinocchio 4.1**, **TRAC-IK 2.2**, and **Coal 3.0**.
+
+---
 
 ## Metric Cheat Sheet
 
-| Metric | Plain-English Meaning | Healthy Target |
+| Metric | Meaning | Healthy Target |
 | --- | --- | --- |
-| **Useful Target Coverage (%)** | % of points inside your task box passing **every** constraint (reach + approach angle + collision + torque + dexterity) | **≥ 88%** (`GO`) |
-| **Raw Reach (%)** | % of task points the TCP can physically touch if orientation/obstacles/torque were ignored | ≥ 95% |
-| **Yoshikawa Manipulability** | How freely the end-effector can move in all 3D directions (0 = locked at a singularity) | ≥ 30% normalized |
-| **Isotropy ($\sigma_{\min}/\sigma_{\max}$)** | Roundness of the 3D manipulability ellipsoid (1.0 = sphere; < 0.15 = flattened pancake near singularity) | ≥ 20% |
-| **Peak Static Torque (%)** | Highest holding torque across all joints divided by URDF rated `effort` limit | **≤ 80%** (leaves dynamic margin) |
-| **Useful Volume (Liters)** | 3D volume of the arm's reachable envelope that satisfies all active constraints | Larger = more layout flexibility |
+| **Feasible Volume (L)** | Volume of the continuous iso-surface where local task-pose feasibility meets $`\rho(\mathbf{p}) \ge \rho_{\min}`$ | Larger = greater layout margin |
+| **Max Reach Volume (L)** | Outer continuous envelope of physically reachable TCP positions | Superset of Feasible Volume |
+| **Inscribed `SO(3)` Shapes (L)** | Largest arbitrarily oriented Sphere, Ellipsoid, Cylinder, or Cuboid fitting strictly inside the iso-surface | Strictly $`\le`$ Iso-Surface |
+| **Isotropy ($`\sigma_{\min}/\sigma_{\max}`$)** | 6-DOF SVD conditioning (1.0 = isotropic; < 0.15 = near-singularity) | $`\ge 0.20`$ |
+| **Peak Static Torque (%)** | Worst joint gravity-holding torque divided by URDF rated `effort` limit | $`\le 80\%`$ |
+| **TCP Velocity ($`v_{\max}`$, $`\omega_{\max}`$)** | Guaranteed isotropic linear/angular speed achievable in every direction | Above task cycle speed |
 
 ---
 
-## 1. Forward Kinematics (URDF Chain)
+## 1. Forward Kinematics & Rated Payload Gravity Torque (Pinocchio)
 
-Each joint $i$ along the primary kinematic chain (`baseLink` $\to$ `tipLink`) applies a rigid transform in ROS Z-up:
-
-```math
-T_i(q_i) = T_{\text{origin}}(\mathbf{t}_i, \text{rpy}_i) \cdot M_{\text{joint}}(\hat{\mathbf{a}}_i, q_i)
-```
-
-- **URDF Origin Transform:** $`T_{\text{origin}} = \text{Trans}(x,y,z)\,R_z(\text{yaw})\,R_y(\text{pitch})\,R_x(\text{roll})`$.
-- **Revolute / Continuous Joint:** $`M_{\text{joint}}`$ is the Rodrigues rotation around unit axis $`\hat{\mathbf{a}}_i`$ by angle $`q_i`$ (clamped to $`[q_{\min}, q_{\max}]`$ for revolute joints).
-- **Prismatic Joint:** $`M_{\text{joint}} = \text{Trans}(q_i \hat{\mathbf{a}}_i)`$.
-- **Full TCP Pose:**
+Each joint $`q_i`$ along the URDF kinematic chain computes the world-frame TCP pose in ROS Z-up:
 
 ```math
-T_{\text{tcp}}(\mathbf{q}) = T_{\text{mount}} \cdot \left(\prod_{i=1}^{m} T_i(q_i)\right) \cdot T_{\text{tool\_offset}}
+T_{\text{tcp}}(\mathbf{q}) = T_{\text{mount}} \cdot \left(\prod_{i=1}^{m} T_{\text{origin},i} \, M_{\text{joint},i}(q_i)\right) \cdot T_{\text{tcp\_offset}}
 ```
 
-The end-effector pointing vector $`\hat{\mathbf{u}}_{\text{tool}}`$ is the third column (local $+Z$) of $`T_{\text{tcp}}`$.
+The desired tool approach vector $`\hat{\mathbf{z}}_{\text{tcp}}`$ is the third column (local $+Z$) of $`T_{\text{tcp}}`$. Using Pinocchio's RNEA static gravity model plus the external payload wrench $`\mathbf{f}_g = [0, 0, -m_{\text{payload}} g]^T`$ at the TCP:
+
+```math
+\boldsymbol{\tau}_g(\mathbf{q}) = \boldsymbol{\tau}_{\text{arm}}(\mathbf{q}) - J_v(\mathbf{q})^T \mathbf{f}_g
+```
+
+If requested payload $`m_{\text{payload}}`$ exceeds the arm's manufacturer rated max payload, or any joint exceeds its torque margin $`|\tau_{g,i}| / \tau_{\text{effort},i} > 1 / \gamma`$, the configuration is strictly rejected (`0 L` infeasible when over rated payload).
 
 ---
 
-## 2. Geometric Jacobian & 3D Manipulability Ellipsoid
+## 2. Thread-Safe IK & Approach Cones (TRAC-IK)
 
-For an $N$-DOF arm, column $i$ of the $6 \times N$ world-frame geometric Jacobian $`J = \begin{bmatrix} J_v \\ J_\omega \end{bmatrix}`$ is:
+For each voxel or query point $`\mathbf{p}^*`$, MagicReach dispatches warm-started `TRAC-IK` worker clones (combining KDL Newton-Raphson with NLopt SLSQP) constrained to the user's approach cone:
 
 ```math
-\text{Revolute: } \begin{cases} J_{v,i} = \hat{\mathbf{z}}_i \times (\mathbf{p}_{\text{tcp}} - \mathbf{p}_i) \\ J_{\omega,i} = \hat{\mathbf{z}}_i \end{cases}
-\qquad
-\text{Prismatic: } \begin{cases} J_{v,i} = \hat{\mathbf{z}}_i \\ J_{\omega,i} = \mathbf{0} \end{cases}
+\angle(\hat{\mathbf{z}}_{\text{tcp}}, \hat{\mathbf{a}}_d) = \arccos(\hat{\mathbf{z}}_{\text{tcp}} \cdot \hat{\mathbf{a}}_d) \le \theta_{\max}
 ```
 
-To visualize dexterity uniformly across 4-DOF, 5-DOF, 6-DOF, and 7-DOF arms, MagicReach forms the $3 \times 3$ symmetric positive semi-definite matrix $A = J_v J_v^T$ and computes its exact eigenvalues $\lambda_1 \ge \lambda_2 \ge \lambda_3 \ge 0$ and orthonormal eigenvectors $\mathbf{v}_1, \mathbf{v}_2, \mathbf{v}_3$ via cyclic Jacobi rotations:
-
-- **Ellipsoid Semi-Axes:** $\sigma_k = \sqrt{\lambda_k}$ oriented along $\mathbf{v}_k$ (rendered live around the TCP in `Viewport3D.tsx`).
-- **Yoshikawa Translational Manipulability:** $w = \sigma_1 \sigma_2 \sigma_3 = \sqrt{\det(J_v J_v^T)}$.
-- **Isotropy (Inverse Condition Number):** $\kappa^{-1} = \sigma_3 / \sigma_1 \in [0, 1]$.
+Continuous Tool-Z axial spin ($`R_z(\Delta\theta_z)`$) sweeps uninterrupted rotation about $`\hat{\mathbf{z}}_{\text{tcp}}`$ with position and approach axis held fixed, respecting distal joint limits and Coal collision clearance.
 
 ---
 
-## 3. Multi-Start Damped Least Squares (DLS) Inverse Kinematics
+## 3. 6-DOF SVD Singularities & Isotropic Velocity Polytope
 
-For any 3D target point $\mathbf{p}^*$, `solveInverseKinematics()` runs Levenberg-Marquardt DLS iterations with optional approach-axis alignment ($\hat{\mathbf{u}}_{\text{tool}} \to \hat{\mathbf{u}}^*$):
+From Pinocchio's $`6 \times N`$ world-frame Jacobian $`J = \begin{bmatrix} J_v \\ J_\omega \end{bmatrix}`$, MagicReach computes:
 
-1. **Position Error:** $`\mathbf{e}_p = \text{clamp}(\mathbf{p}^* - \mathbf{p}_{\text{tcp}}, 0.14\text{ m})`$.
-2. **Approach Orientation Error (when $N \ge 4$ and mode $\neq$ `any`):**
-
-```math
-\mathbf{e}_\omega = \alpha \cdot \theta \frac{\hat{\mathbf{u}}_{\text{tool}} \times \hat{\mathbf{u}}^*}{\|\hat{\mathbf{u}}_{\text{tool}} \times \hat{\mathbf{u}}^*\|}, \qquad \theta = \arccos(\hat{\mathbf{u}}_{\text{tool}} \cdot \hat{\mathbf{u}}^*)
-```
-
-3. **Damped Update with Joint-Centering Null-Space Pull:**
-
-```math
-\Delta\mathbf{q} = J^T (J J^T + \lambda^2 I)^{-1}\mathbf{e} + k_{\text{mid}}(\mathbf{q}_{\text{mid}} - \mathbf{q})
-```
-
-where $`\lambda = 0.045 + \min(0.08, 0.15\|\mathbf{e}_p\|)`$ stabilizes motion near singularities.
-4. **Multi-Start Seeding:** Evaluates up to 4 seeds (previous grid solution, azimuth-aligned home pose, elbow-up, and elbow-down) and picks the minimum-cost converged configuration.
+- **Yoshikawa Translational Manipulability:** $`w = \sqrt{\det(J_v J_v^T)} = \sigma_1 \sigma_2 \sigma_3`$
+- **6-DOF SVD Isotropy:** $`\kappa^{-1} = \sigma_{\min} / \sigma_{\max}`$ (flags shoulder, elbow, and wrist singularities uniformly across 4- to 7-DOF arms)
+- **Guaranteed Isotropic Linear & Angular Speeds:** Within URDF joint velocity limits $`|\dot{q}_i| \le \dot{q}_{\max,i}`$, evaluates the worst-case direction inside the velocity polytope $`J_W^+ \dot{\mathbf{x}}`$ so high-speed tasks cannot hide behind one lucky axis.
 
 ---
 
-## 4. Static Gravity & Payload Torque Model
+## 4. Continuous Iso-Surface (Surface Nets) & Base Cavity Carving
 
-Using link masses $m_k$ and centers of mass $\mathbf{p}_{\text{com},k}$ from URDF `<inertial>` tags plus the user's end-effector payload $m_{\text{payload}}$ at $\mathbf{p}_{\text{tcp}}$, MagicReach computes the exact static holding torque required at every joint $i$:
-
-```math
-\tau_i = -\sum_{k \ge i} \left( \hat{\mathbf{z}}_i \times (\mathbf{p}_{\text{com},k} - \mathbf{p}_i) \right) \cdot (m_k \mathbf{g})
-\quad \text{with } \mathbf{g} = [0, 0, -9.81]^T \text{ m/s}^2
-```
-
-A configuration passes the torque check when:
+Evaluated 3D capability map samples are splatted onto a uniform voxel grid (scaling from `26` to `32` cells per axis across `Standard` / `Fine` / `Ultra` granularity) with adaptive nearest-neighbor Gaussian smoothing:
 
 ```math
-\max_i \frac{|\tau_i|}{\tau_{\text{effort},i}} \le \frac{1}{\text{torqueSafetyFactor}}
+\rho(\mathbf{p}) = \frac{\sum_j w_j \, r_j}{\sum_j w_j}, \qquad f(\mathbf{p}) = \rho(\mathbf{p}) - \rho_{\min}
 ```
+
+The feasible region is the exact zero level-set $`\{ \mathbf{p} \in \mathbb{R}^3 \mid f(\mathbf{p}) \ge 0 \}`$ extracted via Surface Nets with the robot base keep-out cylinder carved cleanly. The amber-gold **Max Reach** surface uses the same field with $`\rho_{\min} = 0`$ across all reachable samples so $`V_{\text{feasible}} \le V_{\text{reach}}`$ always holds.
 
 ---
 
-## 5. Obstacle Collision Checking & Useful Volume
+## 5. Arbitrarily Oriented `SO(3)` Inscribed Shapes
 
-- **Collision Checking:** Each link segment between consecutive joint frames is sampled at $\le 5\text{ cm}$ intervals and tested against every obstacle AABB inflated by `linkRadius = 2.5 cm`. Base-link contact with `kind: "table"` is automatically exempted so tabletop-mounted arms do not self-collide with their mounting surface.
-- **Voxel Volume Estimation:** Monte Carlo samples (seeded Mulberry32 PRNG for deterministic reproducibility) are quantized onto a cubic voxel grid of pitch $h = \text{clamp}(0.08 \cdot R_{\max}, 3.5\text{ cm}, 9\text{ cm})$. Both total reachable volume and constraint-passing useful volume are reported in Liters ($V = N_{\text{voxels}} \cdot h^3 \cdot 1000$).
+To find the largest **Sphere**, **Ellipsoid**, **Cylinder**, or **Cuboid** fitting strictly inside the continuous iso-surface in **any 3D orientation**:
+
+1. **Seed Selection:** Top 8 deepest interior voxels (ranked by 3D Euclidean distance to the outer/cavity boundary) plus up to 4 farthest-point interior lobe seeds (clearance $`\ge 0.45 \, d_{\max}`$).
+2. **Candidate `SO(3)` Frames per Seed:**
+   - World identity $`I`$ (guarantees `SO(3)` volume is never smaller than axis-aligned)
+   - **Global & Local PCA frames** from `Eigen::SelfAdjointEigenSolver` of feasible voxel covariance
+   - **Radial-tangential spherical-shell frame** aligned to $`\mathbf{c} - \mathbf{p}_{\text{base}}`$
+   - **Canonical 45° diagonals** ($`R_z(45^\circ), R_y(45^\circ), R_x(45^\circ)`$)
+3. **Strict Continuous Containment & 2-Stage Polish:**
+   - Every candidate grows along its local frame axes checking all corners/edges/rim/mid-shells against trilinearly interpolated $`f(\mathbf{p}) \ge 0.005`$.
+   - The top 2 winners undergo 2-stage continuous `SO(3)` refinement ($`\pm 12^\circ`$, then $`\pm 5^\circ`$ around local axes) keeping strictly larger volume.
+   - Sphere adds local sub-voxel center nudging.
+   - Solution Replay projects every sampled waypoint into the winning shape's orthonormal frame $`R = [\mathbf{a}_0, \mathbf{a}_1, \mathbf{a}_2]`$, guaranteeing every replayed TCP pose lies strictly inside the rendered green primitive.
 
 ---
 
-## 6. Configuration Scoring & Verdict Thresholds
+## 6. Verdict Thresholds
 
-Each envisioned mount or alternative arm candidate receives a composite score in $[0, 100]$:
-
-```math
-\text{Score} = 0.68 \cdot \text{Coverage\%} + 17 \cdot \bar{w}_{\text{norm}} + 15 \cdot \bar{\kappa}^{-1} - \text{TorqueOverloadPenalty}
-```
-
-| Target Coverage % | Technical Verdict | Decision Badge | Recommended Engineering Action |
+| Target Zone Mode | Freeform Mode (No Target Grid) | `metrics.verdict` | `brief.decision` |
 | --- | --- | --- | --- |
-| **$\ge 88\%$** | `optimal` | **`GO`** | Ready for trajectory planning & deployment |
-| **$65\% - 87.9\%$** | `viable` | **`CONDITIONAL`** | Check Envision Configs — a pedestal or mount shift typically reaches >95% |
-| **$30\% - 64.9\%$** | `marginal` | **`NO-GO`** | Re-mount (overhead/wall/tilted) or adjust target/arm before motion planning |
-| **$< 30\%$** | `infeasible` | **`NO-GO`** | Hardware or layout mismatch — switch mount archetype or upgrade arm |
+| Coverage $`\ge 88\%`$ | Feasible / Max Reach $`\ge 45\%`$ | `optimal` | **`GO`** |
+| Coverage $`65\% - 87.9\%`$ | Feasible / Max Reach $`15\% - 44.9\%`$ | `viable` | **`CONDITIONAL`** |
+| Coverage $`30\% - 64.9\%`$ | Feasible / Max Reach $`< 15\%`$ | `marginal` | **`NO-GO`** |
+| Coverage $`< 30\%`$ or `0 L` | Over rated payload or `0 L` feasible | `infeasible` | **`NO-GO`** |

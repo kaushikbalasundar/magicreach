@@ -1,108 +1,137 @@
 # Headless CLI & AI Agent Integration Guide
 
-## Agent Quickstart
-
-Run two commands to decide whether a robot can do a task and find the optimal mount/arm:
-```bash
-# 1. Get an instant Go/No-Go brief + top fix
-pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8 --brief
-
-# 2. Or omit --brief to get full machine-readable JSON (includes summary30s + ranked candidates)
-pixi run cli optimize-config --arm seeed-rebot-b601 --center 0.35,0,0.14 --size 0.32,0.26,0.12 --approach top-down --payload 0.8
-```
-For full autonomous decision rules (when to switch mounts vs switch arms), see [`AGENTS.md`](../AGENTS.md).
+MagicReach ships a native C++20 headless CLI (`magicreach_cli`) backed by the exact same **Pinocchio 4.1 + TRAC-IK 2.2 + Coal 3.0** engine used by the ROS 2 Lyrical node and 3D Web Studio. For the complete autonomous decision playbook, see [`AGENTS.md`](../AGENTS.md) and [`llms.txt`](../llms.txt).
 
 ---
 
-## 1. CLI Command Reference
+## 1. Agent Discovery First (`schema`)
 
-Invoke via `pixi run cli <command> [flags]` (powered by `tsx bin/magicreach.ts`).
+Autonomous agents should start by reading the self-describing runtime manifest:
+
+```bash
+pixi run cli schema
+```
+
+This prints strict JSON documenting `useWhen`, `notFor`, `conventions`, `decisionThresholds`, `cliCommands`, `cliFlags`, `ros2Interfaces`, and `webPermalink` parameters.
+
+---
+
+## 2. CLI Command Reference (`pixi run cli`)
 
 | Command | Purpose | Key Flags |
 | --- | --- | --- |
-| `list-arms` | List all 12 curated arms with specs & IDs | — |
-| `validate-urdf` | Inspect a custom `.urdf` or `.zip` bundle (DOF, limits, reach) | `--urdf <path>` |
-| `analyze` | Compute full workspace metrics, bottlenecks, joint loads & `summary30s` | `--arm`, `--urdf`, `--task`, `--mount`, `--center`, `--size`, `--approach`, `--max-tilt`, `--payload`, `--samples`, `--brief` |
-| `optimize-config` | Evaluate 6 mount/TCP configs + alternative arms & rank by composite score | Same as `analyze` + `--no-arm-compare`, `--brief` |
-| `compare-arms` | Rank every arm in a category (`industrial`, `medical`, `hobbyist`, `all`) | `--category`, `--task`, `--center`, `--size`, `--approach`, `--payload` |
-| `check-pose` | Solve IK, manipulability, static torque & collision for one 3D point | `--arm`, `--urdf`, `--target <x,y,z>`, `--approach`, `--payload`, `--base-pos`, `--base-rpy` |
+| `schema` | Print self-describing JSON manifest for AI agents | — |
+| `list-arms` | List all 12 curated arms with ID, DOF, reach, payload | — |
+| `validate-urdf` | Parse custom `.urdf`, run Pinocchio + Coal self-collision check at home | `--urdf <path>` |
+| `analyze` | Compute feasible workspace, arbitrary `SO(3)` shapes (with `axes`), metrics & Decision Brief | `--arm`, `--urdf`, `--mount`, `--base-pos`, `--base-rpy`, `--tcp-z`, `--approach`, `--max-tilt`, `--tool-rz`, `--payload`, `--single-branch`, `--linear-speed`, `--angular-speed`, `--threshold`, `--shape`, `--samples`, `--target-shape`, `--center`, `--size`, `--task`, `--mount-file`, `--brief` |
+| `check-pose` | Solve single-pose TRAC-IK + Coal collision + Pinocchio torque + velocity + Tool-Z spin | `--arm`, `--urdf`, `--target <x,y,z>`, `--approach`, `--payload`, `--mount` |
+| `optimize-config` | Rank mount presets and alternative arms for a task | Same as `analyze` + `--no-arm-compare` |
+| `compare-arms` | Benchmark all catalog arms (or one category) against a task | `--category all\|industrial\|medical\|hobbyist`, `--samples`, plus task flags |
+| `export-urdf` | Print raw URDF XML to stdout for MoveIt 2 / Gazebo / Isaac Sim | `--arm <id>` |
+
+> **Parsing tip for scripts:** `kdl_parser` may print `[WARN]` lines to stdout/stderr when a URDF root link specifies `<inertia>`. When piping to `json.loads` / `JSON.parse`, slice from the first `{` character.
 
 ---
 
-## 2. Understanding the Decision Brief Output (`--brief` & `summary30s`)
+## 3. Verified Output Examples
 
-Every `analyze` and `optimize-config` response includes a `summary30s` object (and `--brief` prints its 4-line terminal summary):
+### Concise Freeform Decision Brief (`--brief`)
+
+```text
+$ pixi run cli analyze --arm ur5e --approach top-down --payload 2.0 --brief
+
+[GO] Ready to deploy: Universal Robots UR5e yields 2843.9 L feasible workspace (80.3% of max reach).
+Why:    Workspace satisfies reach, approach, collision, gravity torque, velocity, and dexterity constraints.
+Action: Proceed with current mount configuration or run Optimize to compare mounts and arms.
+Stats:  Useful=2843.9 L | v_max=0.61 m/s | w_max=126 deg/s | Torque=49.1%
+```
+
+### Arbitrary `SO(3)` Inscribed Shapes in JSON (`axes` included)
 
 ```json
 {
-  "headline": "Partially viable: Seeed reBot Arm B601 covers 66.7% — a mount adjustment can optimize it.",
-  "decision": "CONDITIONAL",
-  "diagnosis": "33% of target points collide with Workbench Surface — elevate base on a pedestal or invert mount above workspace.",
-  "topAction": "Switch Seeed reBot Arm B601 to \"Elevated Pedestal Mount\" to lift coverage from 66.7% → 100% (+33.3%).",
-  "potentialGainPct": 33.3,
-  "checks": [
-    { "label": "Task Coverage", "value": "66.7%", "status": "warn", "detail": "Raw reach 100% • 184.2 L useful" },
-    { "label": "Dexterity", "value": "54%", "status": "pass", "detail": "Isotropy 49% (singularity margin)" },
-    { "label": "Torque Safety", "value": "38.4%", "status": "pass", "detail": "Peak load at 0.8 kg payload" },
-    { "label": "Obstacle Clearance", "value": "67%", "status": "fail", "detail": "1 scene keep-out" }
+  "shape": "cylinder",
+  "label": "Inscribed Cylinder",
+  "center": [0.4207, 0.0730, 0.2656],
+  "volumeLiters": 683.05,
+  "dimensionsLabel": "Ø 141 × 44 cm",
+  "radius": 0.7069,
+  "height": 0.4350,
+  "axes": [
+    [0.2741, 0.0, 0.9617],
+    [0.2252, 0.9722, -0.0642],
+    [-0.9350, 0.2341, 0.2665]
   ]
 }
 ```
 
----
+### Single-Pose Feasibility Check (`check-pose`)
 
-## 3. Custom JSON File Schemas (`--task` and `--mount`)
-
-### `task.json` (`TaskConstraintSpec`)
 ```json
 {
-  "id": "surgical-ultrasound",
-  "summary": "Ultrasound scan over patient torso with 2.5 kg probe",
-  "targetZone": {
-    "label": "Clinical Scan Volume",
-    "shape": "box",
-    "center": [0.46, 0.0, 0.24],
-    "size": [0.36, 0.32, 0.20]
-  },
-  "approach": {
-    "mode": "top-down",
-    "axis": [0, 0, -1],
-    "maxTiltDeg": 25
-  },
-  "obstacles": [
-    {
-      "id": "table",
-      "label": "Surgical Bed",
-      "kind": "table",
-      "center": [0.25, 0, -0.025],
-      "size": [1.4, 1.2, 0.05]
-    }
-  ],
-  "payloadKg": 2.5,
-  "minManipulability": 0.18,
-  "minJointMargin": 0.03,
-  "torqueSafetyFactor": 1.35
+  "reachable": true,
+  "positionErrorM": 0.00058,
+  "orientationErrorDeg": 0.13,
+  "collisionFree": true,
+  "isotropy": 0.278,
+  "yoshikawaManipulability": 0.135,
+  "maxTorqueUtilizationPct": 20.7,
+  "maxLinearSpeedMs": 0.65,
+  "maxAngularSpeedDegS": 122.8,
+  "achievableToolZSpinDeg": 180.0
 }
 ```
 
-### `mount.json` (`MountConfig`)
+---
+
+## 4. Custom JSON File Schemas (`--task` and `--mount-file`)
+
+### `task.json`
 ```json
 {
-  "type": "ceiling",
-  "label": "Overhead Gantry",
-  "basePosition": [0.30, 0.0, 0.88],
-  "baseRpy": [3.14159, 0.0, 0.0],
-  "tcpOffset": [0.0, 0.0, 0.10],
+  "approachMode": "top-down",
+  "approachAxis": [0, 0, -1],
+  "maxTiltDeg": 30,
+  "payloadKg": 2.5,
+  "requiredToolZSpinDeg": 90,
+  "enforceSingleBranch": true,
+  "maxLinearSpeedMs": 0.25,
+  "maxAngularSpeedDegS": 0,
+  "minReachabilityPct": 80,
+  "bubbleShape": "cuboid"
+}
+```
+
+### `mount.json`
+```json
+{
+  "type": "tilted",
+  "label": "35° Tilted",
+  "basePosition": [0.0, 0.0, 0.18],
+  "baseRpy": [0.0, 0.6109, 0.0],
+  "tcpOffset": [0.0, 0.0, 0.08],
   "tcpRpy": [0.0, 0.0, 0.0]
 }
 ```
 
 ---
 
-## 4. CI/CD Hardware Gate Example
+## 5. CI/CD Feasibility Gate Example
 
-Gate robot cell layout changes automatically in GitHub Actions or local scripts:
+Fail a pull request automatically if a workcell layout drops below `GO`:
+
 ```bash
-DECISION=$(pixi run cli analyze --arm kuka-lbr-med-7 --task ./cell_task.json --mount ./cell_mount.json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.summary30s.decision)")
+DECISION=$(pixi run cli analyze --arm kuka-lbr-med-7 --task ./cell_task.json --mount-file ./cell_mount.json \
+  | python3 -c "import sys,json; s=sys.stdin.read(); print(json.loads(s[s.find('{'):])['brief']['decision'])")
 test "$DECISION" = "GO" || { echo "Workspace check failed: $DECISION"; exit 1; }
+```
+
+---
+
+## 6. Human Handoff via Shareable Permalink
+
+After choosing an optimal arm and mount, return a pre-solved URL so a human engineer can inspect the exact 3D volume, slices, and replay in one click:
+
+```text
+http://localhost:3005/?arm=ur5e&mount=tilted&app=top-down&tilt=35&spin=90&pay=2.0&pts=3000&shape=cylinder&solve=1
 ```

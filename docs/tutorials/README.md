@@ -1,13 +1,16 @@
-# MagicReach Tutorials
+# MagicReach Step-by-Step Tutorials
 
-![MagicReach Desktop Pick-and-Place Tutorial Preview](../assets/t1-rebot-optimal.png)
+Three hands-on walkthroughs covering hobbyist Embodied-AI desktop setups, medical 7-DOF ROS 2 cells, and custom URDF validation with AI agents. Every screenshot and command output is captured directly from the live **C++20 + ROS 2 Lyrical + `zenoh-ros-web`** studio.
 
-Learn MagicReach by following real, hands-on robotic design workflows from start to finish. Every tutorial uses **real screenshots, real commands, and real numbers** verified directly against MagicReach's kinematics engine.
-
-| Tutorial | Robot Arm | What You Will Build & Learn | Level |
+| # | Tutorial | Robot & Stack | Key Skills Learned |
 | --- | --- | --- | --- |
-| **[Tutorial 1: Desktop Pick-and-Place on a Desk](./01-desktop-pick-and-place-rebot.md)** | **Seeed reBot Arm B601** *(Hobbyist / Embodied AI)* | Describe a task in plain English, answer clarifying questions, diagnose a singularity bottleneck in 3D, preview a 3D ghost fix, jump coverage **74.1% → 100%**, and export an engineering report. | Beginner *(Start here!)* |
-| **[Tutorial 2: Medical Ultrasound Cell + ROS 2 & RViz2](./02-medical-ultrasound-kuka-lbr-med.md)** | **KUKA LBR Med 7 R800** *(7-DOF Certified Medical)* | Design a high-dexterity clinical scanning cell, trade off reach vs. sterile hardware certification, and launch the live workspace & TF tree inside **ROS 2 + RViz2** via Pixi. | Intermediate |
-| **[Tutorial 3: Custom URDFs, Headless CLI & AI Agents](./03-custom-urdf-and-ai-agents.md)** | **Your Own `.urdf` / `.zip`** | Create and validate a custom URDF, upload a mesh `.zip`, solve single-pose IK via CLI and ROS 2 topics, and let an AI agent make Go/No-Go hardware decisions using `AGENTS.md`. | Advanced |
+| **01** | **[Desktop Pick-and-Place with Seeed reBot Arm B601](./01-desktop-pick-and-place-rebot.md)** | Seeed reBot B601 (6-DOF, 2 kg) | Step 1 approach cone, Step 2 workbench obstacle, Step 3 feasible iso-surface & CLI check |
+| **02** | **[Medical 7-DOF Cell with KUKA LBR Med 7 & ROS 2](./02-medical-ultrasound-kuka-lbr-med.md)** | KUKA LBR Med 7 R800 (7-DOF, 7 kg) | Fine sampling granularity, Tool-Z spin, `SO(3)` inscribed shapes, singularities & RViz2 |
+| **03** | **[Custom URDFs, Permalinks & AI Agents](./03-custom-urdf-and-ai-agents.md)** | Any `.urdf` / `.zip` + `magicreach_cli` | URDF upload/validation, `schema`, `compare-arms`, CI/CD gating & shareable browser URLs |
 
-> **Tip:** Before starting Tutorial 1, make sure MagicReach is running locally (`pixi run web-dev`) at [http://localhost:3000](http://localhost:3000). See the [Getting Started Guide](../getting-started.md) if you haven't installed it yet.
+Before starting, make sure you have installed Pixi and launched the stack (see **[Getting Started](../getting-started.md)**):
+
+```bash
+pixi install && pixi run web-install && pixi run build-cpp && pixi run build-ros
+pixi run dev
+```

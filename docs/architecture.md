@@ -1,8 +1,6 @@
 # Architecture & System Design
 
-## Architecture Summary
-
-MagicReach uses a **single pure-TypeScript kinematics core** (`src/lib/kinematics/`) that executes identically in three places: (1) a browser **Web Worker** keeping Three.js at 60 fps, (2) **Next.js** client components for live Click-to-IK, and (3) a **Node.js CLI** (`bin/magicreach.ts`) for AI agents and CI. All physics and geometry live in **ROS Z-up meters**, converted cleanly to **Three.js Y-up** strictly at the rendering boundary.
+MagicReach separates deterministic robotics computation from middleware and browser rendering using a **hexagonal C++20 core** (`cpp/`), a **first-class ROS 2 Lyrical node** (`magicreach_ros/` + `magicreach_interfaces/` over `rmw_zenoh_cpp`), and a **Next.js 15 web studio** built on upstream **`Yadunund/zenoh-ros-web`** (zero vendored/copied visualizer code).
 
 ---
 
@@ -10,77 +8,82 @@ MagicReach uses a **single pure-TypeScript kinematics core** (`src/lib/kinematic
 
 ```mermaid
 flowchart TB
-    subgraph Entry["User & Agent Entry Points"]
+    subgraph Entry["Entry Points"]
         direction LR
-        USER["Browser User\n3D CAD Workbench"]
-        DEV["Terminal / CI\npixi run cli"]
-        AGENT["AI Agents\nAGENTS.md Playbook"]
-        ROS_EXT["External ROS 2 Stack\nRViz2 / MoveIt 2 / Nodes"]
+        USER["Human Engineer<br/>(Browser 3D Studio)"]
+        CLI_U["Terminal / CI<br/>(pixi run cli)"]
+        AGENT["Autonomous AI Agent<br/>(AGENTS.md + llms.txt)"]
+        RVIZ["RViz2 / MoveIt 2<br/>(Native ROS 2 Clients)"]
     end
 
-    subgraph Pixi["Unified Pixi Workspace (pixi.toml)"]
-        ENV["RoboStack ROS 2 Lyrical • Node.js 22 • Python 3.14 • colcon"]
+    subgraph Pixi["Unified Pixi Environment (pixi.toml — ROS 2 Lyrical)"]
+        ENV["RoboStack robostack-lyrical • Pinocchio 4.1 • TRAC-IK 2.2 • Coal 3.0 • Node.js 22"]
     end
 
-    subgraph WebApp["Browser 3D CAD Workbench (Next.js 15 + React 19 + Three.js)"]
-        HDR["HeaderBar\nLive Coverage / Volume / Dex / Torque"]
-        SIDE["LeftSidebar Inspector\nTask CAD Controls • Robot/URDF + Sample ZIP • Optimize"]
-        VP["Viewport3D + Overlay\nThree.js Y-up • STL/OBJ/DAE • 5 Modes • Slicer • IK Probe • Ghost"]
-        REP["ReportDrawer\nDecision Brief • Histograms • Joint Load • HTML/MD/JSON"]
-        WW["kinematics.worker.ts\nOff-Main-Thread Compute"]
+    subgraph Web["Web Studio (Next.js 15 + React 19 + zenoh-ros-web)"]
+        HDR["HeaderBar<br/>Share URL • Copy MD • Report • .URDF"]
+        SIDE["LeftSidebar (3-Step Flow)<br/>Step 1 Motion • Step 2 Scene • Step 3 Solve/Chips/Granularity"]
+        VP["ZenohViewport (zenoh-ros-web/viz)<br/>robot-model • marker-array • point-cloud • interactive-markers"]
+        URL["url-state.ts<br/>Permalink Hydration & Markdown Spec"]
         HDR --- SIDE
         SIDE <--> VP
-        VP <--> REP
-        SIDE <-->|postMessage| WW
+        HDR --- URL
     end
 
-    subgraph API["Constraint Parser Route (/api/assistant)"]
-        LLM["llm-client.ts\nOptional Gemini / OpenAI / Anthropic"]
-        NLP["fallback-parser.ts\nOffline Robotics NLP + Clarifying Questions"]
-        LLM -.->|No key or offline| NLP
+    subgraph Transport["Stock Zenoh Router (rmw_zenohd)"]
+        ROUTER["TCP 7491 (Native ROS 2)<br/>WS 7492 (Browser CDR)"]
     end
 
-    subgraph Core["Shared Pure-TypeScript Core (src/lib/ — ROS Z-up, Zero DOM)"]
-        URDF["urdf-parser.ts + urdf-builder.ts\n12-Arm Catalog + .URDF / .ZIP Extractor"]
-        KIN["math.ts + fk-ik.ts\nSE(3) • 6xN Jacobian • Ellipsoid • Torque • Multi-Start DLS IK • AABB"]
-        WS["workspace.ts + optimizer.ts\nMonte Carlo Voxels • Target IK Grid • 6 Mounts + Cross-Arm Ranking"]
-        SUM["summary.ts + exporter.ts\nDecision Brief (GO/CONDITIONAL/NO-GO) • HTML / MD / JSON"]
-        URDF --> KIN --> WS --> SUM
+    subgraph ROS["ROS 2 Lyrical Packages (magicreach_interfaces + magicreach_ros)"]
+        NODE["workspace_node (rclcpp MultiThreadedExecutor)<br/>3 Callback Groups: Realtime • Solver • Optimizer"]
+        PUB["Publishers<br/>/robot_description • /tf • /joint_states<br/>workspace_markers • live_gizmos • workspace_cloud"]
+        SRV["8 Services<br/>list_robots • select_robot • analyze_workspace • solve_ik<br/>set_joint_state • optimize_config • control_replay • set_slice"]
+        NODE --- PUB
+        NODE --- SRV
     end
 
-    subgraph ROS2["Headless CLI & Native ROS 2 Package (magicreach_ros)"]
-        CLI["bin/magicreach.ts\nanalyze • optimize-config • compare-arms • check-pose • export-urdf"]
-        BRIDGE["engine_bridge.py + urdf_exporter.py\nZero-Duplication Core Bridge"]
-        NODE["workspace_node.py (rclpy)\n/magicreach/brief • /analysis_json • /workspace_markers • /reanalyze"]
-        RSP["robot_state_publisher\n/robot_description + /tf"]
-        CLI --> BRIDGE --> NODE
-        NODE -->|/joint_states| RSP
+    subgraph Core["Hexagonal C++20 Core (cpp/ — Zero ROS/DOM Dependencies)"]
+        APP["app/<br/>WorkspaceService • RobotCatalog • ConfigOptimizer • DecisionBrief • JsonCodec"]
+        DOMAIN["core/<br/>workspace_sampler (3D IK Map & BFS) • volume_solver (Surface Nets & SO(3))<br/>velocity_polytope • axial_spin"]
+        BACK["backends/<br/>PinocchioModel (FK/J/Gravity) • TracIkSolver • CoalCollisionChecker"]
+        CLI["apps/cli/main.cpp<br/>schema • list-arms • validate-urdf • analyze • check-pose • optimize-config • compare-arms"]
+        APP --> DOMAIN --> BACK
+        CLI --> APP
     end
 
-    USER --> WebApp
-    DEV --> CLI
+    USER --> Web
+    CLI_U --> CLI
     AGENT --> CLI
-    AGENT --> NODE
-    ROS_EXT <-->|/target_pose, /task_json, /markers, /tf| NODE
-    ROS_EXT <--> RSP
-    Pixi -.-> WebApp
-    Pixi -.-> ROS2
-
-    SIDE <-->|POST /api/assistant| API
-    WW --> Core
-    VP -->|Live Click-to-IK| KIN
-    CLI --> Core
+    AGENT --> SRV
+    Web <-->|"zenoh-ros-web CDR/RIHS01"| ROUTER
+    ROUTER <-->|"rmw_zenoh_cpp"| ROS
+    RVIZ <--> ROUTER
+    NODE --> APP
+    Pixi -.-> Core
+    Pixi -.-> ROS
+    Pixi -.-> Web
 ```
 
 ---
 
-## 2. Coordinate System Contract (ROS Z-Up ↔ Three.js Y-Up)
+## 2. How Upstream `zenoh-ros-web` Is Integrated
 
-Robotics URDF files, ROS 2, MoveIt 2, and MuJoCo use a **right-handed Z-up** frame (`+X` forward, `+Y` left, `+Z` up). Three.js WebGL cameras and `OrbitControls` assume **right-handed Y-up** (`+X` right, `+Y` up, `+Z` toward viewer).
+MagicReach consumes `github:Yadunund/zenoh-ros-web` purely as an npm dependency across three layers:
 
-MagicReach enforces a strict boundary:
-- **Every calculation** inside `src/lib/kinematics/`, `src/lib/assistant/`, `src/lib/robots/`, `bin/magicreach.ts`, and exported JSON/Markdown/HTML reports is strictly **ROS Z-up in meters and radians**.
-- **Only `src/components/Viewport3D.tsx`** applies the orthogonal similarity transform $B$ when creating Three.js transforms and raycasting clicks back to ROS coordinates:
+1. **`zenoh-ros-web/zenoh` (`Session`):** Direct browser WebSocket connection to stock `rmw_zenohd` (no `rosbridge_server`).
+2. **`zenoh-ros-web/ros` (`createNode`, `QoS`, CDR + RIHS01 hashing):** Typed subscriptions and service calls matching `magicreach_interfaces` definitions at runtime.
+3. **`zenoh-ros-web/viz` (`createViewer`):**
+   - `robot-model`: Renders `/robot_description` CAD meshes (`.dae`/`.stl`) driven live by `/tf`, wrapped with a 4-retry self-healing `MeshLoader` cache.
+   - `marker-array` (9 filtered namespaces): `iso_surface`, `inscribed_shape`, `reach_envelope`, `singularities`, `slice_plane`, `approach_cone`, `spin_spiral`, `obstacles`, `target_zone_box`, `ellipsoid`, `target_grid`, `waypoints`, `replay_markers`.
+   - `point-cloud`: Constant-width `6,000`-point `PointCloud2` (NaN-padded tail prevents Three.js `InterleavedBuffer` shrink crashes).
+   - `interactive-markers`: 3D draggable obstacle handles synced to Coal collision geometry.
+   - `publish-point`, `setView`, `renderNow`: Click-to-IK raycasting, `Iso/Top/Front/Side` camera snaps, and fresh-frame PNG spec-card exports.
+
+---
+
+## 3. Coordinate System Contract
+
+All kinematics, collisions, `SO(3)` inscribed volumes, ROS 2 messages, and CLI JSON outputs operate strictly in **right-handed ROS Z-up** (`+X` forward, `+Y` left, `+Z` up, meters, radians). Conversion into Three.js Y-up happens entirely inside `zenoh-ros-web/viz`.
 
 ```math
 \mathbf{p}_{\text{three}} = B\,\mathbf{p}_{\text{ros}} =
@@ -91,40 +94,33 @@ MagicReach enforces a strict boundary:
 \end{bmatrix}
 \begin{bmatrix} x \\ y \\ z \end{bmatrix}
 =
-\begin{bmatrix} x \\ z \\ -y \end{bmatrix},
-\qquad
-M_{\text{three}} = B\,M_{\text{ros}}\,B^{-1}
+\begin{bmatrix} x \\ z \\ -y \end{bmatrix}
 ```
-
-Because $B$ is a pure $+90^\circ$ rotation around $+X$ ($\det(B) = +1$), handedness, right-hand screw axes, cylinder Z-alignment (ROS local $+Z$ maps directly to Three.js CylinderGeometry local $+Y$), and ellipsoid principal axes remain geometrically exact without mirroring artifacts.
 
 ---
 
-## 3. Repository Map
+## 4. Repository Map
 
 | Path | Responsibility |
 | --- | --- |
-| `src/lib/kinematics/types.ts` | Canonical TypeScript interfaces (`RobotModel`, `MountConfig`, `TaskConstraintSpec`, `WorkspaceAnalysisResult`, `ConfigCandidate`) + defaults |
-| `src/lib/kinematics/math.ts` | Row-major 4×4 homogeneous transforms, Rodrigues rotations, 6×N geometric Jacobian, 3×3 Jacobi eigendecomposition, static gravity torque, linear solver |
-| `src/lib/kinematics/urdf-parser.ts` | `fast-xml-parser` URDF parser (Node + Browser + Worker safe) and `JSZip` `.zip` bundle extractor |
-| `src/lib/kinematics/fk-ik.ts` | Forward kinematics, segment-vs-AABB obstacle collision checking, multi-start damped-least-squares (DLS) IK |
-| `src/lib/kinematics/workspace.ts` | Seeded Monte Carlo workspace envelope sampling, 3D voxel volume estimator, structured target-zone IK grid, joint utilization & bottleneck diagnostics |
-| `src/lib/kinematics/optimizer.ts` | Configuration Envisioner generating 6 mount/TCP proposals + cross-arm benchmark ranking |
-| `src/lib/kinematics/summary.ts` | **Decision Brief** generator (`GO` / `CONDITIONAL` / `NO-GO`, diagnosis, top fix, 4 health checks) |
-| `src/lib/robots/urdf-builder.ts` | Parametric URDF XML generator ensuring every prebuilt arm is a valid downloadable URDF |
-| `src/lib/robots/catalog.ts` | 12 curated arms (5 Industrial, 2 Medical KUKA LBR Med, 5 Hobbyist/Embodied-AI) |
-| `src/lib/assistant/fallback-parser.ts` | Deterministic robotics NLP parser & contextual clarifying-question engine |
-| `src/lib/assistant/llm-client.ts` | Provider-agnostic Gemini / OpenAI / Anthropic JSON client with automatic fallback |
-| `src/lib/report/exporter.ts` | Standalone HTML, Markdown, and JSON report generators |
-| `src/workers/kinematics.worker.ts` | Web Worker handling `analyze` and `envision` requests without blocking rendering |
-| `src/components/Viewport3D.tsx` | Three.js WebGL studio: articulated arm, STL/OBJ/DAE mesh loading, ghost arm, instanced voxels, point clouds, slice plane, manipulability ellipsoid, Click-to-IK |
-| `src/components/StudioApp.tsx` | Top-level studio state machine, worker lifecycle, debounced recomputation, request-ID staleness guard |
-| `bin/magicreach.ts` | Headless CLI for AI agents and scripts |
+| `cpp/include/magicreach/core/` | Pure domain types, ports, sampler, Surface Nets + `SO(3)` volume solver, velocity polytope, axial spin |
+| `cpp/src/backends/` | `PinocchioModel` (FK, Jacobian, SVD, gravity torques), `TracIkSolver` (thread-safe worker clones), `CoalCollisionChecker` |
+| `cpp/src/app/` | `WorkspaceService`, `RobotCatalog`, `ConfigOptimizer`, `DecisionBrief`, `JsonCodec` |
+| `cpp/apps/cli/main.cpp` | Headless C++20 CLI (`schema`, `list-arms`, `validate-urdf`, `analyze`, `check-pose`, `optimize-config`, `compare-arms`, `export-urdf`) |
+| `cpp/tests/` | 19 GoogleTests verifying backends, all 12 arms, payload limits, velocity polytope, `SO(3)` tilted shapes, and granularity |
+| `magicreach_interfaces/` | Custom ROS 2 `.msg` and `.srv` definitions |
+| `magicreach_ros/` | `workspace_node.cpp`, `visualization_builders.cpp`, `ros_conversions.cpp`, launch file, and 3 adapter tests |
+| `src/components/` | `StudioApp.tsx`, `HeaderBar.tsx`, `LeftSidebar.tsx`, `ViewportOverlay.tsx`, `ZenohViewport.tsx`, `ReportDrawer.tsx` |
+| `src/lib/ros/` | `client.ts`, `definitions.ts`, `state-mapper.ts` (typed `zenoh-ros-web` bridge) |
+| `src/lib/share/url-state.ts` | Shareable permalink encoder/decoder and Markdown brief generator |
+| `public/urdfs/` & `public/meshes/` | Official URDFs + STL/DAE CAD meshes for all 12 arms |
+| `AGENTS.md` & `llms.txt` | AI agent playbook and LLM discovery index |
 
 ---
 
-## 4. Concurrency & GPU Memory Safety
+## 5. Threading & Performance Design
 
-1. **Stale-Response Protection:** `StudioApp.tsx` assigns a monotonically increasing `requestId` to every `analyze` and `envision` message sent to `kinematics.worker.ts`. Rapid slider drags discard out-of-order responses cleanly.
-2. **Mesh Buffer Stripping:** Uploaded STL/OBJ/DAE `Uint8Array` buffers are kept strictly on the main thread for Three.js loaders and stripped before `postMessage` to avoid redundant structured cloning.
-3. **Explicit Three.js Disposal:** Every scene layer (`robotLayer`, `ghostLayer`, `workspaceLayer`, `sceneObjectsLayer`, `ellipsoidLayer`) runs `disposeObject3D()` on geometry and materials prior to each update so prolonged interactive sessions never leak WebGL buffers.
+- **Multi-Threaded 3D Capability Map:** `workspace_sampler.cpp` uses a lock-free `Pinocchio` model and per-thread `TRAC-IK` worker clones (up to 8 threads) to evaluate full 3D grids in ~0.3–1.5 s.
+- **Fast Re-Extraction (~15–80 ms):** Changing only Reliability Threshold or Envelope Shape reuses cached samples without re-running IK.
+- **Isolated ROS 2 Callback Groups:** `workspace_node.cpp` isolates realtime (`solve_ik`, `set_joint_state`, `set_slice`, `control_replay`), solver (`analyze_workspace`, `select_robot`), and optimizer (`optimize_config`) callbacks on a 3-thread `MultiThreadedExecutor`.
+- **Change-Guarded `/robot_description`:** `publishRobotDescriptionIfChangedLocked` only republishes `/robot_description` when switching arms or uploading custom URDFs, avoiding unnecessary mesh reloads during slider drags or solves.
