@@ -251,82 +251,6 @@ export function LeftSidebar({
     onMountChange(presets[type]);
   };
 
-  const applyQuickPreset = (presetId: "full-reach" | "bin-pick" | "dispense" | "inspect") => {
-    const clampPay = (kg: number) =>
-      activeRobot.payloadKg > 0
-        ? Math.round(Math.min(kg, activeRobot.payloadKg) * 10) / 10
-        : kg;
-    if (presetId === "full-reach") {
-      onTaskChange({
-        ...task,
-        approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
-        requiredEeRollDeg: 0,
-        payloadKg: 0,
-        maxCartesianSpeedMs: 0,
-        maxAngularSpeedDegS: 0,
-        enforceSingleBranch: false,
-      });
-    } else if (presetId === "bin-pick") {
-      onTaskChange({
-        ...task,
-        approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 35 },
-        requiredEeRollDeg: 90,
-        payloadKg: clampPay(1.5),
-        maxCartesianSpeedMs: 0,
-        maxAngularSpeedDegS: 0,
-        enforceSingleBranch: true,
-      });
-    } else if (presetId === "dispense") {
-      onTaskChange({
-        ...task,
-        approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 15 },
-        requiredEeRollDeg: 0,
-        payloadKg: clampPay(1.0),
-        maxCartesianSpeedMs: 0.25,
-        maxAngularSpeedDegS: 0,
-        enforceSingleBranch: true,
-      });
-    } else {
-      onTaskChange({
-        ...task,
-        approach: { mode: "horizontal-x", axis: [1, 0, 0], maxTiltDeg: 45 },
-        requiredEeRollDeg: 180,
-        payloadKg: clampPay(0.5),
-        maxCartesianSpeedMs: 0,
-        maxAngularSpeedDegS: 0,
-        enforceSingleBranch: false,
-      });
-    }
-    onSelectPresetViz?.("bubbles");
-  };
-
-  const activePresetId =
-    task.approach.mode === "any" &&
-    requiredRzDeg === 0 &&
-    task.payloadKg === 0 &&
-    (task.maxCartesianSpeedMs ?? 0) === 0 &&
-    (task.maxAngularSpeedDegS ?? 0) === 0 &&
-    !task.enforceSingleBranch
-      ? "full-reach"
-      : task.approach.mode === "top-down" &&
-        task.approach.maxTiltDeg === 35 &&
-        requiredRzDeg === 90 &&
-        task.enforceSingleBranch &&
-        (task.maxCartesianSpeedMs ?? 0) === 0
-      ? "bin-pick"
-      : task.approach.mode === "top-down" &&
-        task.approach.maxTiltDeg === 15 &&
-        requiredRzDeg === 0 &&
-        Math.abs((task.maxCartesianSpeedMs ?? 0) - 0.25) < 0.02 &&
-        task.enforceSingleBranch
-      ? "dispense"
-      : task.approach.mode === "horizontal-x" &&
-        task.approach.maxTiltDeg === 45 &&
-        requiredRzDeg === 180 &&
-        !task.enforceSingleBranch
-      ? "inspect"
-      : null;
-
   const filteredRobots = robots.filter(
     (r) => categoryFilter === "all" || r.category === categoryFilter
   );
@@ -547,40 +471,6 @@ export function LeftSidebar({
                 </div>
               </div>
             )}
-          </div>
-
-          {/* Canonical 1-Click Quick Task Presets */}
-          <div className="p-3 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Quick Task Presets
-              </span>
-              <span className="font-mono text-[9px] text-zinc-500">Auto-clamped to arm</span>
-            </div>
-            <div className="grid grid-cols-4 gap-1">
-              {(
-                [
-                  { id: "full-reach", label: "Full Reach", title: "Unconstrained nominal reach (0 kg)" },
-                  { id: "bin-pick", label: "Bin Pick", title: "Top-down -Z ±35° · Rz ±90° · 1-Branch" },
-                  { id: "dispense", label: "Dispense", title: "Vertical -Z ±15° · v ≥ 0.25 m/s · 1-Branch" },
-                  { id: "inspect", label: "Inspect", title: "Horizontal +X ±45° · Rz ±180°" },
-                ] as const
-              ).map((pr) => (
-                <button
-                  key={pr.id}
-                  type="button"
-                  title={pr.title}
-                  onClick={() => applyQuickPreset(pr.id)}
-                  className={`rounded border py-1 text-[10px] font-medium transition ${
-                    activePresetId === pr.id
-                      ? "border-sky-500 bg-sky-500/15 text-sky-200"
-                      : "border-[#272b34] bg-[#101216] text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
-                  }`}
-                >
-                  {pr.label}
-                </button>
-              ))}
-            </div>
           </div>
 
           {/* General SE(3) Tool Orientation Controls (Approach Axis + Continuous Tool-Z Rotation) */}
