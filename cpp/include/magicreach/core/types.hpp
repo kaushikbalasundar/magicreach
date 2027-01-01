@@ -203,6 +203,7 @@ struct WorkspaceSample {
   bool torque_feasible{true};
   bool dexterous{true};
   bool useful{false};
+  double task_reliability{0.0};  // Task-space capability score in [0, 1] for 0-100% iso-surface
 };
 
 struct TargetGridPoint {

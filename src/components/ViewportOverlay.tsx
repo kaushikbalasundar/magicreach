@@ -162,16 +162,18 @@ export function ViewportOverlay({
           >
             Point Cloud
           </button>
-          <button
-            onClick={() => onVizModeChange("target-grid")}
-            className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
-              vizMode === "target-grid"
-                ? "bg-[#252a35] text-white"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            Target Grid
-          </button>
+          {analysis?.task.targetZone.shape && analysis.task.targetZone.shape !== "none" && (
+            <button
+              onClick={() => onVizModeChange("target-grid")}
+              className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
+                vizMode === "target-grid"
+                  ? "bg-[#252a35] text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Target Grid
+            </button>
+          )}
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1">

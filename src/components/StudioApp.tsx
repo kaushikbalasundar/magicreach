@@ -63,6 +63,11 @@ export function StudioApp() {
   const [mount, setMount] = useState<MountConfig>(DEFAULT_MOUNT);
   const [task, setTask] = useState<TaskConstraintSpec>(() => ({
     ...DEFAULT_TASK,
+    targetZone: {
+      ...DEFAULT_TASK.targetZone,
+      shape: "none",
+      rpy: [0, 0, 0],
+    },
     approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
     obstacles: [],
     payloadKg: 1.5,
@@ -339,6 +344,9 @@ export function StudioApp() {
     (nextTask: TaskConstraintSpec) => {
       setTask(nextTask);
       setCandidates([]);
+      if (nextTask.targetZone.shape === "none") {
+        setVizMode((prev) => (prev === "target-grid" ? "bubbles" : prev));
+      }
       if (activeStepRef.current === "workspace") {
         scheduleStage3Solve(mount, nextTask, minReachabilityPct, bubbleShape);
       } else {

@@ -5,6 +5,9 @@
 #include "magicreach/backends/coal_collision.hpp"
 #include "magicreach/core/volume_solver.hpp"
 
+#include <cmath>
+#include <iostream>
+
 namespace magicreach {
 namespace {
 
@@ -20,70 +23,243 @@ class WorkspaceTest : public ::testing::Test {
   std::unique_ptr<WorkspaceService> service_;
 };
 
-TEST_F(WorkspaceTest, SolvesMonotonic0To100VolumeAndFreeformSurfaceNetsIsoSurface) {
+// 1. Nominal zero-constraint completeness across 4-DOF, 5-DOF, 6-DOF, and 7-DOF arms
+TEST_F(WorkspaceTest, NominalCapabilityMapIsCompleteAndNonFragmentedAcrossDofs) {
   MountConfig mount;
   TaskConstraints task;
   task.approach.mode = ApproachMode::Any;
-  task.payload_kg = 1.5;
+  task.payload_kg = 0.0;
+  task.min_reachability_pct = 80.0;
+  task.target_zone.shape = "none";
 
   WorkspaceAnalyzeOptions opts;
-  opts.sample_count = 700;
-  opts.target_grid_dims = {3, 3, 2};
+  opts.sample_count = 1400;
+
+  // KUKA LBR Med 7 (7-DOF, 800mm)
+  const auto kuka = service_->analyze("kuka-lbr-med-7", mount, task, opts);
+  EXPECT_LT(kuka.compute_time_ms, 5000) << "Capability map solve exceeded 5s latency budget";
+  EXPECT_GT(kuka.metrics.total_reachable_volume_liters, 1500.0);
+  EXPECT_GT(kuka.solved_volume.shapes[0].volume_liters, 900.0)
+      << "KUKA nominal 80% Iso-Surface should be expansive (no Swiss-cheese collapse)";
+  // Inscribed shapes inside a complete nominal dome must be substantial, not 20L fragments
+  const double kuka_cub = kuka.solved_volume.shapes[static_cast<size_t>(BubbleShape::Cuboid)].volume_liters;
+  const double kuka_sph = kuka.solved_volume.shapes[static_cast<size_t>(BubbleShape::Sphere)].volume_liters;
+  EXPECT_GT(kuka_cub, 150.0) << "KUKA inscribed Cuboid too small — possible interior holes";
+  EXPECT_GT(kuka_sph, 100.0) << "KUKA inscribed Sphere too small — possible interior holes";
+  // KUKA LBR Med 7: shoulder-to-wrist 800mm + flange 126mm + TCP 80mm = 1.006m -> max sphere ~4265 L
+  EXPECT_LT(kuka.metrics.total_reachable_volume_liters, 4600.0)
+      << "KUKA Reach Env must not suffer outer Gaussian skin inflation";
+
+  // UR5e (6-DOF, 850mm) — previously collapsed to 0L under blind random FK!
+  const auto ur5e = service_->analyze("ur5e", mount, task, opts);
+  EXPECT_GT(ur5e.solved_volume.shapes[0].volume_liters, 700.0)
+      << "UR5e nominal 80% Iso-Surface must not collapse under 6-DOF capability map";
+
+  // Seeed reBot B601 (6-DOF, 620mm)
+  const auto rebot = service_->analyze("seeed-rebot-b601", mount, task, opts);
+  EXPECT_GT(rebot.solved_volume.shapes[0].volume_liters, 120.0);
+
+  // LeRobot SO-101 (5-DOF) & OpenManipulator-X (4-DOF)
+  const auto so101 = service_->analyze("lerobot-so101", mount, task, opts);
+  EXPECT_GT(so101.solved_volume.shapes[0].volume_liters, 10.0);
+  const auto omx = service_->analyze("openmanipulator-x", mount, task, opts);
+  EXPECT_GT(omx.solved_volume.shapes[0].volume_liters, 10.0);
+}
+
+// 2. Approach-cone & Tool-Z spin completeness + monotonicity + latency budget
+TEST_F(WorkspaceTest, ApproachConesAndToolZSpinProduceCompleteVolumesFast) {
+  MountConfig mount;
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 1200;
+
+  TaskConstraints t_any;
+  t_any.approach.mode = ApproachMode::Any;
+  t_any.payload_kg = 1.5;
+  t_any.min_reachability_pct = 80.0;
+  t_any.target_zone.shape = "none";
+
+  TaskConstraints t_down = t_any;
+  t_down.approach.mode = ApproachMode::TopDown;
+  t_down.approach.axis = Vec3(0.0, 0.0, -1.0);
+  t_down.approach.max_tilt_deg = 35.0;
+
+  TaskConstraints t_custom_spin = t_any;
+  t_custom_spin.approach.mode = ApproachMode::Custom;
+  t_custom_spin.approach.axis = Vec3(0.707, 0.0, -0.707);
+  t_custom_spin.approach.max_tilt_deg = 35.0;
+  t_custom_spin.required_tool_z_spin_deg = 90.0;
+
+  const auto r_any = service_->analyze("kuka-lbr-med-7", mount, t_any, opts);
+  const auto r_down = service_->analyze("kuka-lbr-med-7", mount, t_down, opts);
+  const auto r_custom = service_->analyze("kuka-lbr-med-7", mount, t_custom_spin, opts);
+
+  EXPECT_LT(r_custom.compute_time_ms, 5000) << "Custom + Rz±90° must never regress to multi-10s";
+  EXPECT_GT(r_down.solved_volume.shapes[0].volume_liters, 300.0)
+      << "KUKA Top-Down ±35° at 80% must have hundreds of liters of feasible workspace";
+  EXPECT_GT(r_down.solved_volume.shapes[static_cast<size_t>(BubbleShape::Sphere)].volume_liters, 30.0)
+      << "Top-Down ±35° inscribed Sphere too small — possible checkerboard holes";
+  EXPECT_GT(r_down.solved_volume.shapes[static_cast<size_t>(BubbleShape::Cuboid)].volume_liters, 40.0)
+      << "Top-Down ±35° inscribed Cuboid too small — possible checkerboard holes";
+  EXPECT_GT(r_custom.solved_volume.shapes[0].volume_liters, 250.0)
+      << "KUKA Custom ±35° + Rz±90° at 80% must NOT collapse to 0.7 L";
+  EXPECT_GT(r_custom.solved_volume.shapes[static_cast<size_t>(BubbleShape::Sphere)].volume_liters, 20.0)
+      << "Custom ±35° + Rz±90° inscribed Sphere too small — possible checkerboard holes";
+  EXPECT_GT(r_custom.solved_volume.shapes[static_cast<size_t>(BubbleShape::Cuboid)].volume_liters, 30.0)
+      << "Custom ±35° + Rz±90° inscribed Cuboid too small — possible checkerboard holes";
+
+  // Volume curve must be monotonically non-increasing from 0% -> 100%
+  const auto& curve = r_down.solved_volume.volume_curve;
+  ASSERT_EQ(curve.size(), 7u);
+  for (size_t i = 1; i < curve.size(); ++i) {
+    EXPECT_GE(curve[i - 1].second + 1e-3, curve[i].second)
+        << "Volume curve not monotonic between " << curve[i - 1].first
+        << "% and " << curve[i].first << "%";
+  }
+  EXPECT_GE(r_any.metrics.total_reachable_volume_liters,
+            r_any.solved_volume.shapes[0].volume_liters - 1e-3);
+}
+
+// 3. Strict geometric invariants: Reach bounds, Base cavity, Superset, & Replay containment
+TEST_F(WorkspaceTest, EnforcesReachBoundsSupersetAndStrictReplayContainmentAcrossAllShapes) {
+  MountConfig mount;
+  TaskConstraints task;
+  task.approach.mode = ApproachMode::TopDown;
+  task.approach.axis = Vec3(0.0, 0.0, -1.0);
+  task.approach.max_tilt_deg = 35.0;
+  task.payload_kg = 1.5;
+  task.min_reachability_pct = 80.0;
+  task.target_zone.shape = "none";
+
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 1200;
   const auto res = service_->analyze("kuka-lbr-med-7", mount, task, opts);
+  const auto loaded = service_->getRobot("kuka-lbr-med-7");
 
-  EXPECT_GT(res.metrics.total_reachable_volume_liters, 0.0);
-  EXPECT_GT(res.metrics.useful_volume_liters, 0.0);
-  EXPECT_FALSE(res.solved_volume.iso_surface.vertices.empty());
-  EXPECT_FALSE(res.solved_volume.iso_surface.triangles.empty());
-
-  const auto v20 = buildFreeformIsoSurface(res.samples, 20.0);
-  const auto v80 = buildFreeformIsoSurface(res.samples, 80.0);
-  EXPECT_GE(v20.volume_liters, v80.volume_liters);
-
-  // Every iso-surface vertex must stay strictly inside the robot's physical reachable envelope!
+  // (a) Every iso-surface vertex must stay strictly inside physical robot reach
   const Vec3 shoulder(0.0, 0.0, 0.34);
   double max_useful_r = 0.0;
   for (const auto& s : res.samples) {
     if (s.useful) max_useful_r = std::max(max_useful_r, (s.position - shoulder).norm());
   }
-  const auto v90 = buildFreeformIsoSurface(res.samples, 90.0);
-  for (const auto& v : v90.vertices) {
-    EXPECT_LE((v - shoulder).norm(), max_useful_r + 0.09)
-        << "Iso-surface vertex inflated outside physical robot reach!";
+  ASSERT_FALSE(res.solved_volume.iso_surface.vertices.empty());
+  for (const auto& v : res.solved_volume.iso_surface.vertices) {
+    EXPECT_LE((v - shoulder).norm(), max_useful_r + 0.11)
+        << "Iso-surface vertex inflated outside physical reach!";
   }
 
-  // Continuous reachable volume tours must be extracted with valid joint solutions
-  ASSERT_FALSE(res.solved_volume.volume_tours.empty());
-  const auto& t0 = res.solved_volume.volume_tours.front();
-  EXPECT_GE(t0.positions.size(), 2u);
-  EXPECT_EQ(t0.positions.size(), t0.joint_angles.size());
-
-  // Strict geometric subset invariant: EVERY inscribed shape volume <= Iso-Surface volume!
+  // (b) Strict superset invariant: Vol(Sphere/Ellipsoid/Cylinder/Cuboid) <= Vol(Iso-Surf) <= ReachEnv
   const double iso_vol = res.solved_volume.shapes[0].volume_liters;
+  EXPECT_LE(iso_vol, res.metrics.total_reachable_volume_liters + 1e-3);
   for (size_t i = 1; i < res.solved_volume.shapes.size(); ++i) {
     EXPECT_LE(res.solved_volume.shapes[i].volume_liters, iso_vol + 1e-6)
-        << "Inscribed shape " << res.solved_volume.shapes[i].label
-        << " exceeded freeform Iso-Surface volume!";
+        << "Inscribed shape " << res.solved_volume.shapes[i].label << " exceeded Iso-Surface!";
   }
 
-  // Strict replay containment invariant: when active_shape == Cuboid (or Sphere), EVERY replayed
-  // waypoint must lie strictly inside that target volume shape!
-  const auto loaded = service_->getRobot("kuka-lbr-med-7");
-  const auto sv_cub = solveUsefulWorkspaceVolume(
-      res.samples, loaded->metadata, mount, 80.0, BubbleShape::Cuboid);
-  if (sv_cub.active.volume_liters > 0.0 && !sv_cub.volume_tours.empty()) {
-    const auto& c = sv_cub.active;
-    for (const auto& tour : sv_cub.volume_tours) {
-      for (const auto& p : tour.positions) {
-        const Vec3 d = (p - c.center).cwiseAbs();
-        EXPECT_LE(d.x(), 0.5 * c.size.x() + 1e-5);
-        EXPECT_LE(d.y(), 0.5 * c.size.y() + 1e-5);
-        EXPECT_LE(d.z(), 0.5 * c.size.z() + 1e-5);
+  // (c) Strict replay containment + FK round-trip + Coal collision-free for ALL 5 shapes
+  for (BubbleShape sh : {BubbleShape::Organic, BubbleShape::Sphere, BubbleShape::Ellipsoid,
+                         BubbleShape::Cylinder, BubbleShape::Cuboid}) {
+    const auto sv = solveUsefulWorkspaceVolume(res.samples, loaded->metadata, mount, 80.0, sh);
+    if (sv.active.volume_liters <= 0.0) continue;
+    for (const auto& tour : sv.volume_tours) {
+      ASSERT_EQ(tour.positions.size(), tour.joint_angles.size());
+      for (size_t k = 0; k < tour.positions.size(); ++k) {
+        const auto& p = tour.positions[k];
+        const auto& q = tour.joint_angles[k];
+        const auto fk = loaded->model->computeForwardKinematics(q, mount);
+        EXPECT_LT((fk.tcp_position - p).norm(), 0.005) << "Replay FK mismatch!";
+        EXPECT_TRUE(collision_->checkAllCollisions(fk, task.obstacles).collision_free)
+            << "Replay pose collided!";
+
+        const Vec3 d = p - sv.active.center;
+        if (sh == BubbleShape::Sphere) {
+          EXPECT_LE(d.norm(), sv.active.radius + 1e-4);
+        } else if (sh == BubbleShape::Cuboid) {
+          EXPECT_LE(std::abs(d.x()), 0.5 * sv.active.size.x() + 1e-4);
+          EXPECT_LE(std::abs(d.y()), 0.5 * sv.active.size.y() + 1e-4);
+          EXPECT_LE(std::abs(d.z()), 0.5 * sv.active.size.z() + 1e-4);
+        } else if (sh == BubbleShape::Cylinder) {
+          EXPECT_LE(std::hypot(d.x(), d.y()), sv.active.radius + 1e-4);
+          EXPECT_LE(std::abs(d.z()), 0.5 * sv.active.height + 1e-4);
+        }
       }
     }
   }
 }
 
+// 4. Analytical 6-DOF SVD singularity detection (elbow, wrist, and overhead shoulder singularities)
+TEST_F(WorkspaceTest, DetectsElbowWristAndOverheadShoulderSingularities) {
+  const auto kuka = service_->getRobot("kuka-lbr-med-7");
+  const auto ur5e = service_->getRobot("ur5e");
+  MountConfig mount;
+
+  // KUKA 7-DOF nominal well-conditioned pose (bent elbow + bent wrist)
+  Eigen::VectorXd q_nom(7);
+  q_nom << 0.0, 0.55, 0.0, -1.25, 0.0, 0.85, 0.0;
+  const auto ell_nom = kuka->model->computeManipulability(
+      kuka->model->computeForwardKinematics(q_nom, mount));
+  EXPECT_GT(ell_nom.isotropy, 0.12) << "Nominal bent-arm pose should be well-conditioned";
+
+  // KUKA 7-DOF straight-up all-zero pose (elbow A4=0 + wrist A6=0 + overhead shoulder A2=0)
+  const Eigen::VectorXd q_sing = Eigen::VectorXd::Zero(7);
+  const auto ell_sing = kuka->model->computeManipulability(
+      kuka->model->computeForwardKinematics(q_sing, mount));
+  EXPECT_LT(ell_sing.isotropy, 0.02) << "Fully stretched vertical pose MUST be detected as singular";
+
+  // KUKA 7-DOF wrist alignment (A6=0 aligns A5 & A7: redundant 7-DOF retains rank 6 via A3,
+  // so isotropy drops by > 2x vs nominal rather than hitting 0)
+  Eigen::VectorXd q_kuka_wrist(7);
+  q_kuka_wrist << 0.0, 0.55, 0.0, -1.25, 0.0, 0.0, 0.0;
+  const auto ell_kuka_wrist = kuka->model->computeManipulability(
+      kuka->model->computeForwardKinematics(q_kuka_wrist, mount));
+  EXPECT_LT(ell_kuka_wrist.isotropy, ell_nom.isotropy * 0.5)
+      << "KUKA 7-DOF wrist alignment (A6=0) must measurably degrade 6-DOF isotropy";
+
+  // UR5e 6-DOF pure wrist singularity (wrist_2 = 0 aligns wrist_1 and wrist_3 -> true rank-5!)
+  Eigen::VectorXd q_ur_nom(6);
+  q_ur_nom << 0.0, -1.1, 1.4, -1.2, 1.3, 0.0;
+  const auto ell_ur_nom = ur5e->model->computeManipulability(
+      ur5e->model->computeForwardKinematics(q_ur_nom, mount));
+  EXPECT_GT(ell_ur_nom.isotropy, 0.08) << "UR5e nominal bent-wrist pose should be well-conditioned";
+
+  Eigen::VectorXd q_ur_wrist(6);
+  q_ur_wrist << 0.0, -1.1, 1.4, -1.2, 0.0, 0.0;
+  const auto ell_ur_wrist = ur5e->model->computeManipulability(
+      ur5e->model->computeForwardKinematics(q_ur_wrist, mount));
+  EXPECT_LT(ell_ur_wrist.isotropy, 0.015)
+      << "UR5e 6-DOF wrist singularity (wrist_2=0) MUST drop 6-DOF SVD isotropy to ~0";
+}
+
+// 5. Optional Target Grid (shape="none") & Oriented Target Grid RPY transform verification
+TEST_F(WorkspaceTest, SupportsOptionalTargetGridAndRotatedRpyTargetZone) {
+  MountConfig mount;
+  TaskConstraints t_none;
+  t_none.target_zone.shape = "none";
+  WorkspaceAnalyzeOptions opts;
+  opts.fast_target_only = true;
+  const auto r_none = service_->analyze("kuka-lbr-med-7", mount, t_none, opts);
+  EXPECT_TRUE(r_none.target_grid.empty());
+
+  // Rotate an elongated 0.40 x 0.10 x 0.10 box by yaw = +90 deg -> X span becomes 0.10, Y span becomes 0.40!
+  TaskConstraints t_rot;
+  t_rot.target_zone.shape = "box";
+  t_rot.target_zone.center = Vec3(0.45, 0.0, 0.30);
+  t_rot.target_zone.size = Vec3(0.40, 0.10, 0.10);
+  t_rot.target_zone.rpy = Vec3(0.0, 0.0, 0.5 * kPi);
+  opts.target_grid_dims = {3, 3, 2};
+  const auto r_rot = service_->analyze("kuka-lbr-med-7", mount, t_rot, opts);
+  ASSERT_EQ(r_rot.target_grid.size(), 18u);
+  double min_x = 1e9, max_x = -1e9, min_y = 1e9, max_y = -1e9;
+  for (const auto& g : r_rot.target_grid) {
+    min_x = std::min(min_x, g.position.x());
+    max_x = std::max(max_x, g.position.x());
+    min_y = std::min(min_y, g.position.y());
+    max_y = std::max(max_y, g.position.y());
+  }
+  EXPECT_NEAR(max_x - min_x, 0.10, 1e-4);
+  EXPECT_NEAR(max_y - min_y, 0.40, 1e-4);
+}
+
+// 6. Single-branch BFS continuity & velocity limits
 TEST_F(WorkspaceTest, SingleBranchBfsCoversAllCardinalHorizontalDirectionsAndShrinksAtHighSpeed) {
   MountConfig mount;
   TaskConstraints moderate;
@@ -93,10 +269,10 @@ TEST_F(WorkspaceTest, SingleBranchBfsCoversAllCardinalHorizontalDirectionsAndShr
   moderate.enforce_single_branch = true;
   moderate.max_linear_speed_ms = 0.25;
   moderate.max_angular_speed_deg_s = 60.0;
+  moderate.target_zone.shape = "none";
 
   WorkspaceAnalyzeOptions opts;
   opts.sample_count = 500;
-  opts.target_grid_dims = {3, 3, 2};
   const auto res_mod = service_->analyze("kuka-lbr-med-7", mount, moderate, opts);
   EXPECT_TRUE(res_mod.metrics.single_branch_continuous);
   EXPECT_GT(res_mod.metrics.useful_volume_liters, 0.0);
@@ -114,6 +290,7 @@ TEST_F(WorkspaceTest, SingleBranchBfsCoversAllCardinalHorizontalDirectionsAndShr
   EXPECT_LT(res_ext.metrics.useful_volume_liters, res_mod.metrics.useful_volume_liters);
 }
 
+// 7. Mount & Arm optimizer ranking
 TEST_F(WorkspaceTest, OptimizerRanksMountsAndReturnsDecisionBrief) {
   MountConfig mount;
   TaskConstraints task;

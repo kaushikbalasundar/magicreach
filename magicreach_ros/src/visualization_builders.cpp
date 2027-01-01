@@ -483,22 +483,41 @@ visualization_msgs::msg::MarkerArray buildLiveGizmosMsg(
     arr.markers.push_back(std::move(om));
   }
 
-  // 5. Live Oriented Target Grid / Work Zone wireframe (sky blue LINE_LIST + local orientation axes)
-  {
+  // 5. Live Oriented Target Grid / Work Zone graphic (distinct geometry per shape!)
+  if (task.target_zone.shape != "none" && !task.target_zone.shape.empty()) {
     const auto& tz = task.target_zone;
     const magicreach::Mat3 Rz =
         (Eigen::AngleAxisd(tz.rpy.z(), magicreach::Vec3::UnitZ()) *
          Eigen::AngleAxisd(tz.rpy.y(), magicreach::Vec3::UnitY()) *
          Eigen::AngleAxisd(tz.rpy.x(), magicreach::Vec3::UnitX()))
             .toRotationMatrix();
+
+    auto surf = baseMarker("target_zone_box", 49, visualization_msgs::msg::Marker::TRIANGLE_LIST);
+    surf.scale.x = surf.scale.y = surf.scale.z = 1.0;
+    surf.color = rgba(0.22f, 0.74f, 0.97f, tz.shape == "surface" ? 0.24f : 0.13f);
+
     auto wire = baseMarker("target_zone_box", 50, visualization_msgs::msg::Marker::LINE_LIST);
-    wire.scale.x = 0.004;
-    wire.color = rgba(0.22f, 0.74f, 0.97f, 0.85f);
+    wire.scale.x = 0.005;
+    wire.color = rgba(0.32f, 0.82f, 1.0f, 0.92f);
+
+    auto pushTriDouble = [&](const magicreach::Vec3& a, const magicreach::Vec3& b, const magicreach::Vec3& c) {
+      const auto pa = toPt(a), pb = toPt(b), pc = toPt(c);
+      surf.points.push_back(pa); surf.points.push_back(pb); surf.points.push_back(pc);
+      surf.points.push_back(pa); surf.points.push_back(pc); surf.points.push_back(pb);
+    };
+    auto pushQuadDouble = [&](const magicreach::Vec3& a, const magicreach::Vec3& b,
+                              const magicreach::Vec3& c, const magicreach::Vec3& d) {
+      pushTriDouble(a, b, c);
+      pushTriDouble(a, c, d);
+    };
 
     if (tz.shape == "cylinder") {
-      constexpr int kSeg = 24;
+      // Smooth 32-segment oriented Cylinder shell + top/bottom caps + circular rings & 8 ribs
+      constexpr int kSeg = 32;
       const double r = 0.5 * tz.size.x();
       const double hz = 0.5 * tz.size.z();
+      const magicreach::Vec3 c_top = tz.center + Rz * magicreach::Vec3(0, 0, hz);
+      const magicreach::Vec3 c_bot = tz.center + Rz * magicreach::Vec3(0, 0, -hz);
       for (int i = 0; i < kSeg; ++i) {
         const double a0 = 2.0 * magicreach::kPi * i / kSeg;
         const double a1 = 2.0 * magicreach::kPi * (i + 1) / kSeg;
@@ -506,16 +525,37 @@ visualization_msgs::msg::MarkerArray buildLiveGizmosMsg(
         const magicreach::Vec3 t1 = tz.center + Rz * magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), hz);
         const magicreach::Vec3 b0 = tz.center + Rz * magicreach::Vec3(r * std::cos(a0), r * std::sin(a0), -hz);
         const magicreach::Vec3 b1 = tz.center + Rz * magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), -hz);
+        pushQuadDouble(b0, b1, t1, t0);
+        pushTriDouble(c_top, t0, t1);
+        pushTriDouble(c_bot, b1, b0);
         wire.points.push_back(toPt(t0)); wire.points.push_back(toPt(t1));
         wire.points.push_back(toPt(b0)); wire.points.push_back(toPt(b1));
-        if (i % 6 == 0) {
+        if (i % 4 == 0) {
           wire.points.push_back(toPt(b0)); wire.points.push_back(toPt(t0));
         }
       }
-    } else {
+    } else if (tz.shape == "surface") {
+      // Flat oriented 2D Surface plane: translucent quad + crisp perimeter + 4x4 interior grid mesh
       const double hx = 0.5 * tz.size.x();
       const double hy = 0.5 * tz.size.y();
-      const double hz = (tz.shape == "surface") ? 0.002 : 0.5 * tz.size.z();
+      const magicreach::Vec3 p00 = tz.center + Rz * magicreach::Vec3(-hx, -hy, 0.0);
+      const magicreach::Vec3 p10 = tz.center + Rz * magicreach::Vec3(+hx, -hy, 0.0);
+      const magicreach::Vec3 p11 = tz.center + Rz * magicreach::Vec3(+hx, +hy, 0.0);
+      const magicreach::Vec3 p01 = tz.center + Rz * magicreach::Vec3(-hx, +hy, 0.0);
+      pushQuadDouble(p00, p10, p11, p01);
+      constexpr int kDiv = 4;
+      for (int i = 0; i <= kDiv; ++i) {
+        const double f = -1.0 + 2.0 * static_cast<double>(i) / kDiv;
+        wire.points.push_back(toPt(tz.center + Rz * magicreach::Vec3(f * hx, -hy, 0.0)));
+        wire.points.push_back(toPt(tz.center + Rz * magicreach::Vec3(f * hx, +hy, 0.0)));
+        wire.points.push_back(toPt(tz.center + Rz * magicreach::Vec3(-hx, f * hy, 0.0)));
+        wire.points.push_back(toPt(tz.center + Rz * magicreach::Vec3(+hx, f * hy, 0.0)));
+      }
+    } else {
+      // Oriented 3D Box: translucent 6-face shell + crisp 12-edge wireframe
+      const double hx = 0.5 * tz.size.x();
+      const double hy = 0.5 * tz.size.y();
+      const double hz = 0.5 * tz.size.z();
       const magicreach::Vec3 c[8] = {
           tz.center + Rz * magicreach::Vec3(-hx, -hy, -hz),
           tz.center + Rz * magicreach::Vec3(+hx, -hy, -hz),
@@ -526,6 +566,14 @@ visualization_msgs::msg::MarkerArray buildLiveGizmosMsg(
           tz.center + Rz * magicreach::Vec3(+hx, +hy, +hz),
           tz.center + Rz * magicreach::Vec3(-hx, +hy, +hz),
       };
+      constexpr int kFaces[6][4] = {
+          {0, 1, 2, 3}, {4, 5, 6, 7},
+          {0, 1, 5, 4}, {2, 3, 7, 6},
+          {1, 2, 6, 5}, {3, 0, 4, 7},
+      };
+      for (const auto& f : kFaces) {
+        pushQuadDouble(c[f[0]], c[f[1]], c[f[2]], c[f[3]]);
+      }
       constexpr int kE[12][2] = {
           {0, 1}, {1, 2}, {2, 3}, {3, 0},
           {4, 5}, {5, 6}, {6, 7}, {7, 4},
@@ -536,6 +584,7 @@ visualization_msgs::msg::MarkerArray buildLiveGizmosMsg(
         wire.points.push_back(toPt(c[e[1]]));
       }
     }
+    if (!surf.points.empty()) arr.markers.push_back(std::move(surf));
     arr.markers.push_back(std::move(wire));
 
     // RGB local orientation triad at Target Zone center so Roll/Pitch/Yaw orientation is unmistakable

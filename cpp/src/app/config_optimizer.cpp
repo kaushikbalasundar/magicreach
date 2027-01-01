@@ -16,7 +16,17 @@ std::vector<ConfigCandidate> envisionConfigurations(
     bool include_other_arms) {
   std::vector<ConfigCandidate> candidates;
 
-  const auto& tc = task.target_zone.center;
+  const auto cur = catalog.getRobot(current_robot_id);
+  TaskConstraints eval_task = task;
+  if (eval_task.target_zone.shape == "none" || eval_task.target_zone.shape.empty()) {
+    const double R = std::max(0.35, cur->metadata.max_reach_m);
+    eval_task.target_zone.shape = "box";
+    eval_task.target_zone.center = Vec3(R * 0.50, 0.0, R * 0.30);
+    eval_task.target_zone.size = Vec3(R * 0.45, R * 0.45, R * 0.25);
+    eval_task.target_zone.rpy = Vec3::Zero();
+  }
+
+  const auto& tc = eval_task.target_zone.center;
   const std::vector<std::tuple<std::string, std::string, MountConfig>> presets = {
       {"tabletop", "Standard Tabletop", current_mount},
       {"pedestal", "Elevated Pedestal (+25 cm)",
@@ -33,9 +43,8 @@ std::vector<ConfigCandidate> envisionConfigurations(
   fast_opts.fast_target_only = true;
   fast_opts.target_grid_dims = {3, 3, 2};
 
-  const auto cur = catalog.getRobot(current_robot_id);
   for (const auto& [pid, title, m] : presets) {
-    const auto res = analyzeWorkspace(*cur->model, *cur->ik_solver, collision, m, task, fast_opts);
+    const auto res = analyzeWorkspace(*cur->model, *cur->ik_solver, collision, m, eval_task, fast_opts);
     const double score = res.metrics.target_coverage_pct * 0.72 +
                          res.metrics.mean_manipulability_norm * 20.0 +
                          std::max(0.0, 100.0 - res.metrics.max_torque_utilization_pct) * 0.08;
@@ -64,7 +73,7 @@ std::vector<ConfigCandidate> envisionConfigurations(
     for (const auto& meta : catalog.listRobots()) {
       if (meta.id == current_robot_id) continue;
       const auto other = catalog.getRobot(meta.id);
-      const auto res = analyzeWorkspace(*other->model, *other->ik_solver, collision, current_mount, task, fast_opts);
+      const auto res = analyzeWorkspace(*other->model, *other->ik_solver, collision, current_mount, eval_task, fast_opts);
       const double score = res.metrics.target_coverage_pct * 0.72 +
                            res.metrics.mean_manipulability_norm * 20.0 +
                            std::max(0.0, 100.0 - res.metrics.max_torque_utilization_pct) * 0.08;

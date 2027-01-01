@@ -22,9 +22,15 @@ class TracIkSolver final : public IIkSolver {
                std::shared_ptr<const ICollisionChecker> collision_checker);
 
   [[nodiscard]] IkSolution solve(const IkRequest& req) const override;
+  [[nodiscard]] std::unique_ptr<IIkSolver> createWorkerClone() const override;
 
  private:
-  [[nodiscard]] TRAC_IK::TRAC_IK& getOrBuildTracIk(const MountConfig& mount) const;
+  TracIkSolver(std::shared_ptr<const IKinematicsModel> model,
+               std::shared_ptr<const ICollisionChecker> collision_checker,
+               KDL::Chain chain,
+               KDL::JntArray q_min,
+               KDL::JntArray q_max);
+  [[nodiscard]] TRAC_IK::TRAC_IK& getOrBuildTracIk(const MountConfig& mount, bool fast_mode) const;
 
   [[nodiscard]] bool solveSingleSeed(
       TRAC_IK::TRAC_IK& solver,
@@ -43,6 +49,7 @@ class TracIkSolver final : public IIkSolver {
   mutable Vec3 cached_tcp_offset_{1e9, 1e9, 1e9};
   mutable Vec3 cached_tcp_rpy_{1e9, 1e9, 1e9};
   mutable std::unique_ptr<TRAC_IK::TRAC_IK> trac_ik_;
+  mutable std::unique_ptr<TRAC_IK::TRAC_IK> trac_ik_fast_;
 };
 
 }  // namespace magicreach

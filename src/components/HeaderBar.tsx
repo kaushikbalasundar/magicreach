@@ -167,10 +167,12 @@ export function HeaderBar({
                 <span className="text-zinc-400">Reach</span>
                 <span className="text-zinc-200">{m.totalReachableVolumeLiters} L</span>
               </div>
-              <div className="flex items-center gap-1.5" title="Target Grid pass percentage">
-                <span className="text-zinc-400">Target Grid</span>
-                <span className={verdictText}>{m.targetCoveragePct}%</span>
-              </div>
+              {analysis?.task.targetZone.shape && analysis.task.targetZone.shape !== "none" && (
+                <div className="flex items-center gap-1.5" title="Target Grid pass percentage">
+                  <span className="text-zinc-400">Target Grid</span>
+                  <span className={verdictText}>{m.targetCoveragePct}%</span>
+                </div>
+              )}
             </div>
           </>
         )}

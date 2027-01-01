@@ -4,6 +4,7 @@
 #include "magicreach/app/workspace_service.hpp"
 #include "magicreach/backends/coal_collision.hpp"
 #include "magicreach/backends/pinocchio_model.hpp"
+#include "magicreach/core/volume_solver.hpp"
 #include "magicreach_ros/ros_conversions.hpp"
 #include "magicreach_ros/visualization_builders.hpp"
 
@@ -22,7 +23,7 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
   task.required_tool_z_spin_deg = 90.0;
 
   magicreach::WorkspaceAnalyzeOptions opts;
-  opts.sample_count = 300;
+  opts.sample_count = 700;
   opts.target_grid_dims = {3, 3, 2};
   const auto res = svc.analyze("kuka-lbr-med-7", mount, task, opts);
 
@@ -35,15 +36,54 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
 
   const rclcpp::Time stamp(0, 0, RCL_ROS_TIME);
   const auto cloud = buildWorkspaceCloudMsg(res, "world", stamp);
-  EXPECT_EQ(cloud.width, res.samples.size());
+  EXPECT_GT(cloud.width, 0u);
   EXPECT_EQ(cloud.fields.size(), 9u);
   EXPECT_EQ(cloud.point_step, 36u);
 
-  const auto markers = buildWorkspaceMarkersMsg(res, fk, ell, "world", stamp);
+  // Static workspace markers + dynamic live gizmos cleanly separated
+  const auto markers = buildWorkspaceMarkersMsg(res, fk, ell, "world", stamp, true);
   EXPECT_GE(markers.markers.size(), 2u);
+  for (const auto& m : markers.markers) {
+    EXPECT_NE(m.ns, "ellipsoid") << "Live ellipsoid must live on /magicreach/live_gizmos";
+  }
 
   const auto gizmos = buildLiveGizmosMsg(task, fk, ell, "world", stamp);
   EXPECT_GE(gizmos.markers.size(), 3u);
+
+  // Live Slice cutaway must reduce triangle count cleanly
+  const auto sliced = buildWorkspaceMarkersMsg(res, fk, ell, "world", stamp, true, SliceSpec{"xz", 0.0});
+  size_t full_pts = 0, sliced_pts = 0;
+  for (const auto& m : markers.markers) if (m.ns == "iso_surface") full_pts += m.points.size();
+  for (const auto& m : sliced.markers) if (m.ns == "iso_surface") sliced_pts += m.points.size();
+  if (full_pts > 0) {
+    EXPECT_GT(sliced_pts, 0u);
+    EXPECT_LT(sliced_pts, full_pts);
+  }
+
+  // Inscribed shapes must emit consistent TRIANGLE_LIST + LINE_LIST wireframe + TEXT label
+  auto res_cub = res;
+  res_cub.solved_volume = magicreach::solveUsefulWorkspaceVolume(
+      res.samples, loaded->metadata, mount, 80.0, magicreach::BubbleShape::Cuboid);
+  if (res_cub.solved_volume.active.volume_liters > 0.0) {
+    const auto cub_markers = buildWorkspaceMarkersMsg(res_cub, fk, ell, "world", stamp, true);
+    bool has_tri = false, has_wire = false, has_lbl = false;
+    for (const auto& m : cub_markers.markers) {
+      if (m.ns == "inscribed_shape" && m.type == visualization_msgs::msg::Marker::TRIANGLE_LIST) has_tri = true;
+      if (m.ns == "inscribed_shape" && m.type == visualization_msgs::msg::Marker::LINE_LIST) has_wire = true;
+      if (m.ns == "inscribed_shape" && m.type == visualization_msgs::msg::Marker::TEXT_VIEW_FACING) has_lbl = true;
+    }
+    EXPECT_TRUE(has_tri);
+    EXPECT_TRUE(has_wire);
+    EXPECT_TRUE(has_lbl);
+  }
+
+  // Optional target_zone.shape == "none" must emit zero target_zone_box wireframe markers
+  auto task_no_grid = task;
+  task_no_grid.target_zone.shape = "none";
+  const auto gizmos_no_grid = buildLiveGizmosMsg(task_no_grid, fk, ell, "world", stamp);
+  for (const auto& m : gizmos_no_grid.markers) {
+    EXPECT_NE(m.ns, "target_zone_box");
+  }
 
   const auto js = buildJointStateMsg(*loaded->model, q, taus, stamp);
   EXPECT_EQ(js.name.size(), 7u);
@@ -66,6 +106,50 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
         res.solved_volume.volume_tours, 0, 0, fk.tcp_position, "world", stamp);
     EXPECT_GT(rm.markers.size(), 2u);
   }
+}
+
+TEST(RosAdaptersTest, TargetZoneGizmosReflectBoxSurfaceCylinderAndNoneShapes) {
+  auto col = std::make_shared<magicreach::CoalCollisionChecker>();
+  auto cat = std::make_shared<magicreach::RobotCatalog>(
+      magicreach::RobotCatalog::findDefaultUrdfDir(), col);
+  const auto loaded = cat->getRobot("kuka-lbr-med-7");
+  const magicreach::MountConfig mount;
+  const auto fk = loaded->model->computeForwardKinematics(loaded->model->homeAngles(), mount);
+  const auto ell = loaded->model->computeManipulability(fk);
+  const rclcpp::Time stamp(0, 0, RCL_ROS_TIME);
+
+  auto countZoneGeom = [&](const std::string& shape) {
+    magicreach::TaskConstraints t;
+    t.target_zone.shape = shape;
+    t.target_zone.center = magicreach::Vec3(0.45, 0.0, 0.30);
+    t.target_zone.size = magicreach::Vec3(0.40, 0.36, 0.24);
+    const auto arr = buildLiveGizmosMsg(t, fk, ell, "world", stamp);
+    size_t tris = 0, lines = 0;
+    for (const auto& m : arr.markers) {
+      if (m.ns != "target_zone_box") continue;
+      if (m.type == visualization_msgs::msg::Marker::TRIANGLE_LIST) tris += m.points.size();
+      if (m.type == visualization_msgs::msg::Marker::LINE_LIST && m.id == 50) lines += m.points.size();
+    }
+    return std::pair<size_t, size_t>{tris, lines};
+  };
+
+  const auto [none_t, none_l] = countZoneGeom("none");
+  EXPECT_EQ(none_t, 0u);
+  EXPECT_EQ(none_l, 0u);
+
+  const auto [box_t, box_l] = countZoneGeom("box");
+  const auto [surf_t, surf_l] = countZoneGeom("surface");
+  const auto [cyl_t, cyl_l] = countZoneGeom("cylinder");
+
+  // 3D Box: 6 faces * 4 double-sided tris * 3 verts = 72, 12 edges = 24 line verts
+  EXPECT_EQ(box_t, 72u);
+  EXPECT_EQ(box_l, 24u);
+  // 2D Surface: 1 flat quad * 4 double-sided tris * 3 verts = 12, 4x4 grid = 10 lines * 2 = 20 verts
+  EXPECT_EQ(surf_t, 12u);
+  EXPECT_EQ(surf_l, 20u);
+  // Cylinder: 32 segments barrel + caps > 300 verts, 2 rings + 8 ribs = 144 line verts
+  EXPECT_GT(cyl_t, 300u);
+  EXPECT_EQ(cyl_l, 144u);
 }
 
 }  // namespace

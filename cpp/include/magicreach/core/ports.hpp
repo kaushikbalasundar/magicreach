@@ -63,6 +63,9 @@ class IIkSolver {
   virtual ~IIkSolver() = default;
 
   [[nodiscard]] virtual IkSolution solve(const IkRequest& req) const = 0;
+
+  /** Creates a lightweight thread-private clone for lock-free parallel IK solving. */
+  [[nodiscard]] virtual std::unique_ptr<IIkSolver> createWorkerClone() const = 0;
 };
 
 }  // namespace magicreach

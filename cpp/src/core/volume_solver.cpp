@@ -122,21 +122,51 @@ VoxelGridField buildVoxelDensityField(
   std::vector<float> tot_w(total, 0.0f);
   std::vector<float> use_w(total, 0.0f);
   std::vector<float> min_use_d2(total, 1e9f);
-  const double sigma = 0.85 * g.h;
+
+  // Estimate actual nearest-neighbor spacing of the sampled capability map (O(1) on <= 120 probes)
+  // so interior midpoints (0.866 * h_sample) never create checkerboard Swiss-cheese holes while
+  // exterior overhang (> 0.94 * h_sample) stays tightly clamped to the true reachable boundary.
+  double h_sample = g.h;
+  if (samples.size() >= 24) {
+    std::vector<double> nn_dists;
+    const size_t probe_step = std::max<size_t>(1, samples.size() / 100);
+    nn_dists.reserve(110);
+    for (size_t i = 0; i < samples.size(); i += probe_step) {
+      double best_d2 = 1e9;
+      const Vec3& pi = samples[i].position;
+      for (size_t j = 0; j < samples.size(); ++j) {
+        if (i == j) continue;
+        const double d2 = (pi - samples[j].position).squaredNorm();
+        if (d2 > 1e-6 && d2 < best_d2) best_d2 = d2;
+      }
+      if (best_d2 < 1e8) nn_dists.push_back(std::sqrt(best_d2));
+    }
+    if (!nn_dists.empty()) {
+      std::nth_element(nn_dists.begin(), nn_dists.begin() + nn_dists.size() / 2, nn_dists.end());
+      h_sample = std::clamp(nn_dists[nn_dists.size() / 2], g.h, g.h * 2.4);
+    }
+  }
+
+  const double eff_h = std::max(g.h, h_sample);
+  const double sigma = 0.95 * eff_h;
   const double inv2sig2 = 1.0 / (2.0 * sigma * sigma);
-  const float max_support_d2 = static_cast<float>((0.95 * g.h) * (0.95 * g.h));
+  const float max_support_d2 = static_cast<float>((0.96 * eff_h) * (0.96 * eff_h));
+  const int rad = std::clamp(static_cast<int>(std::ceil(2.1 * eff_h / g.h)), 2, 4);
 
   for (const auto& s : samples) {
     const int gx = static_cast<int>(std::round((s.position.x() - g.origin.x()) / g.h));
     const int gy = static_cast<int>(std::round((s.position.y() - g.origin.y()) / g.h));
     const int gz = static_cast<int>(std::round((s.position.z() - g.origin.z()) / g.h));
-    for (int dx = -2; dx <= 2; ++dx) {
+    const float rel = s.useful
+                          ? static_cast<float>(s.task_reliability > 0.0 ? s.task_reliability : 1.0)
+                          : 0.0f;
+    for (int dx = -rad; dx <= rad; ++dx) {
       const int ix = gx + dx;
       if (ix < 1 || ix >= g.nx - 1) continue;
-      for (int dy = -2; dy <= 2; ++dy) {
+      for (int dy = -rad; dy <= rad; ++dy) {
         const int iy = gy + dy;
         if (iy < 1 || iy >= g.ny - 1) continue;
-        for (int dz = -2; dz <= 2; ++dz) {
+        for (int dz = -rad; dz <= rad; ++dz) {
           const int iz = gz + dz;
           if (iz < 1 || iz >= g.nz - 1) continue;
           const Vec3 gp = g.centerOf(ix, iy, iz);
@@ -144,8 +174,8 @@ VoxelGridField buildVoxelDensityField(
           const float w = static_cast<float>(std::exp(-d2 * inv2sig2));
           const size_t k = g.idx(ix, iy, iz);
           tot_w[k] += w;
-          if (s.useful) {
-            use_w[k] += w;
+          if (rel > 0.0f) {
+            use_w[k] += w * rel;
             if (static_cast<float>(d2) < min_use_d2[k]) {
               min_use_d2[k] = static_cast<float>(d2);
             }
@@ -156,8 +186,14 @@ VoxelGridField buildVoxelDensityField(
   }
 
   const double iso = std::clamp(threshold_pct, 0.0, 100.0) / 100.0;
-  const float min_occ = (iso >= 0.75) ? 0.45f : 0.20f;
-  const double prior_w = (iso > 0.01) ? 0.22 : 0.0;
+  float peak_w = 1.0f;
+  for (float tw : tot_w) {
+    if (tw > peak_w) peak_w = tw;
+  }
+  // Uniform relative occupancy cutoff across all thresholds [0%..100%]: guarantees exact
+  // monotonicity Vol(0%) >= Vol(20%) >= ... >= Vol(100%) and hugs the true physical boundary!
+  const float min_occ = std::max(0.22f, 0.36f * peak_w);
+  const double prior_w = (iso > 0.01) ? 0.03 * static_cast<double>(peak_w) : 0.0;
   g.field.assign(total, -1.0f);
   g.rho_val.assign(total, 0.0f);
 
@@ -188,7 +224,7 @@ VoxelGridField buildVoxelDensityField(
           g.field[k] = (use_w[k] > 0.04f) ? (tot_w[k] - min_occ) : -0.5f;
         } else if (iso >= 0.999) {
           g.field[k] =
-              (tot_w[k] >= 0.75f && rho_raw >= 0.985) ? static_cast<float>(rho_raw - 0.985) : -0.5f;
+              (tot_w[k] >= 0.35f && rho_raw >= 0.94) ? static_cast<float>(rho_raw - 0.94) : -0.5f;
         } else {
           g.field[k] = static_cast<float>(rho - iso);
         }

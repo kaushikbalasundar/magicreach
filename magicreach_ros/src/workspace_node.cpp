@@ -365,6 +365,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
       active_robot_ = service_->getRobot(this->get_parameter("default_arm").as_string());
       current_q_ = active_robot_->model->homeAngles();
       task_.approach.mode = magicreach::ApproachMode::Any;
+      task_.target_zone.shape = "none";
       task_.payload_kg = 1.5;
       task_.min_reachability_pct = 80.0;
       publishPreviewLocked();
@@ -505,6 +506,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
         {"single_branch", task_.enforce_single_branch},
         {"threshold_pct", task_.min_reachability_pct},
         {"shape", magicreach::toString(task_.bubble_shape)},
+        {"target_shape", task_.target_zone.shape},
         {"obstacles", task_.obstacles.size()},
     };
   }

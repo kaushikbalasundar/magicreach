@@ -816,15 +816,17 @@ export function LeftSidebar({
       {/* ==================== STEP 2: SCENE (TARGET GRID, MOUNT & OBSTACLES) ==================== */}
       {activeStep === "scene" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
-          {/* Target Grid (Work Zone) — Position, Size, Shape & Roll/Pitch/Yaw Orientation */}
+          {/* Optional Target Grid (Work Zone) — OFF by default; enable to probe a specific box/surface/cylinder */}
           <div className="p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-[11px] font-semibold text-zinc-200">
-                  Target Grid (Work Zone)
+                  Target Grid (Optional)
                 </div>
                 <div className="text-[10px] text-zinc-500">
-                  Position, size &amp; rotate the 3D probe grid live
+                  {task.targetZone.shape === "none"
+                    ? "Off — discovering full feasible volume"
+                    : "Position, size & orient a specific work zone"}
                 </div>
               </div>
               <button
@@ -834,124 +836,266 @@ export function LeftSidebar({
                     ...task,
                     targetZone: {
                       ...task.targetZone,
-                      center: [0.46, 0, 0.22],
-                      size: [0.42, 0.34, 0.16],
-                      rpy: [0, 0, 0],
+                      shape: task.targetZone.shape === "none" ? "box" : "none",
                     },
                   })
                 }
-                className="text-[10px] text-zinc-500 hover:text-sky-300"
+                className={`rounded border px-2 py-0.5 text-[10px] font-medium transition ${
+                  task.targetZone.shape !== "none"
+                    ? "border-sky-500 bg-sky-500/15 text-sky-200"
+                    : "border-[#2d323e] bg-[#101216] text-zinc-400 hover:text-zinc-200"
+                }`}
               >
-                Reset
+                {task.targetZone.shape !== "none" ? "ON" : "OFF"}
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1">
-              {(
-                [
-                  { id: "box", label: "3D Box" },
-                  { id: "surface", label: "2D Surface" },
-                  { id: "cylinder", label: "Cylinder" },
-                ] as const
-              ).map((sh) => (
-                <button
-                  key={sh.id}
-                  type="button"
-                  onClick={() =>
-                    onTaskChange({
-                      ...task,
-                      targetZone: { ...task.targetZone, shape: sh.id },
-                    })
-                  }
-                  className={`rounded border py-1 text-[10px] font-medium transition ${
-                    task.targetZone.shape === sh.id
-                      ? "border-sky-500 bg-sky-500/15 text-sky-200"
-                      : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  {sh.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Center Position X, Y, Z */}
-            <div className="grid grid-cols-3 gap-2">
-              {(["X", "Y", "Z"] as const).map((axis, idx) => (
-                <label key={axis} className="space-y-0.5">
-                  <div className="flex justify-between font-mono text-[9px] text-zinc-400">
-                    <span>Pos {axis}</span>
-                    <span className="text-zinc-200 tabular">{task.targetZone.center[idx].toFixed(2)}m</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={idx === 2 ? -0.2 : -0.9}
-                    max={idx === 2 ? 1.1 : 0.9}
-                    step={0.02}
-                    value={task.targetZone.center[idx]}
-                    onChange={(e) => {
-                      const next: Vec3 = [...task.targetZone.center];
-                      next[idx] = Number(e.target.value);
-                      onTaskChange({ ...task, targetZone: { ...task.targetZone, center: next } });
-                    }}
-                    className="w-full"
-                  />
-                </label>
-              ))}
-            </div>
-
-            {/* Extents W, D, H */}
-            <div className="grid grid-cols-3 gap-2">
-              {(["W", "D", "H"] as const).map((dim, idx) => (
-                <label key={dim} className="space-y-0.5">
-                  <div className="flex justify-between font-mono text-[9px] text-zinc-400">
-                    <span>Size {dim}</span>
-                    <span className="text-zinc-200 tabular">{(task.targetZone.size[idx] * 100).toFixed(0)}cm</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.06}
-                    max={1.0}
-                    step={0.02}
-                    value={task.targetZone.size[idx]}
-                    onChange={(e) => {
-                      const next: Vec3 = [...task.targetZone.size];
-                      next[idx] = Number(e.target.value);
-                      onTaskChange({ ...task, targetZone: { ...task.targetZone, size: next } });
-                    }}
-                    className="w-full"
-                  />
-                </label>
-              ))}
-            </div>
-
-            {/* Orientation Roll, Pitch, Yaw */}
-            <div className="grid grid-cols-3 gap-2">
-              {(["Roll", "Pitch", "Yaw"] as const).map((ang, idx) => {
-                const rpy = task.targetZone.rpy ?? [0, 0, 0];
-                const deg = Math.round(rpy[idx] * RAD2DEG);
-                return (
-                  <label key={ang} className="space-y-0.5">
-                    <div className="flex justify-between font-mono text-[9px] text-zinc-400">
-                      <span>{ang}</span>
-                      <span className="text-sky-300 tabular">{deg}°</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-180}
-                      max={180}
-                      step={5}
-                      value={deg}
-                      onChange={(e) => {
-                        const next: Vec3 = [...rpy];
-                        next[idx] = Number(e.target.value) * DEG2RAD;
-                        onTaskChange({ ...task, targetZone: { ...task.targetZone, rpy: next } });
+            {task.targetZone.shape !== "none" && (
+              <>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: "box", label: "3D Box" },
+                      { id: "surface", label: "2D Surface" },
+                      { id: "cylinder", label: "Cylinder" },
+                    ] as const
+                  ).map((sh) => (
+                    <button
+                      key={sh.id}
+                      type="button"
+                      onClick={() => {
+                        const prev = task.targetZone.size;
+                        const nextSize: Vec3 =
+                          sh.id === "cylinder"
+                            ? [prev[0], prev[0], Math.max(0.12, prev[2])]
+                            : sh.id === "surface"
+                            ? [prev[0], prev[1], 0.02]
+                            : [prev[0], prev[1], Math.max(0.12, prev[2])];
+                        const prevRpy = task.targetZone.rpy ?? [0, 0, 0];
+                        const nextRpy: Vec3 =
+                          sh.id === "cylinder" ? [prevRpy[0], prevRpy[1], 0] : prevRpy;
+                        onTaskChange({
+                          ...task,
+                          targetZone: {
+                            ...task.targetZone,
+                            shape: sh.id,
+                            size: nextSize,
+                            rpy: nextRpy,
+                          },
+                        });
                       }}
-                      className="w-full"
-                    />
-                  </label>
-                );
-              })}
-            </div>
+                      className={`rounded border py-1 text-[10px] font-medium transition ${
+                        task.targetZone.shape === sh.id
+                          ? "border-sky-500 bg-sky-500/15 text-sky-200"
+                          : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {sh.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Center Position X, Y, Z */}
+                <div className="grid grid-cols-3 gap-2">
+                  {(["X", "Y", "Z"] as const).map((axis, idx) => (
+                    <label key={axis} className="space-y-0.5">
+                      <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                        <span>Pos {axis}</span>
+                        <span className="text-zinc-200 tabular">{task.targetZone.center[idx].toFixed(2)}m</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={idx === 2 ? -0.2 : -0.9}
+                        max={idx === 2 ? 1.1 : 0.9}
+                        step={0.02}
+                        value={task.targetZone.center[idx]}
+                        onChange={(e) => {
+                          const next: Vec3 = [...task.targetZone.center];
+                          next[idx] = Number(e.target.value);
+                          onTaskChange({ ...task, targetZone: { ...task.targetZone, center: next } });
+                        }}
+                        className="w-full"
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                {/* Shape-Specific Dimensions */}
+                {task.targetZone.shape === "box" && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["Width X", "Depth Y", "Height Z"] as const).map((label, idx) => (
+                      <label key={label} className="space-y-0.5">
+                        <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                          <span>{label}</span>
+                          <span className="text-zinc-200 tabular">
+                            {(task.targetZone.size[idx] * 100).toFixed(0)}cm
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.06}
+                          max={1.0}
+                          step={0.02}
+                          value={task.targetZone.size[idx]}
+                          onChange={(e) => {
+                            const next: Vec3 = [...task.targetZone.size];
+                            next[idx] = Number(e.target.value);
+                            onTaskChange({ ...task, targetZone: { ...task.targetZone, size: next } });
+                          }}
+                          className="w-full"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {task.targetZone.shape === "surface" && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { label: "Width (X)", idx: 0 },
+                        { label: "Depth (Y)", idx: 1 },
+                      ] as const
+                    ).map(({ label, idx }) => (
+                      <label key={label} className="space-y-0.5">
+                        <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                          <span>{label}</span>
+                          <span className="text-zinc-200 tabular">
+                            {(task.targetZone.size[idx] * 100).toFixed(0)}cm
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.08}
+                          max={1.0}
+                          step={0.02}
+                          value={task.targetZone.size[idx]}
+                          onChange={(e) => {
+                            const next: Vec3 = [...task.targetZone.size];
+                            next[idx] = Number(e.target.value);
+                            next[2] = 0.02;
+                            onTaskChange({ ...task, targetZone: { ...task.targetZone, size: next } });
+                          }}
+                          className="w-full"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {task.targetZone.shape === "cylinder" && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                        <span>Diameter Ø</span>
+                        <span className="text-zinc-200 tabular">
+                          {(task.targetZone.size[0] * 100).toFixed(0)}cm
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.08}
+                        max={1.0}
+                        step={0.02}
+                        value={task.targetZone.size[0]}
+                        onChange={(e) => {
+                          const d = Number(e.target.value);
+                          onTaskChange({
+                            ...task,
+                            targetZone: {
+                              ...task.targetZone,
+                              size: [d, d, task.targetZone.size[2]],
+                            },
+                          });
+                        }}
+                        className="w-full"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                        <span>Height H</span>
+                        <span className="text-zinc-200 tabular">
+                          {(task.targetZone.size[2] * 100).toFixed(0)}cm
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.06}
+                        max={1.0}
+                        step={0.02}
+                        value={task.targetZone.size[2]}
+                        onChange={(e) => {
+                          const next: Vec3 = [...task.targetZone.size];
+                          next[2] = Number(e.target.value);
+                          onTaskChange({ ...task, targetZone: { ...task.targetZone, size: next } });
+                        }}
+                        className="w-full"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* Shape-Specific Orientation (Axisymmetric Cylinder uses Tilt X / Tilt Y; Box & Surface use Roll / Pitch / Yaw) */}
+                {task.targetZone.shape === "cylinder" ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["Tilt X", "Tilt Y"] as const).map((ang, idx) => {
+                      const rpy = task.targetZone.rpy ?? [0, 0, 0];
+                      const deg = Math.round(rpy[idx] * RAD2DEG);
+                      return (
+                        <label key={ang} className="space-y-0.5">
+                          <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                            <span>{ang}</span>
+                            <span className="text-sky-300 tabular">{deg}°</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-180}
+                            max={180}
+                            step={5}
+                            value={deg}
+                            onChange={(e) => {
+                              const next: Vec3 = [...rpy];
+                              next[idx] = Number(e.target.value) * DEG2RAD;
+                              next[2] = 0;
+                              onTaskChange({ ...task, targetZone: { ...task.targetZone, rpy: next } });
+                            }}
+                            className="w-full"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["Roll", "Pitch", "Yaw"] as const).map((ang, idx) => {
+                      const rpy = task.targetZone.rpy ?? [0, 0, 0];
+                      const deg = Math.round(rpy[idx] * RAD2DEG);
+                      return (
+                        <label key={ang} className="space-y-0.5">
+                          <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                            <span>{ang}</span>
+                            <span className="text-sky-300 tabular">{deg}°</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-180}
+                            max={180}
+                            step={5}
+                            value={deg}
+                            onChange={(e) => {
+                              const next: Vec3 = [...rpy];
+                              next[idx] = Number(e.target.value) * DEG2RAD;
+                              onTaskChange({ ...task, targetZone: { ...task.targetZone, rpy: next } });
+                            }}
+                            className="w-full"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
           {/* Draggable 3D Obstacles */}

@@ -6,14 +6,18 @@
 #include "magicreach/core/volume_solver.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <mutex>
 #include <queue>
 #include <random>
 #include <sstream>
+#include <thread>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace magicreach {
@@ -45,6 +49,7 @@ bool isPointInTargetZone(const Vec3& p, const TargetZone& z) {
 
 std::vector<Vec3> generateTargetGridPoints(const TargetZone& z,
                                            const std::array<int, 3>& dims) {
+  if (z.shape == "none" || z.shape.empty()) return {};
   const int nx = std::max(1, dims[0]);
   const int ny = std::max(1, dims[1]);
   const int nz = (z.shape == "surface") ? 1 : std::max(1, dims[2]);
@@ -101,6 +106,7 @@ struct RawSample {
   bool collision_free{true};
   bool torque_feasible{true};
   bool branch_connected{true};
+  double task_reliability{0.0};
 };
 
 }  // namespace
@@ -316,6 +322,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
           col_free,
           torque_ok,
           can_expand,
+          can_expand ? 1.0 : 0.0,
       });
 
       if (can_expand || q_parent == nullptr) {
@@ -362,89 +369,303 @@ WorkspaceAnalysisResult analyzeWorkspace(
         push_node(nk, ik.joint_angles, &cur.q, &cur.pos);
       }
     }
-  } else {
-    // Deterministic Monte Carlo FK workspace sampling
+  } else if (!options.fast_target_only) {
+    // =========================================================================
+    // Multi-Threaded 3D Task-Space IK Capability Map (Zacharias / MoveIt Standard)
+    // Evaluates a structured 3D voxel grid directly with warm-started TRAC-IK
+    // against the exact Approach Cone, Tool-Z Spin, Coal Collisions, Pinocchio
+    // Gravity Torques, Velocity Polytope, and 6-DOF SVD Singularities.
+    // =========================================================================
+    emit_progress(5.0, "Discovering kinematic reach envelope (Pinocchio FK)", 0, 1200);
+
     std::mt19937 rng(options.seed);
     std::uniform_real_distribution<double> uni(0.0, 1.0);
-    Eigen::VectorXd q(n);
+    Eigen::VectorXd q_fk(n);
 
-    // For unconstrained or coaxial-flange analytical Tool-Z spin (where spin <= last_joint_half_deg
-    // and Pinocchio FK+spin is ~0.04 ms/sample), oversample to 4200 poses so approach-constrained
-    // cones get dense, smooth 3D coverage with zero sparse holes.
-    const bool fast_analytical_spin = (required_spin <= 0.0) || (required_spin <= last_joint_half_deg);
-    const int effective_samples =
-        (fast_analytical_spin && sample_count >= 600)
-            ? std::max(sample_count, 4200)
-            : sample_count;
-    raw_samples.reserve(static_cast<size_t>(effective_samples));
-    const int eff_stride = std::max(1, effective_samples / 16);
-    for (int s = 0; s < effective_samples; ++s) {
-      if (s % eff_stride == 0) {
-        const double frac = static_cast<double>(s) / std::max(1, effective_samples);
-        emit_progress(6.0 + frac * 59.0,
-                      required_spin > 0.0
-                          ? "Sampling kinematics, Coal collisions & Tool-Z spin"
-                          : "Sampling kinematics, gravity torques & Coal collisions",
-                      s, effective_samples);
-      }
+    Vec3 fk_min = Vec3::Constant(1e9);
+    Vec3 fk_max = Vec3::Constant(-1e9);
+    Vec3 fk_centroid = Vec3::Zero();
+    constexpr int kFkDiscovery = 1200;
+
+    struct FkSeed {
+      Vec3 pos;
+      Eigen::VectorXd q;
+    };
+    std::vector<FkSeed> fk_seeds;
+    fk_seeds.reserve(kFkDiscovery);
+
+    for (int s = 0; s < kFkDiscovery; ++s) {
       for (int i = 0; i < n; ++i) {
         const auto& j = joints[static_cast<size_t>(i)];
         const double lo = (j.type == JointType::Continuous) ? -kPi : j.lower;
         const double hi = (j.type == JointType::Continuous) ? kPi : j.upper;
-        // Sample inside full kinematic range; keep a tiny 1% interior margin so redundant/flange
-        // joints don't artificially fail joint-limit checks at nominal interior positions.
-        const double pad = (j.type == JointType::Continuous) ? 0.0 : 0.015 * (hi - lo);
-        q[i] = (lo + pad) + uni(rng) * ((hi - pad) - (lo + pad));
+        const double pad = (j.type == JointType::Continuous) ? 0.0 : 0.02 * (hi - lo);
+        q_fk[i] = (lo + pad) + uni(rng) * ((hi - pad) - (lo + pad));
       }
-
-      const auto fk = model.computeForwardKinematics(q, mount);
+      const auto fk = model.computeForwardKinematics(q_fk, mount);
       const auto ell = model.computeManipulability(fk);
-      const auto [taus, max_tau] = model.computeStaticTorques(q, fk, mount, task.payload_kg);
-      const auto vel = computeVelocityCapabilities(model, fk, req_lin_speed, req_ang_speed);
-      const auto col = collision_checker.checkAllCollisions(fk, task.obstacles);
-      const bool meets_app =
-          (task.approach.mode == ApproachMode::Any) ||
-          (task.approach.errorDeg(fk.tool_axis) <= task.approach.max_tilt_deg);
-      const bool torque_ok = max_tau <= torque_limit_ratio;
-      const bool vel_ok = vel.feasible;
-      if (!vel_ok) blocked_vel++;
+      if (ell.yoshikawa > max_raw_manip) max_raw_manip = ell.yoshikawa;
+      max_reach_r = std::max(max_reach_r, (fk.tcp_position - mount.base_position).norm());
+      fk_min = fk_min.cwiseMin(fk.tcp_position);
+      fk_max = fk_max.cwiseMax(fk.tcp_position);
+      fk_centroid += fk.tcp_position;
+      fk_seeds.push_back({fk.tcp_position, q_fk});
+    }
+    fk_centroid /= static_cast<double>(kFkDiscovery);
 
-      double spin_deg = last_joint_half_deg;
-      if (required_spin > 0.0 && meets_app && col.collision_free && torque_ok && vel_ok) {
-        AxialSpinOptions sopt;
-        sopt.mount = mount;
-        sopt.obstacles = task.obstacles;
-        sopt.max_total_span_deg = spin_cap_deg;
-        sopt.step_deg = 30.0;
-        sopt.position_tolerance_m = std::max(0.018, meta.max_reach_m * 0.022);
-        sopt.required_angular_speed_deg_s = req_ang_speed;
-        spin_deg = computeContinuousToolZSpin(model, ik_solver, collision_checker, q, sopt)
-                       .achievable_spin_deg;
-      } else if (required_spin > 0.0) {
-        spin_deg = 0.0;
+    // Build structured 3D Cartesian grid over the robot's physical bounding box
+    const Vec3 span = fk_max - fk_min;
+    const double max_span = std::max({span.x(), span.y(), span.z(), 0.25});
+    const int target_res = (sample_count >= 1200) ? 15 : (sample_count >= 800 ? 13 : 10);
+    const double h_grid = std::max(0.050, max_span / static_cast<double>(target_res - 1));
+    const int nx = std::clamp(static_cast<int>(std::ceil(span.x() / h_grid)) + 1, 5, 18);
+    const int ny = std::clamp(static_cast<int>(std::ceil(span.y() / h_grid)) + 1, 5, 18);
+    const int nz = std::clamp(static_cast<int>(std::ceil(span.z() / h_grid)) + 1, 5, 17);
+    const Vec3 grid_origin = 0.5 * (fk_min + fk_max) -
+                             0.5 * Vec3((nx - 1) * h_grid, (ny - 1) * h_grid, (nz - 1) * h_grid);
+
+    // Spatial hash of Phase-1 FK seeds per grid cell for instant warm-starting
+    std::unordered_map<VoxelKey, Eigen::VectorXd, VoxelKeyHash> cell_seeds;
+    cell_seeds.reserve(kFkDiscovery);
+    for (const auto& fs : fk_seeds) {
+      const VoxelKey vk{
+          static_cast<int>(std::round((fs.pos.x() - grid_origin.x()) / h_grid)),
+          static_cast<int>(std::round((fs.pos.y() - grid_origin.y()) / h_grid)),
+          static_cast<int>(std::round((fs.pos.z() - grid_origin.z()) / h_grid)),
+      };
+      cell_seeds.try_emplace(vk, fs.q);
+    }
+
+    // Group candidate voxels by (ix, iy) column so each worker warm-starts along Z
+    const Isometry3 T_base_world = mount.worldToBase().inverse();
+    const double base_keepout_r = std::clamp(meta.max_reach_m * 0.13, 0.06, 0.12);
+    const double base_keepout_h = std::clamp(meta.max_reach_m * 0.34, 0.13, 0.34);
+    const double max_r_bound = std::max(max_reach_r, meta.max_reach_m) * 1.04;
+
+    struct GridColumn {
+      int ix, iy;
+      std::vector<int> izs;
+    };
+    std::vector<GridColumn> columns;
+    int total_voxels = 0;
+
+    for (int ix = 0; ix < nx; ++ix) {
+      for (int iy = 0; iy < ny; ++iy) {
+        GridColumn col{ix, iy, {}};
+        for (int iz = 0; iz < nz; ++iz) {
+          const Vec3 p(grid_origin.x() + ix * h_grid,
+                       grid_origin.y() + iy * h_grid,
+                       grid_origin.z() + iz * h_grid);
+          if ((p - mount.base_position).norm() > max_r_bound) continue;
+          const Vec3 p_base = T_base_world * p;
+          if (std::hypot(p_base.x(), p_base.y()) < base_keepout_r &&
+              p_base.z() >= -0.10 && p_base.z() <= base_keepout_h) {
+            continue;
+          }
+          // Skip voxels far outside any Phase-1 FK reach neighborhood (> 1.6 * h_grid)
+          bool near_fk = false;
+          for (int dx = -1; dx <= 1 && !near_fk; ++dx) {
+            for (int dy = -1; dy <= 1 && !near_fk; ++dy) {
+              for (int dz = -1; dz <= 1 && !near_fk; ++dz) {
+                if (cell_seeds.contains({ix + dx, iy + dy, iz + dz})) near_fk = true;
+              }
+            }
+          }
+          if (!near_fk) continue;
+          col.izs.push_back(iz);
+          total_voxels++;
+        }
+        if (!col.izs.empty()) columns.push_back(std::move(col));
       }
-      const bool meets_spin = (required_spin <= 0.0) || (spin_deg >= required_spin - 1.0);
+    }
 
-      record_envelope(fk.tcp_position, taus, ell.yoshikawa);
-      raw_samples.push_back(RawSample{
-          fk.tcp_position,
-          fk.tool_axis,
-          q,
-          ell.yoshikawa,
-          ell.isotropy,
-          max_tau,
-          model.minJointMargin(q),
-          spin_deg,
-          vel.max_linear_speed_ms,
-          vel.max_angular_speed_deg_s,
-          isPointInTargetZone(fk.tcp_position, task.target_zone),
-          meets_app,
-          meets_spin,
-          vel_ok,
-          col.collision_free,
-          torque_ok,
-          true,
-      });
+    // Each Capability Map voxel directly evaluates exact task-space feasibility for the user's
+    // requested approach cone (tolerance), continuous Tool-Z spin, Coal collisions, Pinocchio
+    // gravity torques, velocity polytope, and 6-DOF SVD dexterity. Passing voxels get reliability=1.0
+    // and failing voxels get 0.0; the 3D Gaussian density field rho(p) then produces a smooth,
+    // hole-free 0%..100% spatial reliability gradient from boundary margin to guaranteed core.
+    const int hw_threads = static_cast<int>(std::thread::hardware_concurrency());
+    const int num_workers = std::clamp(hw_threads > 0 ? hw_threads : 4, 1, 8);
+    const double pos_tol_map = std::max(0.014, meta.max_reach_m * 0.018);
+    const double iso_thresh_map = task.min_manipulability * 0.60;
+    const double manip_ref = std::max(max_raw_manip, 1e-6);
+
+    std::atomic<size_t> next_col{0};
+    std::atomic<int> done_voxels{0};
+    std::atomic<int> blocked_vel_atomic{0};
+    std::mutex progress_mtx;
+    std::vector<std::vector<RawSample>> thread_samples(static_cast<size_t>(num_workers));
+
+    auto worker_fn = [&](int tid) {
+      auto local_ik = ik_solver.createWorkerClone();
+      auto& out_vec = thread_samples[static_cast<size_t>(tid)];
+      out_vec.reserve(static_cast<size_t>(total_voxels / num_workers + 32));
+      std::mt19937 local_rng(options.seed + static_cast<uint32_t>(tid * 1009 + 17));
+      std::uniform_real_distribution<double> u01(0.0, 1.0);
+      const Eigen::VectorXd home_q = model.homeAngles();
+
+      while (true) {
+        const size_t cidx = next_col.fetch_add(1, std::memory_order_relaxed);
+        if (cidx >= columns.size()) break;
+        const auto& col = columns[cidx];
+        std::optional<Eigen::VectorXd> warm_q;
+
+        for (int iz : col.izs) {
+          const Vec3 pt(grid_origin.x() + col.ix * h_grid,
+                        grid_origin.y() + col.iy * h_grid,
+                        grid_origin.z() + iz * h_grid);
+
+          // Choose best seed: adjacent Z warm-start or Phase-1 FK seed in this cell
+          std::optional<Eigen::VectorXd> seed_q = warm_q;
+          if (!seed_q.has_value()) {
+            auto it = cell_seeds.find({col.ix, col.iy, iz});
+            if (it != cell_seeds.end()) seed_q = it->second;
+          }
+
+          IkRequest req;
+          req.target_position = pt;
+          req.approach = task.approach;
+          req.mount = mount;
+          req.seed = seed_q;
+          req.obstacles = task.obstacles;
+          req.payload_kg = task.payload_kg;
+          req.position_tolerance_m = pos_tol_map;
+          req.timeout_sec = 0.0012;
+          req.multi_start = false;
+          req.strategy = IkSolveStrategy::Speed;
+
+          auto sol = local_ik->solve(req);
+          const bool reachable = sol.position_error_m <= pos_tol_map * 1.45;
+          if (!reachable) {
+            // Try once more with yaw-aligned seed pointing directly toward pt
+            Eigen::VectorXd yaw_seed = home_q;
+            if (n > 0) {
+              const Vec3 rel_pt = pt - mount.base_position;
+              yaw_seed[0] = std::atan2(rel_pt.y(), rel_pt.x()) - mount.base_rpy.z();
+            }
+            req.seed = model.clampToLimits(yaw_seed);
+            sol = local_ik->solve(req);
+          }
+
+          const bool reach_ok = sol.position_error_m <= pos_tol_map * 1.45;
+          if (!reach_ok) {
+            const int d = done_voxels.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (d % 40 == 0) {
+              std::lock_guard<std::mutex> lk(progress_mtx);
+              emit_progress(8.0 + 58.0 * (static_cast<double>(d) / std::max(1, total_voxels)),
+                            "Solving 3D Task-Space IK Capability Map", d, total_voxels);
+            }
+            continue;
+          }
+
+          auto eval_dex = [&](const IkSolution& s_ik) -> bool {
+            const double cm = std::min(1.0, std::cbrt(std::max(0.0, s_ik.ellipsoid.yoshikawa / manip_ref)));
+            return s_ik.ellipsoid.isotropy >= iso_thresh_map &&
+                   cm >= task.min_manipulability &&
+                   model.minJointMargin(s_ik.joint_angles) >= task.min_joint_margin * 0.35;
+          };
+
+          // If first IK pose landed near a wrist/elbow singularity or collision, try 1 manipulability re-seed
+          if (!eval_dex(sol) || !sol.collision.collision_free) {
+            Eigen::VectorXd alt_seed(n);
+            for (int i = 0; i < n; ++i) {
+              const auto& j = joints[static_cast<size_t>(i)];
+              const double lo = (j.type == JointType::Continuous) ? -kPi : j.lower;
+              const double hi = (j.type == JointType::Continuous) ? kPi : j.upper;
+              alt_seed[i] = lo + (0.15 + 0.70 * u01(local_rng)) * (hi - lo);
+            }
+            req.seed = alt_seed;
+            req.multi_start = false;
+            req.timeout_sec = 0.0016;
+            req.strategy = IkSolveStrategy::Manipulability;
+            const auto alt = local_ik->solve(req);
+            if (alt.position_error_m <= pos_tol_map * 1.45 &&
+                alt.collision.collision_free &&
+                (eval_dex(alt) || alt.ellipsoid.isotropy > sol.ellipsoid.isotropy)) {
+              sol = alt;
+            }
+          }
+
+          const bool meets_app =
+              (task.approach.mode == ApproachMode::Any) ||
+              (sol.orientation_error_deg <= task.approach.max_tilt_deg + 2.0);
+          const bool col_free = sol.collision.collision_free;
+          const bool torque_ok = sol.max_torque_ratio <= torque_limit_ratio;
+          const auto vel = computeVelocityCapabilities(model, sol.fk, req_lin_speed, req_ang_speed);
+          const bool vel_ok = vel.feasible;
+          if (!vel_ok) blocked_vel_atomic.fetch_add(1, std::memory_order_relaxed);
+          const bool dex_ok = eval_dex(sol);
+
+          double spin_deg = last_joint_half_deg;
+          if (required_spin > 0.0 && meets_app && col_free && torque_ok && vel_ok && dex_ok) {
+            AxialSpinOptions sopt;
+            sopt.mount = mount;
+            sopt.obstacles = task.obstacles;
+            sopt.max_total_span_deg = spin_cap_deg;
+            sopt.step_deg = 30.0;
+            sopt.position_tolerance_m = std::max(0.018, meta.max_reach_m * 0.022);
+            sopt.required_angular_speed_deg_s = req_ang_speed;
+            spin_deg = computeContinuousToolZSpin(model, *local_ik, collision_checker, sol.joint_angles, sopt)
+                           .achievable_spin_deg;
+          } else if (required_spin > 0.0) {
+            spin_deg = 0.0;
+          }
+          const bool meets_spin = (required_spin <= 0.0) || (spin_deg >= required_spin - 1.0);
+          const bool primary_ok = meets_app && col_free && torque_ok && vel_ok && dex_ok && meets_spin;
+
+          double reliability = 0.0;
+          if (primary_ok) {
+            warm_q = sol.joint_angles;
+            reliability = 1.0;
+          }
+
+          out_vec.push_back(RawSample{
+              sol.fk.tcp_position,
+              sol.fk.tool_axis,
+              sol.joint_angles,
+              sol.ellipsoid.yoshikawa,
+              sol.ellipsoid.isotropy,
+              sol.max_torque_ratio,
+              model.minJointMargin(sol.joint_angles),
+              spin_deg,
+              vel.max_linear_speed_ms,
+              vel.max_angular_speed_deg_s,
+              isPointInTargetZone(sol.fk.tcp_position, task.target_zone),
+              meets_app,
+              meets_spin,
+              vel_ok,
+              col_free,
+              torque_ok,
+              true,
+              reliability,
+          });
+
+          const int d = done_voxels.fetch_add(1, std::memory_order_relaxed) + 1;
+          if (d % 40 == 0) {
+            std::lock_guard<std::mutex> lk(progress_mtx);
+            emit_progress(8.0 + 58.0 * (static_cast<double>(d) / std::max(1, total_voxels)),
+                          "Solving 3D Task-Space IK Capability Map", d, total_voxels);
+          }
+        }
+      }
+    };
+
+    std::vector<std::thread> threads;
+    threads.reserve(static_cast<size_t>(num_workers));
+    for (int t = 0; t < num_workers; ++t) {
+      threads.emplace_back(worker_fn, t);
+    }
+    for (auto& th : threads) th.join();
+
+    blocked_vel += blocked_vel_atomic.load(std::memory_order_relaxed);
+    for (auto& tv : thread_samples) {
+      for (auto& rs : tv) {
+        const auto [taus, mt] = model.computeStaticTorques(
+            rs.q, model.computeForwardKinematics(rs.q, mount), mount, task.payload_kg);
+        (void)mt;
+        record_envelope(rs.pos, taus, rs.manip);
+        raw_samples.push_back(std::move(rs));
+      }
     }
   }
 
@@ -637,6 +858,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
         s.torque_feasible,
         dex,
         useful,
+        useful ? (s.task_reliability > 0.0 ? s.task_reliability : 1.0) : 0.0,
     });
   }
 
@@ -748,7 +970,10 @@ WorkspaceAnalysisResult analyzeWorkspace(
   // and always satisfies Feasible <= Reach Env.
   if (!res.samples.empty()) {
     std::vector<WorkspaceSample> all_as_useful = res.samples;
-    for (auto& s : all_as_useful) s.useful = true;
+    for (auto& s : all_as_useful) {
+      s.useful = true;
+      s.task_reliability = 1.0;
+    }
     const auto full_env = buildFreeformIsoSurface(all_as_useful, 0.0);
     if (full_env.volume_liters > res.metrics.total_reachable_volume_liters) {
       res.metrics.total_reachable_volume_liters = full_env.volume_liters;

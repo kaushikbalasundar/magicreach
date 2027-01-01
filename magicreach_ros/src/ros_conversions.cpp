@@ -258,9 +258,14 @@ magicreach::TaskConstraints fromMsg(const magicreach_interfaces::msg::TaskConstr
   out.enforce_single_branch = t.enforce_single_branch;
   out.max_linear_speed_ms = std::max(0.0, t.max_linear_speed_ms);
   out.max_angular_speed_deg_s = std::max(0.0, t.max_angular_speed_deg_s);
-  if (t.target_size[0] > 0.01 && t.target_size[1] > 0.01 && t.target_size[2] > 0.01) {
+  if (t.target_shape == "none") {
+    out.target_zone.shape = "none";
+  } else if (t.target_size[0] > 0.01 && t.target_size[1] > 0.01) {
     out.target_zone.center = fromArr(t.target_center);
     out.target_zone.size = fromArr(t.target_size);
+    if (t.target_shape != "surface" && out.target_zone.size.z() < 0.02) {
+      out.target_zone.size.z() = 0.02;
+    }
     out.target_zone.rpy = fromArr(t.target_rpy);
     out.target_zone.shape = t.target_shape.empty() ? "box" : t.target_shape;
   }

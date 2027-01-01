@@ -73,6 +73,8 @@ export function ZenohViewport({
     envelope?: DisplayHandle;
     singularities?: DisplayHandle;
     gizmos?: DisplayHandle;
+    obstacleBoxes?: DisplayHandle;
+    targetZone?: DisplayHandle;
     ellipsoid?: DisplayHandle;
     grid?: DisplayHandle;
     cloud?: DisplayHandle;
@@ -148,7 +150,17 @@ export function ZenohViewport({
         const gizmos = created.addDisplay("marker-array", {
           topic: "/magicreach/live_gizmos",
           qos: QoS.transientLocal,
-          namespaces: ["approach_cone", "spin_spiral", "obstacles", "target_zone_box"],
+          namespaces: ["approach_cone", "spin_spiral"],
+        });
+        const obstacleBoxes = created.addDisplay("marker-array", {
+          topic: "/magicreach/live_gizmos",
+          qos: QoS.transientLocal,
+          namespaces: ["obstacles"],
+        });
+        const targetZone = created.addDisplay("marker-array", {
+          topic: "/magicreach/live_gizmos",
+          qos: QoS.transientLocal,
+          namespaces: ["target_zone_box"],
         });
         const ellipsoid = created.addDisplay("marker-array", {
           topic: "/magicreach/live_gizmos",
@@ -188,6 +200,8 @@ export function ZenohViewport({
           envelope,
           singularities,
           gizmos,
+          obstacleBoxes,
+          targetZone,
           ellipsoid,
           grid,
           cloud,
@@ -212,17 +226,16 @@ export function ZenohViewport({
 
   // Update RViz display visibility & GPU point-cloud coloring live (zero lost latched markers)
   useEffect(() => {
-    const { envelope, singularities, gizmos, ellipsoid, grid, cloud, obstacles } = handlesRef.current;
+    const { envelope, singularities, obstacleBoxes, targetZone, ellipsoid, grid, cloud, obstacles } =
+      handlesRef.current;
     if (!envelope || !cloud) return;
 
     envelope.setOptions({ alpha: vizMode === "bubbles" ? 1.0 : 0.0 });
     singularities?.setOptions({ alpha: showSingularities ? 1.0 : 0.0 });
     grid?.setOptions({ alpha: vizMode === "target-grid" ? 1.0 : 0.0 });
     ellipsoid?.setOptions({ alpha: showEllipsoid ? 1.0 : 0.0 });
-    const gizmoNs = ["approach_cone", "spin_spiral"];
-    if (showObstacles) gizmoNs.push("obstacles");
-    if (showTargetZoneBox || vizMode === "target-grid") gizmoNs.push("target_zone_box");
-    gizmos?.setOptions({ namespaces: gizmoNs });
+    obstacleBoxes?.setOptions({ alpha: showObstacles ? 1.0 : 0.0 });
+    targetZone?.setOptions({ alpha: showTargetZoneBox || vizMode === "target-grid" ? 1.0 : 0.0 });
 
     const isCloud =
       vizMode === "useful" ||

@@ -124,7 +124,7 @@ export interface ApproachConstraint {
 
 export interface TargetZone {
   label: string;
-  shape: "box" | "surface" | "cylinder";
+  shape: "none" | "box" | "surface" | "cylinder";
   /** Center in world Z-up meters. */
   center: Vec3;
   /** Full extents [dx, dy, dz] in meters (for cylinder: dx=diameter, dy=diameter, dz=height). */

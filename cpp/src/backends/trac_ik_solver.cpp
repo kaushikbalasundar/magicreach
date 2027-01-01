@@ -75,19 +75,45 @@ TracIkSolver::TracIkSolver(
   }
 }
 
-TRAC_IK::TRAC_IK& TracIkSolver::getOrBuildTracIk(const MountConfig& mount) const {
-  if (!trac_ik_ ||
+TracIkSolver::TracIkSolver(
+    std::shared_ptr<const IKinematicsModel> model,
+    std::shared_ptr<const ICollisionChecker> collision_checker,
+    KDL::Chain chain,
+    KDL::JntArray q_min,
+    KDL::JntArray q_max)
+    : model_(std::move(model)),
+      collision_(std::move(collision_checker)),
+      base_to_tip_chain_(std::move(chain)),
+      q_min_(std::move(q_min)),
+      q_max_(std::move(q_max)) {}
+
+std::unique_ptr<IIkSolver> TracIkSolver::createWorkerClone() const {
+  return std::unique_ptr<IIkSolver>(
+      new TracIkSolver(model_, collision_, base_to_tip_chain_, q_min_, q_max_));
+}
+
+TRAC_IK::TRAC_IK& TracIkSolver::getOrBuildTracIk(const MountConfig& mount, bool fast_mode) const {
+  const bool tcp_changed =
       (mount.tcp_offset - cached_tcp_offset_).norm() > 1e-6 ||
-      (mount.tcp_rpy - cached_tcp_rpy_).norm() > 1e-6) {
-    KDL::Chain chain_with_tcp = base_to_tip_chain_;
-    chain_with_tcp.addSegment(
-        KDL::Segment("magicreach_tcp", KDL::Joint(KDL::Joint::None), toKdlFrame(mount.tipToTcp())));
-    trac_ik_ = std::make_unique<TRAC_IK::TRAC_IK>(
-        chain_with_tcp, q_min_, q_max_, 0.005, 1e-4, TRAC_IK::Speed);
+      (mount.tcp_rpy - cached_tcp_rpy_).norm() > 1e-6;
+  if (tcp_changed) {
+    trac_ik_.reset();
+    trac_ik_fast_.reset();
     cached_tcp_offset_ = mount.tcp_offset;
     cached_tcp_rpy_ = mount.tcp_rpy;
   }
-  return *trac_ik_;
+
+  auto& slot = fast_mode ? trac_ik_fast_ : trac_ik_;
+  if (!slot) {
+    KDL::Chain chain_with_tcp = base_to_tip_chain_;
+    chain_with_tcp.addSegment(
+        KDL::Segment("magicreach_tcp", KDL::Joint(KDL::Joint::None), toKdlFrame(mount.tipToTcp())));
+    const double max_time = fast_mode ? 0.0012 : 0.005;
+    const double eps = fast_mode ? 5e-4 : 1e-4;
+    slot = std::make_unique<TRAC_IK::TRAC_IK>(
+        chain_with_tcp, q_min_, q_max_, max_time, eps, TRAC_IK::Speed);
+  }
+  return *slot;
 }
 
 bool TracIkSolver::solveSingleSeed(
@@ -197,7 +223,8 @@ IkSolution TracIkSolver::solve(const IkRequest& req) const {
 
   {
     std::lock_guard<std::mutex> lock(solver_mutex_);
-    TRAC_IK::TRAC_IK& solver = getOrBuildTracIk(req.mount);
+    const bool fast_mode = req.timeout_sec <= 0.0025;
+    TRAC_IK::TRAC_IK& solver = getOrBuildTracIk(req.mount, fast_mode);
 
     for (const auto& kdl_var : target_variants) {
       for (const auto& seed : seeds) {

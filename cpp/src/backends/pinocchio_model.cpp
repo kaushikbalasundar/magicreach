@@ -293,19 +293,20 @@ ForwardKinematicsState PinocchioModel::computeForwardKinematics(
   const int n = dof();
   out.jacobian_world = Eigen::Matrix<double, 6, Eigen::Dynamic>::Zero(6, n);
 
-  std::lock_guard<std::mutex> lock(data_mutex_);
-  pinocchio::computeJointJacobians(model_, data_, q_pin);
-  pinocchio::updateFramePlacements(model_, data_);
+  // Thread-local stack pinocchio::Data makes computeForwardKinematics 100% lock-free in parallel workers
+  pinocchio::Data local_data(model_);
+  pinocchio::computeJointJacobians(model_, local_data, q_pin);
+  pinocchio::updateFramePlacements(model_, local_data);
 
   out.chain_positions.reserve(chain_frame_ids_.size() + 1);
   for (auto fid : chain_frame_ids_) {
-    const Vec3 p_base = data_.oMf[fid].translation();
+    const Vec3 p_base = local_data.oMf[fid].translation();
     out.chain_positions.push_back(T_world_base * p_base);
   }
 
   Isometry3 T_base_tip = Isometry3::Identity();
-  T_base_tip.linear() = data_.oMf[tip_frame_id_].rotation();
-  T_base_tip.translation() = data_.oMf[tip_frame_id_].translation();
+  T_base_tip.linear() = local_data.oMf[tip_frame_id_].rotation();
+  T_base_tip.translation() = local_data.oMf[tip_frame_id_].translation();
 
   out.tcp_pose = T_world_base * T_base_tip * T_tip_tcp;
   out.tcp_position = out.tcp_pose.translation();
@@ -314,7 +315,7 @@ ForwardKinematicsState PinocchioModel::computeForwardKinematics(
 
   // Analytical 6xnv Jacobian at tip frame in base-aligned coordinates
   pinocchio::Data::Matrix6x J_pin = pinocchio::Data::Matrix6x::Zero(6, model_.nv);
-  pinocchio::getFrameJacobian(model_, data_, tip_frame_id_,
+  pinocchio::getFrameJacobian(model_, local_data, tip_frame_id_,
                               pinocchio::LOCAL_WORLD_ALIGNED, J_pin);
 
   // Shift linear velocity from tip origin to TCP offset: v_tcp = v_tip + omega x r_tcp = v_tip - [r_tcp]_x * omega
