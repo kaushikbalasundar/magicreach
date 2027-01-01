@@ -143,12 +143,12 @@ export function ZenohViewport({
           namespaces: ["singularities"],
         });
         const gizmos = created.addDisplay("marker-array", {
-          topic: "/magicreach/workspace_markers",
+          topic: "/magicreach/live_gizmos",
           qos: QoS.transientLocal,
           namespaces: ["approach_cone", "spin_spiral", "obstacles"],
         });
         const ellipsoid = created.addDisplay("marker-array", {
-          topic: "/magicreach/workspace_markers",
+          topic: "/magicreach/live_gizmos",
           qos: QoS.transientLocal,
           namespaces: ["ellipsoid"],
         });

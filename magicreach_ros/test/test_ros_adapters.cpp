@@ -40,7 +40,10 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
   EXPECT_EQ(cloud.point_step, 36u);
 
   const auto markers = buildWorkspaceMarkersMsg(res, fk, ell, "world", stamp);
-  EXPECT_GT(markers.markers.size(), 3u);
+  EXPECT_GE(markers.markers.size(), 2u);
+
+  const auto gizmos = buildLiveGizmosMsg(task, fk, ell, "world", stamp);
+  EXPECT_GE(gizmos.markers.size(), 3u);
 
   const auto js = buildJointStateMsg(*loaded->model, q, taus, stamp);
   EXPECT_EQ(js.name.size(), 7u);

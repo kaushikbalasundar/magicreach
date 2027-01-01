@@ -120,7 +120,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
   const int sample_count = options.fast_target_only ? 0 : options.sample_count;
   const double torque_limit_ratio = 1.0 / std::max(0.5, task.torque_safety_factor);
   const double required_spin = std::max(0.0, task.required_tool_z_spin_deg);
-  const double spin_cap_deg = std::max(580.0, required_spin * 2.0 + 40.0);
+  const double spin_cap_deg = std::max(220.0, required_spin * 2.0 + 30.0);
   const double req_lin_speed = std::max(0.0, task.max_linear_speed_ms);
   const double req_ang_speed = std::max(0.0, task.max_angular_speed_deg_s);
   const bool enforce_single_branch = task.enforce_single_branch;

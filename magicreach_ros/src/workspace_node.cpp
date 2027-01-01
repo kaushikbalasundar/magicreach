@@ -29,8 +29,14 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
+#include <sstream>
 #include <string>
 
 namespace magicreach_ros {
@@ -91,16 +97,28 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     pub_joint_states_ = this->create_publisher<sensor_msgs::msg::JointState>("/joint_states", 10);
     pub_cloud_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/magicreach/workspace_cloud", latched_qos);
     pub_markers_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/magicreach/workspace_markers", latched_qos);
+    pub_gizmos_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/magicreach/live_gizmos", latched_qos);
     pub_replay_markers_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/magicreach/replay_markers", latched_qos);
     pub_state_ = this->create_publisher<magicreach_interfaces::msg::WorkspaceState>("/magicreach/state", latched_qos);
     pub_progress_ = this->create_publisher<magicreach_interfaces::msg::SolveProgress>("/magicreach/solve_progress", 20);
     pub_replay_status_ = this->create_publisher<magicreach_interfaces::msg::ReplayStatus>("/magicreach/replay_status", latched_qos);
+
+    // Initialize persistent user-input session log (logs/session_inputs.jsonl)
+    const auto log_dir = std::filesystem::current_path() / "logs";
+    std::error_code ec;
+    std::filesystem::create_directories(log_dir, ec);
+    session_log_path_ = (log_dir / "session_inputs.jsonl").string();
 
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
     im_server_ = std::make_unique<interactive_markers::InteractiveMarkerServer>(
         "/magicreach/obstacles", this->get_node_base_interface(),
         this->get_node_clock_interface(), this->get_node_logging_interface(),
         this->get_node_topics_interface(), this->get_node_services_interface());
+
+    // Separate callback groups so heavy solves/optimization NEVER block 30 Hz replay, TF, or Slice!
+    cb_realtime_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    cb_solver_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    cb_opt_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
 
     // First-class ROS 2 Services
     srv_list_ = this->create_service<magicreach_interfaces::srv::ListRobots>(
@@ -111,7 +129,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
           for (const auto& meta : service_->listRobots()) {
             res->robots.push_back(toMsg(meta));
           }
-        });
+        },
+        rclcpp::ServicesQoS(), cb_realtime_);
 
     srv_select_ = this->create_service<magicreach_interfaces::srv::SelectRobot>(
         "/magicreach/select_robot",
@@ -128,6 +147,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             mount_ = magicreach::MountConfig{};
             current_q_ = active_robot_->model->homeAngles();
             publishPreviewLocked();
+            logSessionEventLocked("select_robot", {{"robot_id", active_robot_->metadata.id}, {"custom", !req->urdf_xml.empty()}}, 0.0);
             res->ok = true;
             res->message = "Loaded " + active_robot_->metadata.name + " (ready to solve in Step 3)";
             res->robot = toMsg(active_robot_->metadata, active_robot_->model.get());
@@ -135,7 +155,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             res->ok = false;
             res->message = e.what();
           }
-        });
+        },
+        rclcpp::ServicesQoS(), cb_solver_);
 
     srv_analyze_ = this->create_service<magicreach_interfaces::srv::AnalyzeWorkspace>(
         "/magicreach/analyze_workspace",
@@ -151,6 +172,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
               mount_ = next_mount;
               task_ = next_task;
               publishPreviewLocked();
+              logSessionEventLocked("preview", makeTaskSummaryJson(), 0.0);
               res->ok = true;
               res->message = "Preview updated";
               res->state = last_state_msg_;
@@ -170,12 +192,18 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             mount_ = next_mount;
             task_ = next_task;
 
+            const auto t_req = std::chrono::steady_clock::now();
             if (can_reuse_samples) {
               reextractVolumeOnlyLocked();
             } else {
               const int samples = req->sample_count > 100 ? req->sample_count : 1400;
               recomputeAndPublishLocked(samples);
             }
+            const double req_ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - t_req)
+                                      .count();
+            logSessionEventLocked(can_reuse_samples ? "reextract_volume" : "solve_workspace",
+                                  makeTaskSummaryJson(), req_ms);
             res->ok = true;
             res->message = "Analysis complete";
             res->state = last_state_msg_;
@@ -184,7 +212,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             res->ok = false;
             res->message = e.what();
           }
-        });
+        },
+        rclcpp::ServicesQoS(), cb_solver_);
 
     srv_ik_ = this->create_service<magicreach_interfaces::srv::SolveIK>(
         "/magicreach/solve_ik",
@@ -200,18 +229,30 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             current_q_ = sol.joint_angles;
             publishLivePoseLocked();
           }
-        });
+        },
+        rclcpp::ServicesQoS(), cb_realtime_);
 
     srv_opt_ = this->create_service<magicreach_interfaces::srv::OptimizeConfig>(
         "/magicreach/optimize_config",
         [this](const std::shared_ptr<magicreach_interfaces::srv::OptimizeConfig::Request> req,
                std::shared_ptr<magicreach_interfaces::srv::OptimizeConfig::Response> res) {
-          std::lock_guard<std::mutex> lk(state_mtx_);
-          const double base_cov = last_analysis_.metrics.target_coverage_pct;
+          // Snapshot inputs under lock, then run optimizer lock-free so replay/TF/slice never stall!
+          std::string robot_id;
+          magicreach::MountConfig mount_snap;
+          magicreach::TaskConstraints task_snap;
+          double base_cov = 0.0;
+          {
+            std::lock_guard<std::mutex> lk(state_mtx_);
+            robot_id = active_robot_->metadata.id;
+            mount_snap = mount_;
+            task_snap = task_;
+            base_cov = last_analysis_.metrics.target_coverage_pct;
+          }
           const auto cands = service_->optimizeConfigs(
-              active_robot_->metadata.id, mount_, task_, base_cov, req->include_other_arms);
+              robot_id, mount_snap, task_snap, base_cov, req->include_other_arms);
           for (const auto& c : cands) res->candidates.push_back(toMsg(c));
-        });
+        },
+        rclcpp::ServicesQoS(), cb_opt_);
 
     srv_joints_ = this->create_service<magicreach_interfaces::srv::SetJointState>(
         "/magicreach/set_joint_state",
@@ -231,7 +272,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
           const auto col = publishLivePoseLocked();
           res->collision_free = col.collision_free;
           res->colliding_object = col.colliding_object;
-        });
+        },
+        rclcpp::ServicesQoS(), cb_realtime_);
 
     srv_replay_ = this->create_service<magicreach_interfaces::srv::ControlReplay>(
         "/magicreach/control_replay",
@@ -254,15 +296,29 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
                                 ? 0
                                 : std::clamp<int>(req->volume_index, 0, static_cast<int>(tours.size()) - 1);
           replay_pt_idx_ = 0;
+          const auto& tour = tours[static_cast<size_t>(replay_vol_idx_)];
+          if (tour.joint_angles.size() > 1 &&
+              tour.joint_angles[0].size() == current_q_.size() &&
+              (tour.joint_angles[0] - current_q_).norm() < 0.05) {
+            replay_pt_idx_ = 1;
+          }
           replay_speed_ = std::clamp(req->speed > 0.0f ? req->speed : 1.0f, 0.25f, 3.0f);
           replay_q_start_ = current_q_;
           replay_phase_t_ = 0.0;
           replay_dwelling_ = false;
 
+          const auto stamp = this->now();
+          const auto fk = active_robot_->model->computeForwardKinematics(current_q_, mount_);
+          pub_replay_markers_->publish(buildReplayMarkersMsg(
+              tours, replay_vol_idx_, replay_pt_idx_, fk.tcp_position, "world", stamp));
           publishReplayStatusLocked();
+          logSessionEventLocked("control_replay",
+                                {{"start", true}, {"volume_index", req->volume_index}, {"tours", tours.size()}},
+                                0.0);
           res->playing = true;
-          res->message = "Replaying " + tours[static_cast<size_t>(replay_vol_idx_)].label;
-        });
+          res->message = "Replaying " + tour.label;
+        },
+        rclcpp::ServicesQoS(), cb_realtime_);
 
     srv_slice_ = this->create_service<magicreach_interfaces::srv::SetSlice>(
         "/magicreach/set_slice",
@@ -279,8 +335,10 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             pub_markers_->publish(buildWorkspaceMarkersMsg(
                 last_analysis_, fk, ell, "world", stamp, true, slice_));
           }
+          logSessionEventLocked("set_slice", {{"axis", slice_.axis}, {"position", slice_.position}}, 0.0);
           res->ok = true;
-        });
+        },
+        rclcpp::ServicesQoS(), cb_realtime_);
 
     // Native zenoh-ros-web Publish Point tool -> Click-to-IK
     sub_clicked_ = this->create_subscription<geometry_msgs::msg::PointStamped>(
@@ -308,16 +366,19 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
       publishPreviewLocked();
     }
 
-    // 30 Hz loop: smooth continuous-volume replay animation + 10 Hz TF/JointState heartbeat
-    timer_ = this->create_wall_timer(std::chrono::milliseconds(33), [this]() {
-      std::lock_guard<std::mutex> lk(state_mtx_);
-      if (replay_playing_) {
-        stepReplayLocked(0.033);
-      } else if (++heartbeat_div_ >= 3) {
-        heartbeat_div_ = 0;
-        publishTfAndJointsLocked();
-      }
-    });
+    // 30 Hz loop during replay; lightweight 2 Hz idle heartbeat so browser stays 60 FPS with minimal traffic
+    timer_ = this->create_wall_timer(
+        std::chrono::milliseconds(33),
+        [this]() {
+          std::lock_guard<std::mutex> lk(state_mtx_);
+          if (replay_playing_) {
+            stepReplayLocked(0.033);
+          } else if (++heartbeat_div_ >= 15) {
+            heartbeat_div_ = 0;
+            publishTfAndJointsLocked();
+          }
+        },
+        cb_realtime_);
 
     RCLCPP_INFO(this->get_logger(),
                 "MagicReach C++20 ROS 2 Lyrical node ready (Pinocchio + TRAC-IK + Coal over rmw_zenoh_cpp). Active arm: %s",
@@ -418,11 +479,84 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     publishTfAndJointsLocked();
     pub_replay_markers_->publish(buildReplayMarkersMsg(
         tours, replay_vol_idx_, replay_pt_idx_, fk.tcp_position, "world", stamp));
-    // Refresh live ellipsoid at 10 Hz during replay
+    // Refresh ONLY tiny live gizmos (< 1 KB) at 10 Hz during replay — NEVER re-upload heavy iso_surface triangles!
     if (++replay_ell_div_ >= 3) {
       replay_ell_div_ = 0;
-      pub_markers_->publish(buildWorkspaceMarkersMsg(
-          last_analysis_, fk, ell, "world", stamp, workspace_solved_, slice_));
+      pub_gizmos_->publish(buildLiveGizmosMsg(task_, fk, ell, "world", stamp));
+    }
+  }
+
+  nlohmann::json makeTaskSummaryJson() const {
+    return {
+        {"robot_id", active_robot_ ? active_robot_->metadata.id : ""},
+        {"mount_type", mount_.type},
+        {"base_pos", {mount_.base_position.x(), mount_.base_position.y(), mount_.base_position.z()}},
+        {"tcp_z_mm", std::round(mount_.tcp_offset.z() * 1000.0)},
+        {"approach", magicreach::toString(task_.approach.mode)},
+        {"tilt_deg", task_.approach.max_tilt_deg},
+        {"spin_deg", task_.required_tool_z_spin_deg},
+        {"payload_kg", task_.payload_kg},
+        {"lin_speed_ms", task_.max_linear_speed_ms},
+        {"ang_speed_deg_s", task_.max_angular_speed_deg_s},
+        {"single_branch", task_.enforce_single_branch},
+        {"threshold_pct", task_.min_reachability_pct},
+        {"shape", magicreach::toString(task_.bubble_shape)},
+        {"obstacles", task_.obstacles.size()},
+    };
+  }
+
+  void logSessionEventLocked(const std::string& action, const nlohmann::json& inputs, double elapsed_ms) {
+    if (session_log_path_.empty()) return;
+    try {
+      const auto now_tp = std::chrono::system_clock::now();
+      const std::time_t tt = std::chrono::system_clock::to_time_t(now_tp);
+      std::tm tm_buf{};
+      gmtime_r(&tt, &tm_buf);
+      std::ostringstream ts;
+      ts << std::put_time(&tm_buf, "%Y-%m-%dT%H:%M:%SZ");
+
+      nlohmann::json rec;
+      rec["ts"] = ts.str();
+      rec["action"] = action;
+      rec["elapsed_ms"] = std::round(elapsed_ms * 10.0) / 10.0;
+      rec["inputs"] = inputs;
+      rec["workspace_solved"] = workspace_solved_;
+      if (workspace_solved_) {
+        const auto& sv = last_analysis_.solved_volume;
+        nlohmann::json vols = nlohmann::json::object();
+        double iso_l = 0.0;
+        bool inv_ok = true;
+        std::vector<std::string> warnings;
+        for (const auto& b : sv.shapes) {
+          const std::string k = magicreach::toString(b.shape);
+          vols[k] = std::round(b.volume_liters * 10.0) / 10.0;
+          if (b.shape == magicreach::BubbleShape::Organic) iso_l = b.volume_liters;
+        }
+        for (const auto& b : sv.shapes) {
+          if (b.shape != magicreach::BubbleShape::Organic && b.volume_liters > iso_l + 0.1) {
+            inv_ok = false;
+            warnings.push_back(magicreach::toString(b.shape) + "_exceeds_iso");
+          }
+        }
+        const double reach_l = last_analysis_.metrics.total_reachable_volume_liters;
+        if (iso_l > reach_l + 0.1) {
+          inv_ok = false;
+          warnings.push_back("iso_exceeds_reach_env");
+        }
+        rec["result"] = {
+            {"reach_env_l", std::round(reach_l * 10.0) / 10.0},
+            {"active_l", std::round(sv.active.volume_liters * 10.0) / 10.0},
+            {"shapes_l", vols},
+            {"tours", sv.volume_tours.size()},
+            {"samples", last_analysis_.samples.size()},
+            {"invariants_ok", inv_ok},
+            {"warnings", warnings},
+        };
+      }
+      std::ofstream ofs(session_log_path_, std::ios::app);
+      if (ofs) ofs << rec.dump() << "\n";
+    } catch (...) {
+      // Logging must never disrupt ROS 2 execution
     }
   }
 
@@ -475,8 +609,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     const auto col = collision_->checkAllCollisions(fk, task_.obstacles);
 
     publishTfAndJointsLocked();
-    pub_markers_->publish(buildWorkspaceMarkersMsg(
-        last_analysis_, fk, ell, "world", stamp, workspace_solved_, slice_));
+    pub_gizmos_->publish(buildLiveGizmosMsg(task_, fk, ell, "world", stamp));
 
     last_state_msg_.header.stamp = stamp;
     last_state_msg_.workspace_solved = workspace_solved_;
@@ -507,7 +640,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
 
     publishTfAndJointsLocked();
     pub_cloud_->publish(buildWorkspaceCloudMsg(last_analysis_, "world", stamp));
-    pub_markers_->publish(buildWorkspaceMarkersMsg(last_analysis_, fk, ell, "world", stamp, false));
+    pub_markers_->publish(buildClearMarkersMsg("world", stamp));
+    pub_gizmos_->publish(buildLiveGizmosMsg(task_, fk, ell, "world", stamp));
     pub_replay_markers_->publish(buildClearMarkersMsg("world", stamp));
     syncInteractiveObstaclesLocked();
 
@@ -544,6 +678,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
 
     pub_markers_->publish(buildWorkspaceMarkersMsg(
         last_analysis_, fk, ell, "world", stamp, true, slice_));
+    pub_gizmos_->publish(buildLiveGizmosMsg(task_, fk, ell, "world", stamp));
     last_state_msg_ = toStateMsg(
         last_analysis_, active_robot_->metadata, active_robot_->model.get(), col, true, stamp);
     pub_state_->publish(last_state_msg_);
@@ -615,6 +750,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     pub_cloud_->publish(buildWorkspaceCloudMsg(last_analysis_, "world", stamp, slice_));
     pub_markers_->publish(buildWorkspaceMarkersMsg(
         last_analysis_, fk, ell, "world", stamp, true, slice_));
+    pub_gizmos_->publish(buildLiveGizmosMsg(task_, fk, ell, "world", stamp));
     pub_replay_markers_->publish(buildClearMarkersMsg("world", stamp));
     syncInteractiveObstaclesLocked();
 
@@ -663,13 +799,18 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr pub_joint_states_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_markers_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_gizmos_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_replay_markers_;
+  std::string session_log_path_;
   rclcpp::Publisher<magicreach_interfaces::msg::WorkspaceState>::SharedPtr pub_state_;
   rclcpp::Publisher<magicreach_interfaces::msg::SolveProgress>::SharedPtr pub_progress_;
   rclcpp::Publisher<magicreach_interfaces::msg::ReplayStatus>::SharedPtr pub_replay_status_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
   std::unique_ptr<interactive_markers::InteractiveMarkerServer> im_server_;
 
+  rclcpp::CallbackGroup::SharedPtr cb_realtime_;
+  rclcpp::CallbackGroup::SharedPtr cb_solver_;
+  rclcpp::CallbackGroup::SharedPtr cb_opt_;
   rclcpp::Service<magicreach_interfaces::srv::ListRobots>::SharedPtr srv_list_;
   rclcpp::Service<magicreach_interfaces::srv::SelectRobot>::SharedPtr srv_select_;
   rclcpp::Service<magicreach_interfaces::srv::AnalyzeWorkspace>::SharedPtr srv_analyze_;
@@ -687,7 +828,9 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
 int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   auto node = std::make_shared<magicreach_ros::MagicReachWorkspaceNode>();
-  rclcpp::spin(node);
+  rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 3);
+  exec.add_node(node);
+  exec.spin();
   rclcpp::shutdown();
   return 0;
 }

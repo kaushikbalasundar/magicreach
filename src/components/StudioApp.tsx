@@ -199,10 +199,27 @@ export function StudioApp() {
           setReplayStatus(st);
         });
 
-        // Subscribe to live /joint_states published by C++20 node
+        // Subscribe to live /joint_states — throttled & diff-checked so idle 2 Hz heartbeat NEVER re-renders React!
+        let lastJointSyncMs = 0;
+        let lastJointArr: number[] = [];
         client.subscribeJointStates((js) => {
           if (cancelled) return;
-          setJointAngles(Array.from(js.position));
+          const now = performance.now();
+          if (now - lastJointSyncMs < 250) return;
+          const pos = js.position;
+          let changed = pos.length !== lastJointArr.length;
+          if (!changed) {
+            for (let i = 0; i < pos.length; i++) {
+              if (Math.abs(pos[i] - lastJointArr[i]) > 0.002) {
+                changed = true;
+                break;
+              }
+            }
+          }
+          if (!changed) return;
+          lastJointSyncMs = now;
+          lastJointArr = Array.from(pos);
+          setJointAngles(lastJointArr);
         });
 
         // Fetch authoritative robot catalog from C++20 ROS 2 service
@@ -489,9 +506,6 @@ export function StudioApp() {
         if (!workspaceSolved && !isComputing) {
           sendSolveWorkspace(mount, task, minReachabilityPct, bubbleShape);
         }
-        if (candidates.length === 0) {
-          runEnvision();
-        }
       }
     },
     [
@@ -503,19 +517,29 @@ export function StudioApp() {
       task,
       minReachabilityPct,
       bubbleShape,
-      candidates.length,
-      runEnvision,
     ]
   );
 
   const handleToggleReplay = useCallback(() => {
     const client = clientRef.current;
     if (!client) return;
-    if (replayStatus?.playing) {
-      client.controlReplay(false).catch(() => {});
-    } else {
-      client.controlReplay(true, selectedReplayVolume, 1.0).catch(() => {});
-    }
+    const start = !replayStatus?.playing;
+    client
+      .controlReplay(start, selectedReplayVolume, 1.0)
+      .then((res) => {
+        if (!res.playing && start) {
+          setWaypointNotice(res.message || "No continuous volumes available to replay");
+          if (wpNoticeTimerRef.current) clearTimeout(wpNoticeTimerRef.current);
+          wpNoticeTimerRef.current = setTimeout(() => setWaypointNotice(null), 3000);
+        }
+      })
+      .catch((err) => {
+        setWaypointNotice(
+          `Replay failed: ${err instanceof Error ? err.message : "ROS 2 service timeout"}`
+        );
+        if (wpNoticeTimerRef.current) clearTimeout(wpNoticeTimerRef.current);
+        wpNoticeTimerRef.current = setTimeout(() => setWaypointNotice(null), 3500);
+      });
   }, [replayStatus?.playing, selectedReplayVolume]);
 
   const handleSelectReplayVolume = useCallback(

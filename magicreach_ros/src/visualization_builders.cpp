@@ -252,7 +252,45 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     arr.markers.push_back(std::move(sp));
   }
 
-  // 2. Live Yoshikawa Manipulability Ellipsoid at TCP (yellow translucent ellipsoid)
+  // 2. Target Grid Probes (SPHERE_LIST: green pass / amber constraint fail / red unreachable)
+  if (include_workspace_envelope && !analysis.target_grid.empty()) {
+    auto gm = baseMarker("target_grid", 40, visualization_msgs::msg::Marker::SPHERE_LIST);
+    gm.scale.x = gm.scale.y = gm.scale.z = 0.022;
+    for (const auto& g : analysis.target_grid) {
+      gm.points.push_back(toPt(g.position));
+      if (g.useful) gm.colors.push_back(rgba(0.13f, 0.77f, 0.37f, 0.90f));
+      else if (g.reachable) gm.colors.push_back(rgba(0.96f, 0.62f, 0.04f, 0.85f));
+      else gm.colors.push_back(rgba(0.94f, 0.27f, 0.27f, 0.80f));
+    }
+    arr.markers.push_back(std::move(gm));
+  }
+
+  (void)live_fk;
+  (void)live_ell;
+  return arr;
+}
+
+visualization_msgs::msg::MarkerArray buildLiveGizmosMsg(
+    const magicreach::TaskConstraints& task,
+    const magicreach::ForwardKinematicsState& live_fk,
+    const magicreach::ManipulabilityEllipsoid& live_ell,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp) {
+  auto arr = buildClearMarkersMsg(frame_id, stamp);
+
+  auto baseMarker = [&](const std::string& ns, int32_t id, int32_t type) {
+    visualization_msgs::msg::Marker m;
+    m.header.stamp = stamp;
+    m.header.frame_id = frame_id;
+    m.ns = ns;
+    m.id = id;
+    m.type = type;
+    m.action = visualization_msgs::msg::Marker::ADD;
+    m.pose.orientation.w = 1.0;
+    return m;
+  };
+
+  // 1. Live Yoshikawa Manipulability Ellipsoid at TCP (yellow translucent ellipsoid)
   if (live_ell.radii.x() > 1e-4) {
     auto em = baseMarker("ellipsoid", 10, visualization_msgs::msg::Marker::SPHERE);
     em.pose.position = toPt(live_fk.tcp_position);
@@ -270,14 +308,14 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     arr.markers.push_back(std::move(em));
   }
 
-  // 3. Direct 3D Approach Cone Gizmo at TCP (amber cone lines when approach constrained)
-  if (auto app_ax = analysis.task.approach.targetAxis()) {
+  // 2. Direct 3D Approach Cone Gizmo at TCP
+  if (auto app_ax = task.approach.targetAxis()) {
     const magicreach::Vec3 dir = app_ax->normalized();
     const magicreach::Vec3 ref = (std::abs(dir.x()) < 0.85) ? magicreach::Vec3::UnitX() : magicreach::Vec3::UnitY();
     const magicreach::Vec3 u = ref.cross(dir).normalized();
     const magicreach::Vec3 v = dir.cross(u).normalized();
     const double cone_len = 0.16;
-    const double cone_r = cone_len * std::tan(std::clamp(analysis.task.approach.max_tilt_deg, 5.0, 80.0) * magicreach::kDeg2Rad);
+    const double cone_r = cone_len * std::tan(std::clamp(task.approach.max_tilt_deg, 5.0, 80.0) * magicreach::kDeg2Rad);
     const magicreach::Vec3 apex = live_fk.tcp_position;
     const magicreach::Vec3 base_c = apex + dir * cone_len;
 
@@ -300,14 +338,14 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     arr.markers.push_back(std::move(cm));
   }
 
-  // 4. Direct 3D Helical Tool-Z Spin Spiral Gizmo around tool0 +Z (cyan LINE_STRIP)
-  if (analysis.task.required_tool_z_spin_deg > 0.0) {
+  // 3. Direct 3D Helical Tool-Z Spin Spiral Gizmo around tool0 +Z
+  if (task.required_tool_z_spin_deg > 0.0) {
     const magicreach::Vec3 z = live_fk.tool_axis.normalized();
     const magicreach::Vec3 ref = (std::abs(z.x()) < 0.85) ? magicreach::Vec3::UnitX() : magicreach::Vec3::UnitY();
     const magicreach::Vec3 u = ref.cross(z).normalized();
     const magicreach::Vec3 v = z.cross(u).normalized();
-    const double total_rad = 2.0 * analysis.task.required_tool_z_spin_deg * magicreach::kDeg2Rad;
-    const int steps = std::max(24, static_cast<int>(analysis.task.required_tool_z_spin_deg / 6.0));
+    const double total_rad = 2.0 * task.required_tool_z_spin_deg * magicreach::kDeg2Rad;
+    const int steps = std::max(24, static_cast<int>(task.required_tool_z_spin_deg / 6.0));
 
     auto sm = baseMarker("spin_spiral", 30, visualization_msgs::msg::Marker::LINE_STRIP);
     sm.scale.x = 0.005;
@@ -322,22 +360,9 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     arr.markers.push_back(std::move(sm));
   }
 
-  // 5. Target Grid Probes (SPHERE_LIST: green pass / amber constraint fail / red unreachable)
-  if (include_workspace_envelope && !analysis.target_grid.empty()) {
-    auto gm = baseMarker("target_grid", 40, visualization_msgs::msg::Marker::SPHERE_LIST);
-    gm.scale.x = gm.scale.y = gm.scale.z = 0.022;
-    for (const auto& g : analysis.target_grid) {
-      gm.points.push_back(toPt(g.position));
-      if (g.useful) gm.colors.push_back(rgba(0.13f, 0.77f, 0.37f, 0.90f));
-      else if (g.reachable) gm.colors.push_back(rgba(0.96f, 0.62f, 0.04f, 0.85f));
-      else gm.colors.push_back(rgba(0.94f, 0.27f, 0.27f, 0.80f));
-    }
-    arr.markers.push_back(std::move(gm));
-  }
-
-  // 6. Scene Obstacles (translucent keep-out boxes)
+  // 4. Scene Obstacles (translucent keep-out boxes)
   int32_t oid = 100;
-  for (const auto& o : analysis.task.obstacles) {
+  for (const auto& o : task.obstacles) {
     auto om = baseMarker("obstacles", oid++, visualization_msgs::msg::Marker::CUBE);
     om.pose.position = toPt(o.center);
     om.scale.x = o.size.x(); om.scale.y = o.size.y(); om.scale.z = o.size.z();

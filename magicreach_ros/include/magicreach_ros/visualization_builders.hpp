@@ -32,16 +32,12 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
     const SliceSpec& slice = {});
 
 /**
- * Builds MarkerArray covering:
+ * Builds static workspace MarkerArray (/magicreach/workspace_markers — published only on solve/slice):
  *   - iso_surface (TRIANGLE_LIST freeform Surface Nets feasible bubble, supports live cutaway slice)
  *   - inscribed_shape (Sphere / Ellipsoid / Cylinder / Cuboid)
  *   - singularities (SPHERE_LIST crimson markers where 6-DOF SVD condition number exceeds limit)
  *   - slice_plane (cyan cross-section frame when XY/XZ/YZ slice is active)
- *   - approach_cone (amber cone at TCP)
- *   - spin_spiral (cyan helical spiral around tool0 +Z)
- *   - ellipsoid (yellow Yoshikawa manipulability ellipsoid at TCP)
  *   - target_grid (pass/fail probe spheres)
- *   - obstacles (translucent keep-out boxes)
  */
 visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     const magicreach::WorkspaceAnalysisResult& analysis,
@@ -51,6 +47,20 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     const rclcpp::Time& stamp,
     bool include_workspace_envelope = true,
     const SliceSpec& slice = {});
+
+/**
+ * Builds lightweight dynamic gizmo MarkerArray (/magicreach/live_gizmos — < 1 KB, safe for 10 Hz updates):
+ *   - ellipsoid (yellow Yoshikawa manipulability ellipsoid at TCP)
+ *   - approach_cone (amber cone at TCP)
+ *   - spin_spiral (cyan helical spiral around tool0 +Z)
+ *   - obstacles (translucent keep-out boxes)
+ */
+visualization_msgs::msg::MarkerArray buildLiveGizmosMsg(
+    const magicreach::TaskConstraints& task,
+    const magicreach::ForwardKinematicsState& live_fk,
+    const magicreach::ManipulabilityEllipsoid& live_ell,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp);
 
 visualization_msgs::msg::MarkerArray buildReplayMarkersMsg(
     const std::vector<magicreach::ContinuousVolumeTour>& tours,

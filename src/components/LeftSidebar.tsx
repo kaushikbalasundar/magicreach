@@ -1494,7 +1494,25 @@ export function LeftSidebar({
             </div>
 
             <div className="divide-y divide-[#222630] rounded border border-[#252830] bg-[#101216]">
-              {filteredCandidates.slice(0, 6).map((c, idx) => {
+              {filteredCandidates.length === 0 ? (
+                <div className="p-3 text-center space-y-2">
+                  <div className="text-[10px] text-zinc-400">
+                    {isEnvisioning
+                      ? "Evaluating mounts & alternative arms..."
+                      : "Compare mount poses & alternative robot arms on demand"}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isEnvisioning}
+                    onClick={onRunEnvision}
+                    className="inline-flex items-center gap-1.5 rounded bg-[#222630] px-2.5 py-1 text-[10px] font-medium text-zinc-100 hover:bg-blue-600 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${isEnvisioning ? "animate-spin" : ""}`} />
+                    {isEnvisioning ? "Optimizing..." : "Find Better Mounts & Arms"}
+                  </button>
+                </div>
+              ) : (
+                filteredCandidates.slice(0, 6).map((c, idx) => {
                 const isGhosting = ghostCandidateId === c.id;
                 return (
                   <div
@@ -1540,7 +1558,8 @@ export function LeftSidebar({
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
           </div>
         </div>

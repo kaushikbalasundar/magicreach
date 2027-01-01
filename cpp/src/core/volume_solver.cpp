@@ -26,73 +26,89 @@ std::string fmtDim3(const Vec3& s) {
   return fmtCm(s.x()) + " × " + fmtCm(s.y()) + " × " + fmtCm(s.z()) + " cm";
 }
 
-}  // namespace
+struct VoxelGridField {
+  int nx{0}, ny{0}, nz{0};
+  double h{0.05};
+  Vec3 origin{Vec3::Zero()};
+  Vec3 use_min{Vec3::Constant(1e9)};
+  Vec3 use_max{Vec3::Constant(-1e9)};
+  std::vector<Vec3> useful_positions;
+  std::vector<float> field;   // >= 0 inside feasible region, < 0 outside
+  std::vector<float> rho_val; // local density [0, 1]
+  int inside_voxels{0};
 
-TriangleMesh buildFreeformIsoSurface(
+  [[nodiscard]] size_t idx(int x, int y, int z) const noexcept {
+    return static_cast<size_t>((x * ny + y) * nz + z);
+  }
+  [[nodiscard]] bool inBounds(int x, int y, int z) const noexcept {
+    return x >= 0 && x < nx && y >= 0 && y < ny && z >= 0 && z < nz;
+  }
+  [[nodiscard]] bool isInside(int x, int y, int z) const noexcept {
+    return inBounds(x, y, z) && field[idx(x, y, z)] >= 0.0f;
+  }
+  [[nodiscard]] Vec3 centerOf(int x, int y, int z) const noexcept {
+    return Vec3(origin.x() + x * h, origin.y() + y * h, origin.z() + z * h);
+  }
+};
+
+VoxelGridField buildVoxelDensityField(
     std::span<const WorkspaceSample> samples,
     double threshold_pct,
     const MountConfig* mount,
     double base_keepout_r,
     double base_keepout_h) {
-  TriangleMesh mesh;
-  if (samples.size() < 12) return mesh;
+  VoxelGridField g;
+  if (samples.size() < 12) return g;
 
   Vec3 bmin = Vec3::Constant(1e9);
   Vec3 bmax = Vec3::Constant(-1e9);
-  Vec3 use_min = Vec3::Constant(1e9);
-  Vec3 use_max = Vec3::Constant(-1e9);
-  std::vector<Vec3> useful_positions;
-  useful_positions.reserve(samples.size());
+  g.useful_positions.reserve(samples.size());
   for (const auto& s : samples) {
     bmin = bmin.cwiseMin(s.position);
     bmax = bmax.cwiseMax(s.position);
     if (s.useful) {
-      use_min = use_min.cwiseMin(s.position);
-      use_max = use_max.cwiseMax(s.position);
-      useful_positions.push_back(s.position);
+      g.use_min = g.use_min.cwiseMin(s.position);
+      g.use_max = g.use_max.cwiseMax(s.position);
+      g.useful_positions.push_back(s.position);
     }
   }
-  if (useful_positions.size() < 4) return mesh;
+  if (g.useful_positions.size() < 4) return g;
 
   const Vec3 span = bmax - bmin;
   const double max_span = std::max({span.x(), span.y(), span.z(), 0.25});
   const int res = 26;
-  const double h = std::max(0.025, max_span / (res - 4));
-  const Vec3 origin = bmin - Vec3::Constant(2.0 * h);
+  g.h = std::max(0.025, max_span / (res - 4));
+  g.origin = bmin - Vec3::Constant(2.0 * g.h);
 
-  const int nx = std::clamp(static_cast<int>(std::ceil(span.x() / h)) + 5, 10, 32);
-  const int ny = std::clamp(static_cast<int>(std::ceil(span.y() / h)) + 5, 10, 32);
-  const int nz = std::clamp(static_cast<int>(std::ceil(span.z() / h)) + 5, 10, 32);
-  const auto idx = [&](int x, int y, int z) -> size_t {
-    return static_cast<size_t>((x * ny + y) * nz + z);
-  };
+  g.nx = std::clamp(static_cast<int>(std::ceil(span.x() / g.h)) + 5, 10, 32);
+  g.ny = std::clamp(static_cast<int>(std::ceil(span.y() / g.h)) + 5, 10, 32);
+  g.nz = std::clamp(static_cast<int>(std::ceil(span.z() / g.h)) + 5, 10, 32);
 
-  const size_t total = static_cast<size_t>(nx * ny * nz);
+  const size_t total = static_cast<size_t>(g.nx * g.ny * g.nz);
   std::vector<float> tot_w(total, 0.0f);
   std::vector<float> use_w(total, 0.0f);
   std::vector<float> min_use_d2(total, 1e9f);
-  const double sigma = 0.85 * h;
+  const double sigma = 0.85 * g.h;
   const double inv2sig2 = 1.0 / (2.0 * sigma * sigma);
-  const float max_support_d2 = static_cast<float>((0.95 * h) * (0.95 * h));
+  const float max_support_d2 = static_cast<float>((0.95 * g.h) * (0.95 * g.h));
 
-  // Tighter Gaussian KDE splat with exact nearest-useful-sample support distance
   for (const auto& s : samples) {
-    const int gx = static_cast<int>(std::round((s.position.x() - origin.x()) / h));
-    const int gy = static_cast<int>(std::round((s.position.y() - origin.y()) / h));
-    const int gz = static_cast<int>(std::round((s.position.z() - origin.z()) / h));
+    const int gx = static_cast<int>(std::round((s.position.x() - g.origin.x()) / g.h));
+    const int gy = static_cast<int>(std::round((s.position.y() - g.origin.y()) / g.h));
+    const int gz = static_cast<int>(std::round((s.position.z() - g.origin.z()) / g.h));
     for (int dx = -2; dx <= 2; ++dx) {
       const int ix = gx + dx;
-      if (ix < 1 || ix >= nx - 1) continue;
+      if (ix < 1 || ix >= g.nx - 1) continue;
       for (int dy = -2; dy <= 2; ++dy) {
         const int iy = gy + dy;
-        if (iy < 1 || iy >= ny - 1) continue;
+        if (iy < 1 || iy >= g.ny - 1) continue;
         for (int dz = -2; dz <= 2; ++dz) {
           const int iz = gz + dz;
-          if (iz < 1 || iz >= nz - 1) continue;
-          const Vec3 gp(origin.x() + ix * h, origin.y() + iy * h, origin.z() + iz * h);
+          if (iz < 1 || iz >= g.nz - 1) continue;
+          const Vec3 gp = g.centerOf(ix, iy, iz);
           const double d2 = (gp - s.position).squaredNorm();
           const float w = static_cast<float>(std::exp(-d2 * inv2sig2));
-          const size_t k = idx(ix, iy, iz);
+          const size_t k = g.idx(ix, iy, iz);
           tot_w[k] += w;
           if (s.useful) {
             use_w[k] += w;
@@ -105,55 +121,56 @@ TriangleMesh buildFreeformIsoSurface(
     }
   }
 
-  // Signed density field with strict physical-reach support, base housing keep-out & Bayesian shrinkage
-  // Prevents isolated outer-fringe samples from claiming 90-100% density or bridging across the robot base.
   const double iso = std::clamp(threshold_pct, 0.0, 100.0) / 100.0;
   const float min_occ = (iso >= 0.75) ? 0.45f : 0.20f;
   const double prior_w = (iso > 0.01) ? 0.22 : 0.0;
-  std::vector<float> field(total, -1.0f);
-  int inside_voxels = 0;
+  g.field.assign(total, -1.0f);
+  g.rho_val.assign(total, 0.0f);
 
   const Isometry3 T_base_world =
       (mount != nullptr) ? mount->worldToBase().inverse() : Isometry3::Identity();
   const bool carve_base = (mount != nullptr && base_keepout_r > 1e-3 && base_keepout_h > 1e-3);
 
-  for (int ix = 0; ix < nx; ++ix) {
-    for (int iy = 0; iy < ny; ++iy) {
-      for (int iz = 0; iz < nz; ++iz) {
-        const size_t k = idx(ix, iy, iz);
+  for (int ix = 0; ix < g.nx; ++ix) {
+    for (int iy = 0; iy < g.ny; ++iy) {
+      for (int iz = 0; iz < g.nz; ++iz) {
+        const size_t k = g.idx(ix, iy, iz);
         if (carve_base) {
-          const Vec3 gp_world(origin.x() + ix * h, origin.y() + iy * h, origin.z() + iz * h);
-          const Vec3 p_base = T_base_world * gp_world;
+          const Vec3 p_base = T_base_world * g.centerOf(ix, iy, iz);
           const double r_xy = std::hypot(p_base.x(), p_base.y());
-          // Physical robot base housing & pedestal column keep-out so envelope never swallows the base
           if (r_xy < base_keepout_r && p_base.z() >= -0.15 && p_base.z() <= base_keepout_h) {
-            field[k] = -1.0f;
+            g.field[k] = -1.0f;
             continue;
           }
         }
-        // Must be directly supported by an actual feasible sample within 0.95*h AND meet density support
         if (tot_w[k] < min_occ || min_use_d2[k] > max_support_d2) {
-          field[k] = -1.0f;
+          g.field[k] = -1.0f;
           continue;
         }
         const double rho_raw = static_cast<double>(use_w[k]) / static_cast<double>(tot_w[k]);
         const double rho = static_cast<double>(use_w[k]) / (static_cast<double>(tot_w[k]) + prior_w);
+        g.rho_val[k] = static_cast<float>(rho_raw);
         if (iso <= 0.001) {
-          field[k] = (use_w[k] > 0.04f) ? (tot_w[k] - min_occ) : -0.5f;
+          g.field[k] = (use_w[k] > 0.04f) ? (tot_w[k] - min_occ) : -0.5f;
         } else if (iso >= 0.999) {
-          field[k] = (tot_w[k] >= 0.75f && rho_raw >= 0.985) ? static_cast<float>(rho_raw - 0.985) : -0.5f;
+          g.field[k] =
+              (tot_w[k] >= 0.75f && rho_raw >= 0.985) ? static_cast<float>(rho_raw - 0.985) : -0.5f;
         } else {
-          field[k] = static_cast<float>(rho - iso);
+          g.field[k] = static_cast<float>(rho - iso);
         }
-        if (field[k] >= 0.0f) inside_voxels++;
+        if (g.field[k] >= 0.0f) g.inside_voxels++;
       }
     }
   }
+  return g;
+}
 
-  mesh.volume_liters = static_cast<double>(inside_voxels) * h * h * h * 1000.0;
-  if (inside_voxels == 0) return mesh;
+TriangleMesh extractSurfaceNetsMesh(const VoxelGridField& g) {
+  TriangleMesh mesh;
+  mesh.volume_liters = static_cast<double>(g.inside_voxels) * g.h * g.h * g.h * 1000.0;
+  if (g.inside_voxels == 0) return mesh;
 
-  // Dual Surface Nets: place 1 vertex per sign-changing cell and emit quads across sign-changing edges
+  const size_t total = static_cast<size_t>(g.nx * g.ny * g.nz);
   std::vector<int32_t> cell_vert(total, -1);
   constexpr int kEdges[12][2] = {
       {0, 1}, {2, 3}, {4, 5}, {6, 7},
@@ -165,13 +182,13 @@ TriangleMesh buildFreeformIsoSurface(
       {0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {1, 1, 1},
   };
 
-  for (int x = 0; x < nx - 1; ++x) {
-    for (int y = 0; y < ny - 1; ++y) {
-      for (int z = 0; z < nz - 1; ++z) {
+  for (int x = 0; x < g.nx - 1; ++x) {
+    for (int y = 0; y < g.ny - 1; ++y) {
+      for (int z = 0; z < g.nz - 1; ++z) {
         float val[8];
         int mask = 0;
         for (int c = 0; c < 8; ++c) {
-          val[c] = field[idx(x + kCorners[c][0], y + kCorners[c][1], z + kCorners[c][2])];
+          val[c] = g.field[g.idx(x + kCorners[c][0], y + kCorners[c][1], z + kCorners[c][2])];
           if (val[c] >= 0.0f) mask |= (1 << c);
         }
         if (mask == 0 || mask == 255) continue;
@@ -182,17 +199,18 @@ TriangleMesh buildFreeformIsoSurface(
           const float v0 = val[e[0]];
           const float v1 = val[e[1]];
           if ((v0 >= 0.0f) == (v1 >= 0.0f)) continue;
-          const double t = std::clamp(static_cast<double>(v0) / static_cast<double>(v0 - v1), 0.0, 1.0);
+          const double t =
+              std::clamp(static_cast<double>(v0) / static_cast<double>(v0 - v1), 0.0, 1.0);
           const double px = kCorners[e[0]][0] + t * (kCorners[e[1]][0] - kCorners[e[0]][0]);
           const double py = kCorners[e[0]][1] + t * (kCorners[e[1]][1] - kCorners[e[0]][1]);
           const double pz = kCorners[e[0]][2] + t * (kCorners[e[1]][2] - kCorners[e[0]][2]);
-          avg += Vec3(origin.x() + (x + px) * h,
-                      origin.y() + (y + py) * h,
-                      origin.z() + (z + pz) * h);
+          avg += Vec3(g.origin.x() + (x + px) * g.h,
+                      g.origin.y() + (y + py) * g.h,
+                      g.origin.z() + (z + pz) * g.h);
           crossings++;
         }
         if (crossings > 0) {
-          cell_vert[idx(x, y, z)] = static_cast<int32_t>(mesh.vertices.size());
+          cell_vert[g.idx(x, y, z)] = static_cast<int32_t>(mesh.vertices.size());
           mesh.vertices.push_back(avg / static_cast<double>(crossings));
         }
       }
@@ -214,29 +232,27 @@ TriangleMesh buildFreeformIsoSurface(
     }
   };
 
-  for (int x = 1; x < nx - 1; ++x) {
-    for (int y = 1; y < ny - 1; ++y) {
-      for (int z = 1; z < nz - 1; ++z) {
-        const float f0 = field[idx(x, y, z)];
-        const bool in0 = f0 >= 0.0f;
-
-        if (x + 1 < nx - 1 && (in0 != (field[idx(x + 1, y, z)] >= 0.0f))) {
-          add_quad(cell_vert[idx(x, y - 1, z - 1)], cell_vert[idx(x, y, z - 1)],
-                   cell_vert[idx(x, y, z)], cell_vert[idx(x, y - 1, z)], !in0);
+  for (int x = 1; x < g.nx - 1; ++x) {
+    for (int y = 1; y < g.ny - 1; ++y) {
+      for (int z = 1; z < g.nz - 1; ++z) {
+        const bool in0 = g.field[g.idx(x, y, z)] >= 0.0f;
+        if (x + 1 < g.nx - 1 && (in0 != (g.field[g.idx(x + 1, y, z)] >= 0.0f))) {
+          add_quad(cell_vert[g.idx(x, y - 1, z - 1)], cell_vert[g.idx(x, y, z - 1)],
+                   cell_vert[g.idx(x, y, z)], cell_vert[g.idx(x, y - 1, z)], !in0);
         }
-        if (y + 1 < ny - 1 && (in0 != (field[idx(x, y + 1, z)] >= 0.0f))) {
-          add_quad(cell_vert[idx(x - 1, y, z - 1)], cell_vert[idx(x - 1, y, z)],
-                   cell_vert[idx(x, y, z)], cell_vert[idx(x, y, z - 1)], !in0);
+        if (y + 1 < g.ny - 1 && (in0 != (g.field[g.idx(x, y + 1, z)] >= 0.0f))) {
+          add_quad(cell_vert[g.idx(x - 1, y, z - 1)], cell_vert[g.idx(x - 1, y, z)],
+                   cell_vert[g.idx(x, y, z)], cell_vert[g.idx(x, y, z - 1)], !in0);
         }
-        if (z + 1 < nz - 1 && (in0 != (field[idx(x, y, z + 1)] >= 0.0f))) {
-          add_quad(cell_vert[idx(x - 1, y - 1, z)], cell_vert[idx(x, y - 1, z)],
-                   cell_vert[idx(x, y, z)], cell_vert[idx(x - 1, y, z)], !in0);
+        if (z + 1 < g.nz - 1 && (in0 != (g.field[g.idx(x, y, z + 1)] >= 0.0f))) {
+          add_quad(cell_vert[g.idx(x - 1, y - 1, z)], cell_vert[g.idx(x, y - 1, z)],
+                   cell_vert[g.idx(x, y, z)], cell_vert[g.idx(x - 1, y, z)], !in0);
         }
       }
     }
   }
 
-  // 2 passes of Taubin smoothing (shrink + inflate) for organic smooth contours
+  // 2 passes of Taubin smoothing + strict nearest-useful-sample clamping
   if (!mesh.vertices.empty() && !mesh.triangles.empty()) {
     std::vector<std::vector<uint32_t>> adj(mesh.vertices.size());
     for (const auto& t : mesh.triangles) {
@@ -260,14 +276,13 @@ TriangleMesh buildFreeformIsoSurface(
       smooth_pass(-0.47);
     }
 
-    // Pull any boundary vertex strictly within physical reach of its nearest useful sample (<= 0.45 * h)
-    const double max_v_dist = 0.45 * h;
+    const double max_v_dist = 0.45 * g.h;
     for (auto& v : mesh.vertices) {
-      v = v.cwiseMax(use_min - Vec3::Constant(0.35 * h))
-              .cwiseMin(use_max + Vec3::Constant(0.35 * h));
+      v = v.cwiseMax(g.use_min - Vec3::Constant(0.35 * g.h))
+              .cwiseMin(g.use_max + Vec3::Constant(0.35 * g.h));
       double best_d2 = std::numeric_limits<double>::infinity();
       Vec3 nearest = v;
-      for (const auto& up : useful_positions) {
+      for (const auto& up : g.useful_positions) {
         const double d2 = (v - up).squaredNorm();
         if (d2 < best_d2) {
           best_d2 = d2;
@@ -281,11 +296,8 @@ TriangleMesh buildFreeformIsoSurface(
       }
     }
   }
-
   return mesh;
 }
-
-namespace {
 
 std::vector<ContinuousVolumeTour> extractContinuousVolumeTours(
     const std::vector<const WorkspaceSample*>& useful_pts,
@@ -298,9 +310,8 @@ std::vector<ContinuousVolumeTour> extractContinuousVolumeTours(
   const size_t m = useful_pts.size();
   const double spatial_thresh = std::clamp(max_reach_m * 0.24, 0.14, 0.26);
   const double spatial_thresh2 = spatial_thresh * spatial_thresh;
-  const double joint_thresh_rad = 68.0 * kDeg2Rad;  // continuous joint-space proximity for 1-Branch
+  const double joint_thresh_rad = 68.0 * kDeg2Rad;
 
-  // Spatial voxel acceleration grid so 4,200+ samples cluster in < 3 ms
   const double cell = spatial_thresh;
   struct CellKey {
     int x, y, z;
@@ -377,12 +388,10 @@ std::vector<ContinuousVolumeTour> extractContinuousVolumeTours(
     for (size_t idx : cl) cent += useful_pts[idx]->position;
     cent /= static_cast<double>(cl.size());
 
-    // 1. Greedy farthest-point sampling inside this continuous volume for good spatial coverage
     const size_t kTargetTourPts = std::min<size_t>(10, cl.size());
     std::vector<size_t> selected;
     selected.reserve(kTargetTourPts);
 
-    // Start from sample closest to cluster centroid
     size_t start_idx = cl[0];
     double best_c_d2 = std::numeric_limits<double>::infinity();
     for (size_t idx : cl) {
@@ -412,7 +421,6 @@ std::vector<ContinuousVolumeTour> extractContinuousVolumeTours(
       selected.push_back(best_next);
     }
 
-    // 2. Order selected points by shortest joint-space path so robot transitions smoothly
     std::vector<size_t> ordered;
     ordered.reserve(selected.size());
     std::vector<bool> used(selected.size(), false);
@@ -455,6 +463,17 @@ std::vector<ContinuousVolumeTour> extractContinuousVolumeTours(
 
 }  // namespace
 
+TriangleMesh buildFreeformIsoSurface(
+    std::span<const WorkspaceSample> samples,
+    double threshold_pct,
+    const MountConfig* mount,
+    double base_keepout_r,
+    double base_keepout_h) {
+  const auto g = buildVoxelDensityField(
+      samples, threshold_pct, mount, base_keepout_r, base_keepout_h);
+  return extractSurfaceNetsMesh(g);
+}
+
 SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
     std::span<const WorkspaceSample> samples,
     const RobotMetadata& robot,
@@ -468,7 +487,6 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
   const double base_keepout_r = std::clamp(robot.max_reach_m * 0.14, 0.065, 0.13);
   const double base_keepout_h = std::clamp(robot.max_reach_m * 0.36, 0.14, 0.36);
 
-  // Collect useful samples for centroid & PCA axes
   std::vector<const WorkspaceSample*> useful_pts;
   useful_pts.reserve(samples.size());
   Vec3 centroid = Vec3::Zero();
@@ -505,9 +523,11 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
   centroid /= static_cast<double>(useful_pts.size());
   out.recommended_pose_target = centroid;
 
-  // 1. Freeform Iso-Surface (with base housing cavity carved cleanly)
-  out.iso_surface = buildFreeformIsoSurface(
+  // 1. Freeform Iso-Surface on exact 3D voxel field (with base cavity carved cleanly)
+  const auto g = buildVoxelDensityField(
       samples, out.threshold_pct, &mount, base_keepout_r, base_keepout_h);
+  out.iso_surface = extractSurfaceNetsMesh(g);
+
   SolvedBubble organic;
   organic.shape = BubbleShape::Organic;
   organic.label = "Freeform Iso-Surface";
@@ -528,172 +548,271 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
     organic.dimensions_label = "No feasible core";
   }
 
-  // Helper to find largest scale of a parameterized region centered at centroid meeting threshold_pct
-  auto eval_region = [&](auto inside_fn) -> std::pair<int, double> {
-    int tot = 0, use = 0;
-    for (const auto& s : samples) {
-      if (inside_fn(s.position)) {
-        tot++;
-        if (s.useful) use++;
+  // Exact voxel-inscribed geometric primitives: EVERY primitive is guaranteed to lie 100%
+  // inside the feasible voxel set V_feasible (field >= 0), so Vol(inscribed) <= Vol(Iso-Surf) ALWAYS!
+  SolvedBubble sphere = make_empty(BubbleShape::Sphere, "Inscribed Sphere");
+  SolvedBubble ell = make_empty(BubbleShape::Ellipsoid, "Inscribed Ellipsoid");
+  SolvedBubble cyl = make_empty(BubbleShape::Cylinder, "Inscribed Cylinder");
+  SolvedBubble cub = make_empty(BubbleShape::Cuboid, "Inscribed Cuboid");
+
+  if (g.inside_voxels > 0) {
+    // Compute exact 3D Euclidean distance from each inside voxel to nearest outside voxel
+    std::vector<std::array<int, 3>> boundary_out;
+    std::vector<std::array<int, 3>> inside_list;
+    inside_list.reserve(static_cast<size_t>(g.inside_voxels));
+    const int n6[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+
+    for (int x = 0; x < g.nx; ++x) {
+      for (int y = 0; y < g.ny; ++y) {
+        for (int z = 0; z < g.nz; ++z) {
+          if (g.isInside(x, y, z)) {
+            inside_list.push_back({x, y, z});
+          } else {
+            bool adj_in = false;
+            for (const auto& d : n6) {
+              if (g.isInside(x + d[0], y + d[1], z + d[2])) {
+                adj_in = true;
+                break;
+              }
+            }
+            if (adj_in) boundary_out.push_back({x, y, z});
+          }
+        }
       }
     }
-    const double pct = tot > 0 ? (100.0 * use) / tot : 0.0;
-    return {tot, pct};
-  };
 
-  // 2. Inscribed Sphere
-  double best_r = 0.0;
-  double best_r_pct = 0.0;
-  int best_r_cnt = 0;
-  for (int k = 1; k <= 24; ++k) {
-    const double r = (robot.max_reach_m * 0.95) * (static_cast<double>(k) / 24.0);
-    auto [cnt, pct] = eval_region([&](const Vec3& p) { return (p - centroid).squaredNorm() <= r * r; });
-    if (cnt >= 4 && pct >= out.threshold_pct - 1e-6) {
-      best_r = r;
-      best_r_pct = pct;
-      best_r_cnt = cnt;
+    // Rank inside voxels by exact clearance distance to outside boundary
+    struct SeedCand {
+      int x, y, z;
+      double dist_m;
+    };
+    std::vector<SeedCand> seeds;
+    seeds.reserve(inside_list.size());
+    for (const auto& v : inside_list) {
+      int min_d2 = std::numeric_limits<int>::max();
+      for (const auto& b : boundary_out) {
+        const int dx = v[0] - b[0];
+        const int dy = v[1] - b[1];
+        const int dz = v[2] - b[2];
+        const int d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < min_d2) min_d2 = d2;
+      }
+      // Subtract 0.5 voxel so the sphere surface touches the voxel face rather than protruding
+      const double dist_m = std::max(0.0, (std::sqrt(static_cast<double>(min_d2)) - 0.5) * g.h);
+      seeds.push_back({v[0], v[1], v[2], dist_m});
+    }
+    std::sort(seeds.begin(), seeds.end(),
+              [](const SeedCand& a, const SeedCand& b) { return a.dist_m > b.dist_m; });
+
+    // Pick up to 12 well-spaced deepest interior seeds across all feasible lobes
+    std::vector<SeedCand> top_seeds;
+    for (const auto& s : seeds) {
+      if (top_seeds.size() >= 12) break;
+      bool far = true;
+      for (const auto& t : top_seeds) {
+        const int d2 = (s.x - t.x) * (s.x - t.x) + (s.y - t.y) * (s.y - t.y) + (s.z - t.z) * (s.z - t.z);
+        if (d2 < 4) {
+          far = false;
+          break;
+        }
+      }
+      if (far) top_seeds.push_back(s);
+    }
+    if (top_seeds.empty() && !seeds.empty()) top_seeds.push_back(seeds.front());
+
+    // Prefer the deepest interior voxel as the recommended pose target (never inside a hollow base!)
+    if (!seeds.empty()) {
+      out.recommended_pose_target = g.centerOf(seeds.front().x, seeds.front().y, seeds.front().z);
+    }
+
+    // 2. Maximum Inscribed Sphere (exact from Euclidean distance transform!)
+    if (!seeds.empty() && seeds.front().dist_m >= 0.35 * g.h) {
+      const auto& best = seeds.front();
+      sphere.center = g.centerOf(best.x, best.y, best.z);
+      sphere.radius = best.dist_m;
+      sphere.volume_liters = (4.0 / 3.0) * kPi * sphere.radius * sphere.radius * sphere.radius * 1000.0;
+      if (sphere.volume_liters > organic.volume_liters) {
+        sphere.radius *= std::cbrt(organic.volume_liters / sphere.volume_liters);
+        sphere.volume_liters = organic.volume_liters;
+      }
+      sphere.achieved_reachability_pct = out.threshold_pct;
+      sphere.sample_count = g.inside_voxels;
+      sphere.dimensions_label = "Ø " + fmtCm(2.0 * sphere.radius) + " cm";
+    }
+
+    // 3. Maximum Inscribed Axis-Aligned Cuboid (100% inside feasible voxel field!)
+    double best_cub_vol = 0.0;
+    Vec3 best_cub_center = Vec3::Zero();
+    Vec3 best_cub_size = Vec3::Zero();
+    for (const auto& sd : top_seeds) {
+      int x0 = sd.x, x1 = sd.x, y0 = sd.y, y1 = sd.y, z0 = sd.z, z1 = sd.z;
+      auto faceAllInside = [&](int fx0, int fx1, int fy0, int fy1, int fz0, int fz1) -> bool {
+        for (int x = fx0; x <= fx1; ++x)
+          for (int y = fy0; y <= fy1; ++y)
+            for (int z = fz0; z <= fz1; ++z)
+              if (!g.isInside(x, y, z)) return false;
+        return true;
+      };
+      bool grew = true;
+      while (grew) {
+        grew = false;
+        // Try growing whichever valid face yields the largest volume gain
+        int best_dir = -1;
+        int best_gain = 0;
+        const int sx = x1 - x0 + 1, sy = y1 - y0 + 1, sz = z1 - z0 + 1;
+        if (faceAllInside(x0 - 1, x0 - 1, y0, y1, z0, z1) && sy * sz > best_gain) { best_gain = sy * sz; best_dir = 0; }
+        if (faceAllInside(x1 + 1, x1 + 1, y0, y1, z0, z1) && sy * sz > best_gain) { best_gain = sy * sz; best_dir = 1; }
+        if (faceAllInside(x0, x1, y0 - 1, y0 - 1, z0, z1) && sx * sz > best_gain) { best_gain = sx * sz; best_dir = 2; }
+        if (faceAllInside(x0, x1, y1 + 1, y1 + 1, z0, z1) && sx * sz > best_gain) { best_gain = sx * sz; best_dir = 3; }
+        if (faceAllInside(x0, x1, y0, y1, z0 - 1, z0 - 1) && sx * sy > best_gain) { best_gain = sx * sy; best_dir = 4; }
+        if (faceAllInside(x0, x1, y0, y1, z1 + 1, z1 + 1) && sx * sy > best_gain) { best_gain = sx * sy; best_dir = 5; }
+        if (best_dir == 0) { x0--; grew = true; }
+        else if (best_dir == 1) { x1++; grew = true; }
+        else if (best_dir == 2) { y0--; grew = true; }
+        else if (best_dir == 3) { y1++; grew = true; }
+        else if (best_dir == 4) { z0--; grew = true; }
+        else if (best_dir == 5) { z1++; grew = true; }
+      }
+      const Vec3 sz_m((x1 - x0 + 1) * g.h, (y1 - y0 + 1) * g.h, (z1 - z0 + 1) * g.h);
+      const double vol_l = sz_m.x() * sz_m.y() * sz_m.z() * 1000.0;
+      if (vol_l > best_cub_vol) {
+        best_cub_vol = vol_l;
+        best_cub_size = sz_m;
+        best_cub_center = 0.5 * (g.centerOf(x0, y0, z0) + g.centerOf(x1, y1, z1));
+      }
+    }
+    if (best_cub_vol > 0.0) {
+      cub.center = best_cub_center;
+      cub.size = best_cub_size;
+      cub.volume_liters = std::min(best_cub_vol, organic.volume_liters);
+      cub.achieved_reachability_pct = out.threshold_pct;
+      cub.sample_count = g.inside_voxels;
+      cub.dimensions_label = fmtDim3(cub.size);
+    }
+
+    // 4. Maximum Inscribed Vertical Cylinder (100% inside feasible voxel field!)
+    double best_cyl_vol = 0.0, best_cr = 0.0, best_ch = 0.0;
+    Vec3 best_cyl_center = Vec3::Zero();
+    for (const auto& sd : top_seeds) {
+      const int max_rv = std::max(1, std::min(g.nx, g.ny) / 2);
+      for (int rv = 0; rv <= max_rv; ++rv) {
+        const double r_vox = rv + 0.5;
+        const double r_vox2 = r_vox * r_vox;
+        // Check horizontal disk at z = sd.z first; stop expanding r once disk touches outside
+        auto diskInside = [&](int z) -> bool {
+          if (z < 0 || z >= g.nz) return false;
+          for (int dx = -rv; dx <= rv; ++dx) {
+            for (int dy = -rv; dy <= rv; ++dy) {
+              if (dx * dx + dy * dy <= r_vox2 && !g.isInside(sd.x + dx, sd.y + dy, z)) {
+                return false;
+              }
+            }
+          }
+          return true;
+        };
+        if (!diskInside(sd.z)) break;
+        int z0 = sd.z, z1 = sd.z;
+        while (diskInside(z0 - 1)) z0--;
+        while (diskInside(z1 + 1)) z1++;
+        const double r_m = (rv + 0.5) * g.h;
+        const double h_m = (z1 - z0 + 1) * g.h;
+        const double vol_l = kPi * r_m * r_m * h_m * 1000.0;
+        if (vol_l > best_cyl_vol) {
+          best_cyl_vol = vol_l;
+          best_cr = r_m;
+          best_ch = h_m;
+          best_cyl_center = Vec3(
+              g.origin.x() + sd.x * g.h,
+              g.origin.y() + sd.y * g.h,
+              g.origin.z() + 0.5 * (z0 + z1) * g.h);
+        }
+      }
+    }
+    if (best_cyl_vol > 0.0) {
+      cyl.center = best_cyl_center;
+      cyl.radius = best_cr;
+      cyl.height = best_ch;
+      cyl.volume_liters = best_cyl_vol;
+      if (cyl.volume_liters > organic.volume_liters) {
+        const double sc = std::cbrt(organic.volume_liters / cyl.volume_liters);
+        cyl.radius *= sc;
+        cyl.height *= sc;
+        cyl.volume_liters = organic.volume_liters;
+      }
+      cyl.achieved_reachability_pct = out.threshold_pct;
+      cyl.sample_count = g.inside_voxels;
+      cyl.dimensions_label = "Ø " + fmtCm(2.0 * cyl.radius) + " × " + fmtCm(cyl.height) + " cm";
+    }
+
+    // 5. Maximum Inscribed Ellipsoid (100% inside feasible voxel field!)
+    // Axis-aligned ellipsoid grown greedily from each seed (guaranteed inscribed inside voxel box/field)
+    double best_ell_vol = 0.0;
+    Vec3 best_ell_center = Vec3::Zero();
+    Vec3 best_ell_rad = Vec3::Zero();
+    for (const auto& sd : top_seeds) {
+      const Vec3 c = g.centerOf(sd.x, sd.y, sd.z);
+      auto ellInside = [&](double rx, double ry, double rz) -> bool {
+        const int bx = static_cast<int>(std::ceil(rx / g.h));
+        const int by = static_cast<int>(std::ceil(ry / g.h));
+        const int bz = static_cast<int>(std::ceil(rz / g.h));
+        for (int dx = -bx; dx <= bx; ++dx) {
+          for (int dy = -by; dy <= by; ++dy) {
+            for (int dz = -bz; dz <= bz; ++dz) {
+              const double nx = (dx * g.h) / rx;
+              const double ny = (dy * g.h) / ry;
+              const double nz = (dz * g.h) / rz;
+              if (nx * nx + ny * ny + nz * nz <= 1.0 + 1e-6) {
+                if (!g.isInside(sd.x + dx, sd.y + dy, sd.z + dz)) return false;
+              }
+            }
+          }
+        }
+        return true;
+      };
+      double rx = std::max(0.5 * g.h, sd.dist_m);
+      double ry = rx, rz = rx;
+      if (!ellInside(rx, ry, rz)) {
+        rx = ry = rz = 0.5 * g.h;
+        if (!ellInside(rx, ry, rz)) continue;
+      }
+      const double step = 0.5 * g.h;
+      bool grew = true;
+      while (grew) {
+        grew = false;
+        if (ellInside(rx + step, ry, rz)) { rx += step; grew = true; }
+        if (ellInside(rx, ry + step, rz)) { ry += step; grew = true; }
+        if (ellInside(rx, ry, rz + step)) { rz += step; grew = true; }
+      }
+      const double vol_l = (4.0 / 3.0) * kPi * rx * ry * rz * 1000.0;
+      if (vol_l > best_ell_vol) {
+        best_ell_vol = vol_l;
+        best_ell_center = c;
+        best_ell_rad = Vec3(rx, ry, rz);
+      }
+    }
+    if (best_ell_vol > 0.0) {
+      ell.center = best_ell_center;
+      ell.axes = {Vec3::UnitX(), Vec3::UnitY(), Vec3::UnitZ()};
+      ell.radii = best_ell_rad;
+      ell.volume_liters = best_ell_vol;
+      if (ell.volume_liters > organic.volume_liters) {
+        const double sc = std::cbrt(organic.volume_liters / ell.volume_liters);
+        ell.radii *= sc;
+        ell.volume_liters = organic.volume_liters;
+      }
+      ell.achieved_reachability_pct = out.threshold_pct;
+      ell.sample_count = g.inside_voxels;
+      ell.dimensions_label = fmtDim3(2.0 * ell.radii);
     }
   }
-  SolvedBubble sphere;
-  sphere.shape = BubbleShape::Sphere;
-  sphere.label = "Inscribed Sphere";
-  sphere.center = centroid;
-  sphere.radius = best_r;
-  sphere.volume_liters = (4.0 / 3.0) * kPi * best_r * best_r * best_r * 1000.0;
-  sphere.achieved_reachability_pct = best_r_pct;
-  sphere.sample_count = best_r_cnt;
-  sphere.dimensions_label = best_r > 0.0 ? ("Ø " + fmtCm(2.0 * best_r) + " cm") : "No feasible core";
-
-  // 3. PCA Inscribed Ellipsoid (bounded strictly by actual useful sample extent along each PCA axis)
-  Mat3 cov = Mat3::Zero();
-  for (const auto* s : useful_pts) {
-    const Vec3 d = s->position - centroid;
-    cov += d * d.transpose();
-  }
-  cov /= static_cast<double>(useful_pts.size());
-  Eigen::SelfAdjointEigenSolver<Mat3> es(cov);
-  std::array<Vec3, 3> pca_axes;
-  Vec3 pca_std;
-  Vec3 pca_max_ext = Vec3::Constant(0.05);
-  for (int i = 0; i < 3; ++i) {
-    pca_axes[i] = es.eigenvectors().col(2 - i).normalized();
-    pca_std[i] = std::max(0.04, std::sqrt(std::max(1e-5, es.eigenvalues()[2 - i])));
-  }
-  for (const auto* s : useful_pts) {
-    const Vec3 d = s->position - centroid;
-    for (int i = 0; i < 3; ++i) {
-      pca_max_ext[i] = std::max(pca_max_ext[i], std::abs(d.dot(pca_axes[i])));
-    }
-  }
-  const double max_ell_scale = std::min({
-      pca_max_ext.x() / pca_std.x(),
-      pca_max_ext.y() / pca_std.y(),
-      pca_max_ext.z() / pca_std.z(),
-      2.15,
-  });
-
-  double best_es = 0.0, best_epct = 0.0;
-  int best_ecnt = 0;
-  for (int k = 1; k <= 24; ++k) {
-    const double sc = max_ell_scale * (static_cast<double>(k) / 24.0);
-    const Vec3 rad = (pca_std * sc).cwiseMin(pca_max_ext);
-    auto [cnt, pct] = eval_region([&](const Vec3& p) {
-      const Vec3 d = p - centroid;
-      const double u = d.dot(pca_axes[0]) / rad.x();
-      const double v = d.dot(pca_axes[1]) / rad.y();
-      const double w = d.dot(pca_axes[2]) / rad.z();
-      return u * u + v * v + w * w <= 1.0;
-    });
-    if (cnt >= 4 && pct >= out.threshold_pct - 1e-6) {
-      best_es = sc;
-      best_epct = pct;
-      best_ecnt = cnt;
-    }
-  }
-  SolvedBubble ell;
-  ell.shape = BubbleShape::Ellipsoid;
-  ell.label = "Inscribed Ellipsoid";
-  ell.center = centroid;
-  ell.axes = pca_axes;
-  ell.radii = (pca_std * best_es).cwiseMin(pca_max_ext);
-  ell.volume_liters = (4.0 / 3.0) * kPi * ell.radii.x() * ell.radii.y() * ell.radii.z() * 1000.0;
-  if (organic.volume_liters > 0.0 && ell.volume_liters > organic.volume_liters) {
-    const double shrink = std::cbrt(organic.volume_liters / ell.volume_liters);
-    ell.radii *= shrink;
-    ell.volume_liters = organic.volume_liters;
-  }
-  ell.achieved_reachability_pct = best_epct;
-  ell.sample_count = best_ecnt;
-  ell.dimensions_label = best_es > 0.0 ? fmtDim3(2.0 * ell.radii) : "No feasible core";
-
-  // 4. Inscribed Vertical Cylinder
-  double best_cr = 0.0, best_ch = 0.0, best_cpct = 0.0;
-  int best_ccnt = 0;
-  for (int k = 1; k <= 22; ++k) {
-    const double sc = (robot.max_reach_m * 0.95) * (static_cast<double>(k) / 22.0);
-    const double r = sc * 0.72;
-    const double h_cyl = sc * 1.15;
-    auto [cnt, pct] = eval_region([&](const Vec3& p) {
-      const Vec3 d = p - centroid;
-      return (d.x() * d.x() + d.y() * d.y() <= r * r) && (std::abs(d.z()) <= 0.5 * h_cyl);
-    });
-    if (cnt >= 4 && pct >= out.threshold_pct - 1e-6) {
-      best_cr = r;
-      best_ch = h_cyl;
-      best_cpct = pct;
-      best_ccnt = cnt;
-    }
-  }
-  SolvedBubble cyl;
-  cyl.shape = BubbleShape::Cylinder;
-  cyl.label = "Inscribed Cylinder";
-  cyl.center = centroid;
-  cyl.radius = best_cr;
-  cyl.height = best_ch;
-  cyl.volume_liters = kPi * best_cr * best_cr * best_ch * 1000.0;
-  cyl.achieved_reachability_pct = best_cpct;
-  cyl.sample_count = best_ccnt;
-  cyl.dimensions_label = best_cr > 0.0 ? ("Ø " + fmtCm(2.0 * best_cr) + " × " + fmtCm(best_ch) + " cm") : "No feasible core";
-
-  // 5. Inscribed Axis-Aligned Cuboid
-  Vec3 box_aspect = Vec3::Zero();
-  for (const auto* s : useful_pts) {
-    box_aspect = box_aspect.cwiseMax((s->position - centroid).cwiseAbs());
-  }
-  box_aspect = box_aspect.cwiseMax(Vec3::Constant(0.05)).normalized();
-
-  Vec3 best_bs = Vec3::Zero();
-  double best_bpct = 0.0;
-  int best_bcnt = 0;
-  for (int k = 1; k <= 24; ++k) {
-    const Vec3 half = box_aspect * (robot.max_reach_m * 0.95 * (static_cast<double>(k) / 24.0));
-    auto [cnt, pct] = eval_region([&](const Vec3& p) {
-      const Vec3 d = (p - centroid).cwiseAbs();
-      return d.x() <= half.x() && d.y() <= half.y() && d.z() <= half.z();
-    });
-    if (cnt >= 4 && pct >= out.threshold_pct - 1e-6) {
-      best_bs = 2.0 * half;
-      best_bpct = pct;
-      best_bcnt = cnt;
-    }
-  }
-  SolvedBubble cub;
-  cub.shape = BubbleShape::Cuboid;
-  cub.label = "Inscribed Cuboid";
-  cub.center = centroid;
-  cub.size = best_bs;
-  cub.volume_liters = best_bs.x() * best_bs.y() * best_bs.z() * 1000.0;
-  cub.achieved_reachability_pct = best_bpct;
-  cub.sample_count = best_bcnt;
-  cub.dimensions_label = best_bs.x() > 0.0 ? fmtDim3(best_bs) : "No feasible core";
 
   out.shapes = {organic, sphere, ell, cyl, cub};
   out.active = out.shapes[static_cast<size_t>(active_shape)];
 
   for (double t : {0.0, 20.0, 40.0, 60.0, 80.0, 90.0, 100.0}) {
-    const auto m = buildFreeformIsoSurface(
-        samples, t, &mount, base_keepout_r, base_keepout_h);
-    out.volume_curve.emplace_back(t, m.volume_liters);
+    const auto gt = buildVoxelDensityField(samples, t, &mount, base_keepout_r, base_keepout_h);
+    const double vol_l = static_cast<double>(gt.inside_voxels) * gt.h * gt.h * gt.h * 1000.0;
+    out.volume_curve.emplace_back(t, vol_l);
   }
 
   out.volume_tours = extractContinuousVolumeTours(

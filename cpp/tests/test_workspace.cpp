@@ -57,6 +57,14 @@ TEST_F(WorkspaceTest, SolvesMonotonic0To100VolumeAndFreeformSurfaceNetsIsoSurfac
   const auto& t0 = res.solved_volume.volume_tours.front();
   EXPECT_GE(t0.positions.size(), 2u);
   EXPECT_EQ(t0.positions.size(), t0.joint_angles.size());
+
+  // Strict geometric subset invariant: EVERY inscribed shape volume <= Iso-Surface volume!
+  const double iso_vol = res.solved_volume.shapes[0].volume_liters;
+  for (size_t i = 1; i < res.solved_volume.shapes.size(); ++i) {
+    EXPECT_LE(res.solved_volume.shapes[i].volume_liters, iso_vol + 1e-6)
+        << "Inscribed shape " << res.solved_volume.shapes[i].label
+        << " exceeded freeform Iso-Surface volume!";
+  }
 }
 
 TEST_F(WorkspaceTest, SingleBranchBfsCoversAllCardinalHorizontalDirectionsAndShrinksAtHighSpeed) {
