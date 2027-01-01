@@ -2,7 +2,7 @@
 
 ![MagicReach 3D Robotic Workspace Studio Walkthrough](./docs/assets/magicreach-demo.gif)
 
-*[Download full 1280×720 live interactive UI demo video (.mp4)](./docs/assets/magicreach-demo.mp4)*
+*[Download full 1280×720 live interactive Web Studio + RViz2 demo video (.mp4)](./docs/assets/magicreach-demo.mp4)*
 
 ## Overview
 
@@ -68,7 +68,7 @@ pixi run build-ros       # Builds magicreach_interfaces & magicreach_ros via col
 pixi run dev             # Starts rmw_zenohd + magicreach_ros + 3D Studio
 ```
 
-Open **`http://localhost:3005`** (or `http://localhost:3000` in `web-dev` mode). Want RViz2 alongside the web studio? Run `pixi run -e desktop ros-rviz`.
+Open **`http://localhost:3005`** (or `http://localhost:3000` in `web-dev` mode). Want RViz2 synced live alongside the web studio? Run `pixi run -e desktop rviz` (or `pixi run -e desktop ros-rviz` standalone without the browser).
 
 ---
 

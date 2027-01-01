@@ -90,6 +90,16 @@ Verified output (`32 ms`):
 }
 ```
 
+### Inspect Workpiece & IRM Maps Live in RViz2
+
+Both `/magicreach/workpiece_heatmap` and `/magicreach/base_placement_map` are published with `TRANSIENT_LOCAL` QoS and pre-enabled in `magicreach_ros/rviz/magicreach.rviz`. With your MagicReach session running, attach RViz2 directly over `rmw_zenoh_cpp`:
+
+```bash
+pixi run -e desktop rviz
+```
+
+You will see the identical robot CAD meshes, green feasible iso-surface, singularities, workpiece vertex heatmap, and cyan **`Optimal Base`** ring—see the live capture in [RViz2 live sync screenshot](../assets/10-rviz2-live-sync.png) and the full display table in **[Tutorial 2, Step 3](./02-medical-ultrasound-kuka-lbr-med.md#step-3-inspect-the-exact-same-data-in-rviz2)**.
+
 ---
 
 ## Step 4: Export Open-Standard Maps (`.pcd`, `.csv`, `.ply`)

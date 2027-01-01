@@ -22,11 +22,19 @@ pixi run ros-node        # C++20 magicreach_ros node + robot_state_publisher
 pixi run web-start       # Next.js 3D Web Studio (after pixi run web-build)
 ```
 
-For desktop RViz2 visualization alongside the web studio:
+For desktop RViz2 visualization alongside an already running `pixi run dev` session (zero duplicate nodes):
+
+```bash
+pixi run -e desktop rviz
+```
+
+Or launch `magicreach_ros` + `robot_state_publisher` + RViz2 standalone without the browser:
 
 ```bash
 pixi run -e desktop ros-rviz
 ```
+
+`pixi run build-ros` automatically installs `public/meshes/` and registers `magicreach_meshes` in the ament index (`share/ament_index/resource_index/packages/magicreach_meshes`), so native RViz2 `resource_retriever` resolves `package://magicreach_meshes/...` CAD meshes for all 12 built-in arms without needing a separate mesh package.
 
 ---
 
@@ -93,7 +101,8 @@ Activation environment variables set automatically by Pixi:
 | `pixi run test-ros` | Run all **3 ROS 2 Lyrical tests** |
 | `pixi run router` | Start stock `rmw_zenohd` (TCP 7491 + WS 7492) |
 | `pixi run ros-node` | Launch `magicreach_ros` node + `robot_state_publisher` |
-| `pixi run -e desktop ros-rviz` | Launch `magicreach_ros` with RViz2 |
+| `pixi run -e desktop rviz` | Attach RViz2 (with pre-configured `magicreach.rviz`) to a running session |
+| `pixi run -e desktop ros-rviz` | Launch `magicreach_ros` with RViz2 standalone |
 | `pixi run web-install` | Install Node.js frontend dependencies |
 | `pixi run web-build` | Type-check, lint & build production Next.js bundle |
 | `pixi run dev` | Run router + ROS 2 node + Web Studio together |

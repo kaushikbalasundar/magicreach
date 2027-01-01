@@ -49,11 +49,37 @@ Verified output:
 
 ## Step 3: Inspect the Exact Same Data in RViz2
 
-Because MagicReach publishes standard ROS 2 Lyrical messages over `rmw_zenoh_cpp`, you can open RViz2 right alongside the browser studio and inspect the identical `/robot_description`, `/tf`, `/magicreach/workspace_markers`, and `/magicreach/workspace_cloud`:
+Because MagicReach publishes standard ROS 2 Lyrical messages over `rmw_zenoh_cpp` (with `TRANSIENT_LOCAL` QoS for latched markers), RViz2 renders the exact same robot CAD meshes, feasible workspace, live gizmos, replay motion, workpiece heatmap, and RM4D base placement tiles in real time.
+
+- **Attach to your running `pixi run dev` session** (recommended when the Web Studio is already open—zero duplicate nodes):
+
+```bash
+pixi run -e desktop rviz
+```
+
+- **Launch RViz2 standalone without the browser** (starts `magicreach_ros` + `robot_state_publisher` + RViz2 together):
 
 ```bash
 pixi run -e desktop ros-rviz
 ```
+
+![RViz2 rendering real UR5e CAD meshes, green feasible workspace iso-surface, singularities, approach cone, and RM4D base placement floor heatmap over rmw_zenoh_cpp](../assets/10-rviz2-live-sync.png)
+
+### Pre-Configured RViz2 Displays (`magicreach_ros/rviz/magicreach.rviz`)
+
+| Display | Topic | Default | What It Shows |
+| --- | --- | --- | --- |
+| **`RobotModel`** | `/robot_description` | On | Native URDF CAD meshes resolved automatically via `package://magicreach_meshes/...` |
+| **`MagicReach Workspace`** | `/magicreach/workspace_markers` | On | Feasible iso-surface, rotated `SO(3)` inscribed shape, max reach & singularities |
+| **`MagicReach Live Gizmos`** | `/magicreach/live_gizmos` | On | Approach cone, Tool-Z spin spiral, ellipsoid & target zone box |
+| **`MagicReach Workpiece Heatmap`** | `/magicreach/workpiece_heatmap` | On | Per-vertex colored STL/OBJ/preset workpiece mesh & surface normal ticks |
+| **`MagicReach Base Placement IRM`** | `/magicreach/base_placement_map` | On | Floor heatmap tiles & cyan **`Optimal Base`** ring |
+| **`MagicReach Replay`** | `/magicreach/replay_markers` | On | Active Solution Replay path lines & target pose indicators |
+| **`MagicReach Samples`** | `/magicreach/workspace_cloud` | Off | Toggle on for the `6,000`-point `PointCloud2` (`Reach Score`, `Clearance`, etc.) |
+| **`MagicReach Obstacles`** | `/magicreach/obstacles/update` | On | Interactive 3D obstacle markers |
+| **`TF`** | `/tf` | Off | Toggle on to inspect every link coordinate frame in `world` |
+
+> **Tip:** `pixi run build-ros` automatically registers `magicreach_meshes` in the ament index so every built-in robot arm loads its real STL/DAE CAD meshes directly inside RViz2. Whenever you switch arms, adjust constraints, or click **`Replay Robot Solutions`** in the Web Studio (or call CLI/ROS 2 services), RViz2 updates live over `rmw_zenoh_cpp`.
 
 ---
 

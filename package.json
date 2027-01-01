@@ -1,7 +1,7 @@
 {
   "name": "magicreach",
   "version": "0.1.0",
-  "description": "AI-powered 3D robotic workspace analysis, kinematic reach studio, and configuration optimizer for industrial, medical, and hobbyist arms.",
+  "description": "C++20 robotic workspace analyzer, ROS 2 Lyrical node (Pinocchio + TRAC-IK + Coal), and 3D reachability studio for industrial, medical, and hobbyist arms.",
   "private": false,
   "scripts": {
     "dev": "next dev",

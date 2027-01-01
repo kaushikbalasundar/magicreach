@@ -74,6 +74,7 @@ cli = { cmd = "./cpp/build/magicreach_cli", depends-on = ["build-cpp"], descript
 build-ros = { cmd = "colcon build --base-paths magicreach_interfaces magicreach_ros --cmake-args -G Ninja -DCMAKE_BUILD_TYPE=Release", description = "Build C++20 ROS 2 Lyrical interfaces and workspace analyzer node" }
 router = { cmd = "bash scripts/router.sh", description = "Start stock rmw_zenohd router with TCP (7491) and browser WebSocket (7492) endpoints" }
 ros-node = { cmd = "bash -c 'source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py'", depends-on = ["build-ros"], description = "Launch native C++20 magicreach_ros node + robot_state_publisher over rmw_zenoh_cpp" }
+rviz = { cmd = "bash -c 'source install/setup.bash && rviz2 -d install/magicreach_ros/share/magicreach_ros/rviz/magicreach.rviz'", description = "Attach RViz2 to a running MagicReach session (use: pixi run -e desktop rviz)" }
 ros-rviz = { cmd = "bash -c 'source install/setup.bash && ros2 launch magicreach_ros magicreach.launch.py launch_rviz:=true'", depends-on = ["build-ros"], description = "Launch magicreach_ros with RViz2 (use: pixi run -e desktop ros-rviz)" }
 
 # --- Web Studio (Next.js + zenoh-ros-web) ---

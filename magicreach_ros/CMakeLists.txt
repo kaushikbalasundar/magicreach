@@ -86,6 +86,14 @@ target_compile_options(workspace_node PRIVATE -Wall -Wextra -Wno-deprecated-decl
 install(TARGETS workspace_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch rviz DESTINATION share/${PROJECT_NAME})
 
+# Register package://magicreach_meshes/... so native RViz2 resolves all 12 robot CAD meshes
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/magicreach_meshes_marker" "")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/magicreach_meshes_marker"
+  DESTINATION share/ament_index/resource_index/packages
+  RENAME magicreach_meshes)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../public/meshes/"
+  DESTINATION share/magicreach_meshes)
+
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_ros_adapters test/test_ros_adapters.cpp)
