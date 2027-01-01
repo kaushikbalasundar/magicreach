@@ -15,6 +15,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SolvedBubble.msg"
   "msg/WorkspaceMetrics.msg"
   "msg/ConfigCandidate.msg"
+  "msg/VolumeTourInfo.msg"
+  "msg/SolveProgress.msg"
+  "msg/ReplayStatus.msg"
   "msg/WorkspaceState.msg"
   "srv/ListRobots.srv"
   "srv/SelectRobot.srv"
@@ -22,6 +25,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/SolveIK.srv"
   "srv/OptimizeConfig.srv"
   "srv/SetJointState.srv"
+  "srv/ControlReplay.srv"
   DEPENDENCIES std_msgs geometry_msgs
 )
 

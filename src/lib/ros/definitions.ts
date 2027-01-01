@@ -132,6 +132,34 @@ float64 useful_volume_liters
 bool is_current_arm
 string verdict
 `,
+  "magicreach_interfaces/msg/VolumeTourInfo": `
+int32 volume_id
+string label
+int32 total_samples
+int32 tour_points
+float64 estimated_volume_liters
+float64[3] centroid
+`,
+  "magicreach_interfaces/msg/SolveProgress": `
+std_msgs/Header header
+bool active
+bool done
+float32 progress_pct
+string phase
+int32 samples_done
+int32 samples_total
+float32 elapsed_ms
+float32 feasible_volume_liters
+`,
+  "magicreach_interfaces/msg/ReplayStatus": `
+std_msgs/Header header
+bool playing
+int32 active_volume_index
+int32 total_volumes
+string volume_label
+int32 current_point
+int32 total_points
+`,
   "magicreach_interfaces/msg/WorkspaceState": `
 std_msgs/Header header
 magicreach_interfaces/RobotInfo active_robot
@@ -142,6 +170,8 @@ magicreach_interfaces/SolvedBubble active_bubble
 magicreach_interfaces/SolvedBubble[] shape_bubbles
 float64[] curve_thresholds
 float64[] curve_volumes_liters
+magicreach_interfaces/VolumeTourInfo[] volume_tours
+bool workspace_solved
 bool live_collision_free
 string live_colliding_object
 string brief_decision
@@ -166,6 +196,7 @@ magicreach_interfaces/RobotInfo robot
 magicreach_interfaces/MountConfig mount
 magicreach_interfaces/TaskConstraints task
 int32 sample_count
+bool preview_only
 ---
 bool ok
 string message
@@ -201,6 +232,15 @@ bool reset_home
 ---
 bool collision_free
 string colliding_object
+`,
+  "magicreach_interfaces/srv/ControlReplay": `
+bool start
+int32 volume_index
+float32 speed
+---
+bool playing
+int32 volume_count
+string message
 `,
 };
 

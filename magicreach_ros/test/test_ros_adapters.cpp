@@ -52,10 +52,17 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
   const auto tfs = buildAllLinkTransforms(*pin, q, mount, "world", stamp);
   EXPECT_GE(tfs.size(), 7u);
 
-  const auto st = toStateMsg(res, loaded->metadata, loaded->model.get(), {}, stamp);
+  const auto st = toStateMsg(res, loaded->metadata, loaded->model.get(), {}, true, stamp);
   EXPECT_EQ(st.active_robot.id, "kuka-lbr-med-7");
   EXPECT_EQ(st.shape_bubbles.size(), 5u);
   EXPECT_EQ(st.curve_thresholds.size(), 7u);
+  EXPECT_TRUE(st.workspace_solved);
+
+  if (!res.solved_volume.volume_tours.empty()) {
+    const auto rm = buildReplayMarkersMsg(
+        res.solved_volume.volume_tours, 0, 0, fk.tcp_position, "world", stamp);
+    EXPECT_GT(rm.markers.size(), 2u);
+  }
 }
 
 }  // namespace

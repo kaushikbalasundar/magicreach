@@ -175,6 +175,7 @@ magicreach_interfaces::msg::WorkspaceState toStateMsg(
     const magicreach::RobotMetadata& meta,
     const magicreach::IKinematicsModel* model,
     const magicreach::CollisionResult& live_collision,
+    bool workspace_solved,
     const rclcpp::Time& stamp) {
   magicreach_interfaces::msg::WorkspaceState st;
   st.header.stamp = stamp;
@@ -191,6 +192,17 @@ magicreach_interfaces::msg::WorkspaceState toStateMsg(
     st.curve_thresholds.push_back(thr);
     st.curve_volumes_liters.push_back(vol);
   }
+  for (const auto& t : res.solved_volume.volume_tours) {
+    magicreach_interfaces::msg::VolumeTourInfo ti;
+    ti.volume_id = t.volume_id;
+    ti.label = t.label;
+    ti.total_samples = t.total_samples;
+    ti.tour_points = static_cast<int32_t>(t.positions.size());
+    ti.estimated_volume_liters = t.estimated_volume_liters;
+    ti.centroid = toArr(t.centroid);
+    st.volume_tours.push_back(std::move(ti));
+  }
+  st.workspace_solved = workspace_solved;
   st.live_collision_free = live_collision.collision_free;
   st.live_colliding_object = live_collision.colliding_object;
   st.brief_decision = res.brief.decision;

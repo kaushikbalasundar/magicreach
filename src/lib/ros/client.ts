@@ -116,6 +116,35 @@ export interface RosWorkspaceMetrics {
   joint_utilization: RosJointUtilization[];
 }
 
+export interface RosVolumeTourInfo {
+  volume_id: number;
+  label: string;
+  total_samples: number;
+  tour_points: number;
+  estimated_volume_liters: number;
+  centroid: number[] | Float64Array;
+}
+
+export interface RosSolveProgress {
+  active: boolean;
+  done: boolean;
+  progress_pct: number;
+  phase: string;
+  samples_done: number;
+  samples_total: number;
+  elapsed_ms: number;
+  feasible_volume_liters: number;
+}
+
+export interface RosReplayStatus {
+  playing: boolean;
+  active_volume_index: number;
+  total_volumes: number;
+  volume_label: string;
+  current_point: number;
+  total_points: number;
+}
+
 export interface RosWorkspaceState {
   active_robot: RosRobotInfo;
   mount: RosMountConfig;
@@ -125,6 +154,8 @@ export interface RosWorkspaceState {
   shape_bubbles: RosSolvedBubble[];
   curve_thresholds: number[] | Float64Array;
   curve_volumes_liters: number[] | Float64Array;
+  volume_tours: RosVolumeTourInfo[];
+  workspace_solved: boolean;
   live_collision_free: boolean;
   live_colliding_object: string;
   brief_decision: string;
@@ -236,6 +267,23 @@ export class MagicReachRosClient {
     );
   }
 
+  subscribeProgress(cb: (p: RosSolveProgress) => void) {
+    return this.node.createSubscription<RosSolveProgress>(
+      "/magicreach/solve_progress",
+      "magicreach_interfaces/msg/SolveProgress",
+      (msg) => cb(msg)
+    );
+  }
+
+  subscribeReplayStatus(cb: (st: RosReplayStatus) => void) {
+    return this.node.createSubscription<RosReplayStatus>(
+      "/magicreach/replay_status",
+      "magicreach_interfaces/msg/ReplayStatus",
+      (msg) => cb(msg),
+      { qos: QoS.transientLocal }
+    );
+  }
+
   async listRobots(): Promise<RosRobotInfo[]> {
     const client = this.node.createClient<Record<string, never>, { robots: RosRobotInfo[] }>(
       "/magicreach/list_robots",
@@ -269,17 +317,34 @@ export class MagicReachRosClient {
   async analyzeWorkspace(
     mount: RosMountConfig,
     task: RosTaskConstraints,
-    sampleCount = 1400
+    sampleCount = 1400,
+    previewOnly = false
   ) {
     const client = this.node.createClient<
-      { mount: RosMountConfig; task: RosTaskConstraints; sample_count: number },
+      { mount: RosMountConfig; task: RosTaskConstraints; sample_count: number; preview_only: boolean },
       { ok: boolean; message: string; state: RosWorkspaceState }
     >("/magicreach/analyze_workspace", "magicreach_interfaces/srv/AnalyzeWorkspace");
     try {
       await client.waitForService(5000);
       return await client.call(
-        { mount, task, sample_count: sampleCount },
-        { timeoutMs: 25000 }
+        { mount, task, sample_count: sampleCount, preview_only: previewOnly },
+        { timeoutMs: previewOnly ? 5000 : 35000 }
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  async controlReplay(start: boolean, volumeIndex = -1, speed = 1.0) {
+    const client = this.node.createClient<
+      { start: boolean; volume_index: number; speed: number },
+      { playing: boolean; volume_count: number; message: string }
+    >("/magicreach/control_replay", "magicreach_interfaces/srv/ControlReplay");
+    try {
+      await client.waitForService(5000);
+      return await client.call(
+        { start, volume_index: volumeIndex, speed },
+        { timeoutMs: 5000 }
       );
     } finally {
       client.close();
@@ -374,7 +439,7 @@ export class MagicReachRosClient {
     ];
 
     if (waypoints.length > 0) {
-      // Small cyan datum marker at Robot Base / World Origin
+      // Small cyan datum marker at Robot Base / World Origin + floating datum label
       markers.push({
         header,
         ns: "waypoint_datum",
@@ -392,6 +457,27 @@ export class MagicReachRosClient {
         points: [],
         colors: [],
         text: "",
+        mesh_resource: "",
+        mesh_use_embedded_materials: false,
+      });
+
+      markers.push({
+        header,
+        ns: "waypoint_datum_label",
+        id: 2,
+        type: 9, // TEXT_VIEW_FACING
+        action: 0,
+        pose: {
+          position: { x: datumPos[0] - 0.16, y: datumPos[1], z: datumPos[2] + 0.05 },
+          orientation: zeroRot,
+        },
+        scale: { x: 0.038, y: 0.038, z: 0.038 },
+        color: { r: 0.40, g: 0.92, b: 0.98, a: 0.98 },
+        lifetime: zeroDur,
+        frame_locked: false,
+        points: [],
+        colors: [],
+        text: datumLabel === "Base" ? "BASE DATUM (0,0,0)" : "WORLD ORIGIN (0,0,0)",
         mesh_resource: "",
         mesh_use_embedded_materials: false,
       });
@@ -474,10 +560,10 @@ export class MagicReachRosClient {
           type: 9, // TEXT_VIEW_FACING
           action: 0,
           pose: {
-            position: { x: wp.position[0], y: wp.position[1], z: wp.position[2] + 0.075 },
+            position: { x: wp.position[0], y: wp.position[1], z: wp.position[2] + 0.095 },
             orientation: zeroRot,
           },
-          scale: { x: 0.036, y: 0.036, z: 0.036 },
+          scale: { x: 0.044, y: 0.044, z: 0.044 },
           color: { r: 0.98, g: 0.98, b: 1.0, a: 0.98 },
           lifetime: zeroDur,
           frame_locked: false,

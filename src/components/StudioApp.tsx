@@ -16,7 +16,13 @@ import {
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
 import { getRobotCatalog } from "@/lib/robots/catalog";
-import { MagicReachRosClient, type RosConnectionState } from "@/lib/ros/client";
+import {
+  MagicReachRosClient,
+  type RosConnectionState,
+  type RosReplayStatus,
+  type RosSolveProgress,
+  type RosVolumeTourInfo,
+} from "@/lib/ros/client";
 import {
   rosCandidateToUi,
   rosIkToUi,
@@ -75,8 +81,17 @@ export function StudioApp() {
   const [activeStep, setActiveStep] = useState<SidebarStep>("motion");
   const [analysis, setAnalysis] = useState<WorkspaceAnalysisResult | null>(null);
   const [solvedVolume, setSolvedVolume] = useState<SolvedWorkspaceVolume | null>(null);
+  const [workspaceSolved, setWorkspaceSolved] = useState<boolean>(false);
+  const [volumeTours, setVolumeTours] = useState<RosVolumeTourInfo[]>([]);
   const [liveCollisionLabel, setLiveCollisionLabel] = useState<string | null>(null);
   const [isComputing, setIsComputing] = useState<boolean>(false);
+  const [solveProgress, setSolveProgress] = useState<RosSolveProgress | null>(null);
+  const [lastSolveMs, setLastSolveMs] = useState<number | null>(null);
+  const [showSolvedBanner, setShowSolvedBanner] = useState<boolean>(false);
+  const solvedBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [replayStatus, setReplayStatus] = useState<RosReplayStatus | null>(null);
+  const [selectedReplayVolume, setSelectedReplayVolume] = useState<number>(-1);
 
   const [candidates, setCandidates] = useState<ConfigCandidate[]>([]);
   const [isEnvisioning, setIsEnvisioning] = useState<boolean>(false);
@@ -93,6 +108,9 @@ export function StudioApp() {
 
   const [waypoints, setWaypoints] = useState<PinnedWaypoint[]>([]);
   const [waypointDatum, setWaypointDatum] = useState<"base" | "world">("base");
+  const [waypointNotice, setWaypointNotice] = useState<string | null>(null);
+  const wpCounterRef = useRef<number>(1);
+  const wpNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [selectedObstacleId, setSelectedObstacleId] = useState<string | null>(null);
 
   const [reportOpen, setReportOpen] = useState<boolean>(false);
@@ -100,6 +118,15 @@ export function StudioApp() {
 
   // Track whether we should send user changes to the C++20 ROS 2 node
   const readyForCommandsRef = useRef<boolean>(false);
+  const activeStepRef = useRef<SidebarStep>(activeStep);
+  activeStepRef.current = activeStep;
+
+  const flashSolvedBanner = useCallback((elapsedMs: number) => {
+    setLastSolveMs(elapsedMs);
+    setShowSolvedBanner(true);
+    if (solvedBannerTimerRef.current) clearTimeout(solvedBannerTimerRef.current);
+    solvedBannerTimerRef.current = setTimeout(() => setShowSolvedBanner(false), 4500);
+  }, []);
 
   // Parse optional ?router=ws://... query param
   useEffect(() => {
@@ -132,11 +159,12 @@ export function StudioApp() {
           const mapped = rosStateToUiAnalysis(rosState);
           setAnalysis(mapped.analysis);
           setSolvedVolume(mapped.solvedVolume);
+          setWorkspaceSolved(Boolean(rosState.workspace_solved));
+          setVolumeTours(Array.from(rosState.volume_tours ?? []));
           setActiveRobotId(rosState.active_robot.id);
           setLiveCollisionLabel(
             rosState.live_collision_free ? null : rosState.live_colliding_object || "Self-collision"
           );
-          setIsComputing(false);
 
           // Update active robot metadata with authoritative Pinocchio joint limits
           const uiRobot = rosRobotToUiModel(rosState.active_robot);
@@ -147,6 +175,27 @@ export function StudioApp() {
               : [uiRobot, ...prev];
           });
           readyForCommandsRef.current = true;
+        });
+
+        // Subscribe to real-time /magicreach/solve_progress from C++20 node
+        client.subscribeProgress((prog) => {
+          if (cancelled) return;
+          setSolveProgress(prog);
+          if (prog.active) {
+            setIsComputing(true);
+            setShowSolvedBanner(false);
+          } else if (prog.done) {
+            setIsComputing(false);
+            if (prog.progress_pct >= 99) {
+              flashSolvedBanner(prog.elapsed_ms);
+            }
+          }
+        });
+
+        // Subscribe to live /magicreach/replay_status from C++20 node
+        client.subscribeReplayStatus((st) => {
+          if (cancelled) return;
+          setReplayStatus(st);
         });
 
         // Subscribe to live /joint_states published by C++20 node
@@ -187,80 +236,131 @@ export function StudioApp() {
     return () => {
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
+      if (solvedBannerTimerRef.current) clearTimeout(solvedBannerTimerRef.current);
+      if (wpNoticeTimerRef.current) clearTimeout(wpNoticeTimerRef.current);
       clientRef.current?.close();
       clientRef.current = null;
       readyForCommandsRef.current = false;
     };
-  }, [wsUrl]);
+  }, [wsUrl, flashSolvedBanner]);
 
-  // Debounced call to /magicreach/analyze_workspace whenever mount, task, threshold, or shape changes
-  const sendAnalyze = useCallback(
+  // Lightweight (< 2 ms) Stage 1 & Stage 2 preview update (updates gizmos, mount, obstacles WITHOUT solving)
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const schedulePreview = useCallback(
+    (m: MountConfig, t: TaskConstraintSpec, pct: number, shape: BubbleShape) => {
+      setWorkspaceSolved(false);
+      setShowSolvedBanner(false);
+      setVolumeTours([]);
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = setTimeout(() => {
+        const client = clientRef.current;
+        if (!client || !readyForCommandsRef.current) return;
+        client
+          .analyzeWorkspace(uiMountToRos(m), uiTaskToRos(t, pct, shape), 1400, true)
+          .catch(() => {});
+      }, 60);
+    },
+    []
+  );
+
+  // Full Stage 3 workspace solve with real-time progress bar
+  const sendSolveWorkspace = useCallback(
     (m: MountConfig, t: TaskConstraintSpec, pct: number, shape: BubbleShape) => {
       const client = clientRef.current;
       if (!client || !readyForCommandsRef.current) return;
+      const t0 = performance.now();
       setIsComputing(true);
+      setShowSolvedBanner(false);
+      setSolveProgress({
+        active: true,
+        done: false,
+        progress_pct: 4,
+        phase: "Dispatching workspace solve to C++20 ROS 2 node...",
+        samples_done: 0,
+        samples_total: (t.requiredEeRollDeg ?? 0) > 0 ? 900 : 1400,
+        elapsed_ms: 0,
+        feasible_volume_liters: 0,
+      });
       const sampleCount = (t.requiredEeRollDeg ?? 0) > 0 ? 900 : 1400;
       client
-        .analyzeWorkspace(uiMountToRos(m), uiTaskToRos(t, pct, shape), sampleCount)
+        .analyzeWorkspace(uiMountToRos(m), uiTaskToRos(t, pct, shape), sampleCount, false)
         .then((res) => {
           if (res.ok) {
             const mapped = rosStateToUiAnalysis(res.state);
             setAnalysis(mapped.analysis);
             setSolvedVolume(mapped.solvedVolume);
+            setWorkspaceSolved(Boolean(res.state.workspace_solved));
+            setVolumeTours(Array.from(res.state.volume_tours ?? []));
             setLiveCollisionLabel(
               res.state.live_collision_free
                 ? null
                 : res.state.live_colliding_object || "Self-collision"
             );
+            flashSolvedBanner(Math.round(performance.now() - t0));
           }
           setIsComputing(false);
         })
         .catch(() => setIsComputing(false));
     },
-    []
+    [flashSolvedBanner]
   );
 
-  const analyzeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduleAnalyze = useCallback(
+  const solveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleStage3Solve = useCallback(
     (m: MountConfig, t: TaskConstraintSpec, pct: number, shape: BubbleShape) => {
-      if (analyzeTimerRef.current) clearTimeout(analyzeTimerRef.current);
-      analyzeTimerRef.current = setTimeout(() => {
-        sendAnalyze(m, t, pct, shape);
-      }, 140);
+      if (solveTimerRef.current) clearTimeout(solveTimerRef.current);
+      solveTimerRef.current = setTimeout(() => {
+        sendSolveWorkspace(m, t, pct, shape);
+      }, 90);
     },
-    [sendAnalyze]
+    [sendSolveWorkspace]
   );
 
+  // Stage 1 & 2 changes ONLY preview live; Stage 3 changes re-solve!
   const handleTaskChange = useCallback(
     (nextTask: TaskConstraintSpec) => {
       setTask(nextTask);
-      scheduleAnalyze(mount, nextTask, minReachabilityPct, bubbleShape);
+      setCandidates([]);
+      if (activeStepRef.current === "workspace") {
+        scheduleStage3Solve(mount, nextTask, minReachabilityPct, bubbleShape);
+      } else {
+        schedulePreview(mount, nextTask, minReachabilityPct, bubbleShape);
+      }
     },
-    [mount, minReachabilityPct, bubbleShape, scheduleAnalyze]
+    [mount, minReachabilityPct, bubbleShape, schedulePreview, scheduleStage3Solve]
   );
 
   const handleMountChange = useCallback(
     (nextMount: MountConfig) => {
       setMount(nextMount);
-      scheduleAnalyze(nextMount, task, minReachabilityPct, bubbleShape);
+      setCandidates([]);
+      if (activeStepRef.current === "workspace") {
+        scheduleStage3Solve(nextMount, task, minReachabilityPct, bubbleShape);
+      } else {
+        schedulePreview(nextMount, task, minReachabilityPct, bubbleShape);
+      }
     },
-    [task, minReachabilityPct, bubbleShape, scheduleAnalyze]
+    [task, minReachabilityPct, bubbleShape, schedulePreview, scheduleStage3Solve]
   );
 
   const handleMinReachabilityChange = useCallback(
     (pct: number) => {
       setMinReachabilityPct(pct);
-      scheduleAnalyze(mount, task, pct, bubbleShape);
+      if (activeStepRef.current === "workspace" || workspaceSolved) {
+        scheduleStage3Solve(mount, task, pct, bubbleShape);
+      }
     },
-    [mount, task, bubbleShape, scheduleAnalyze]
+    [mount, task, bubbleShape, workspaceSolved, scheduleStage3Solve]
   );
 
   const handleBubbleShapeChange = useCallback(
     (shape: BubbleShape) => {
       setBubbleShape(shape);
-      scheduleAnalyze(mount, task, minReachabilityPct, shape);
+      if (activeStepRef.current === "workspace" || workspaceSolved) {
+        scheduleStage3Solve(mount, task, minReachabilityPct, shape);
+      }
     },
-    [mount, task, minReachabilityPct, scheduleAnalyze]
+    [mount, task, minReachabilityPct, workspaceSolved, scheduleStage3Solve]
   );
 
   const handleSelectRobot = useCallback(async (r: RobotModel) => {
@@ -268,14 +368,13 @@ export function StudioApp() {
     setMount(DEFAULT_MOUNT);
     setLastIk(null);
     setGhostCandidate(null);
+    setWorkspaceSolved(false);
+    setShowSolvedBanner(false);
+    setVolumeTours([]);
+    setCandidates([]);
     const client = clientRef.current;
     if (!client) return;
-    setIsComputing(true);
-    try {
-      await client.selectRobot(r.id);
-    } finally {
-      setIsComputing(false);
-    }
+    await client.selectRobot(r.id);
   }, []);
 
   const handleUploadFile = useCallback(async (file: File) => {
@@ -297,7 +396,8 @@ export function StudioApp() {
       } else {
         urdfXml = await file.text();
       }
-      setIsComputing(true);
+      setWorkspaceSolved(false);
+      setVolumeTours([]);
       const res = await client.selectRobot(
         "",
         urdfXml,
@@ -306,8 +406,6 @@ export function StudioApp() {
       if (!res.ok) throw new Error(res.message);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Failed to load URDF on ROS 2 node.");
-    } finally {
-      setIsComputing(false);
     }
   }, []);
 
@@ -315,6 +413,23 @@ export function StudioApp() {
     async (pt: Vec3) => {
       const client = clientRef.current;
       if (!client) return;
+
+      // Guard against horizon ray-plane clicks shooting 20+ meters away from the robot
+      const distFromBase = Math.hypot(
+        pt[0] - mount.basePosition[0],
+        pt[1] - mount.basePosition[1],
+        pt[2] - mount.basePosition[2]
+      );
+      const maxClickRadius = Math.max(2.2, activeRobot.maxReachM * 2.5);
+      if (distFromBase > maxClickRadius) {
+        setWaypointNotice(
+          `Click landed ${distFromBase.toFixed(1)} m away — click closer to the robot (< ${maxClickRadius.toFixed(1)} m)`
+        );
+        if (wpNoticeTimerRef.current) clearTimeout(wpNoticeTimerRef.current);
+        wpNoticeTimerRef.current = setTimeout(() => setWaypointNotice(null), 3000);
+        return;
+      }
+
       try {
         const resp = await client.solveIk(pt, true, true);
         const uiIk = rosIkToUi(resp);
@@ -323,8 +438,9 @@ export function StudioApp() {
           resp.collision_free ? null : resp.colliding_object || "Collision"
         );
         if (interactionMode === "waypoint") {
-          const id = `wp-${Date.now().toString(36)}`;
-          const label = `WP ${waypoints.length + 1}`;
+          const wpNum = wpCounterRef.current++;
+          const id = `wp-${Date.now().toString(36)}-${wpNum}`;
+          const label = `WP ${wpNum}`;
           setWaypoints((prev) => [
             ...prev,
             {
@@ -347,7 +463,7 @@ export function StudioApp() {
         // ignore transient timeout
       }
     },
-    [interactionMode, waypoints.length]
+    [interactionMode, mount.basePosition, activeRobot.maxReachM]
   );
 
   const runEnvision = useCallback(async () => {
@@ -362,26 +478,66 @@ export function StudioApp() {
     }
   }, []);
 
+  const handleStepChange = useCallback(
+    (nextStep: SidebarStep) => {
+      setActiveStep(nextStep);
+      if (nextStep !== "workspace" && replayStatus?.playing) {
+        clientRef.current?.controlReplay(false).catch(() => {});
+      }
+      if (nextStep === "workspace") {
+        if (!workspaceSolved && !isComputing) {
+          sendSolveWorkspace(mount, task, minReachabilityPct, bubbleShape);
+        }
+        if (candidates.length === 0) {
+          runEnvision();
+        }
+      }
+    },
+    [
+      replayStatus?.playing,
+      workspaceSolved,
+      isComputing,
+      sendSolveWorkspace,
+      mount,
+      task,
+      minReachabilityPct,
+      bubbleShape,
+      candidates.length,
+      runEnvision,
+    ]
+  );
+
+  const handleToggleReplay = useCallback(() => {
+    const client = clientRef.current;
+    if (!client) return;
+    if (replayStatus?.playing) {
+      client.controlReplay(false).catch(() => {});
+    } else {
+      client.controlReplay(true, selectedReplayVolume, 1.0).catch(() => {});
+    }
+  }, [replayStatus?.playing, selectedReplayVolume]);
+
+  const handleSelectReplayVolume = useCallback(
+    (idx: number) => {
+      setSelectedReplayVolume(idx);
+      if (replayStatus?.playing) {
+        clientRef.current?.controlReplay(true, idx, 1.0).catch(() => {});
+      }
+    },
+    [replayStatus?.playing]
+  );
+
   const handleApplyCandidate = useCallback(
     async (c: ConfigCandidate) => {
       const client = clientRef.current;
       if (!client) return;
-      setIsComputing(true);
-      try {
-        if (c.robotId !== activeRobotId) {
-          await client.selectRobot(c.robotId);
-        }
-        setMount(c.mount);
-        await client.analyzeWorkspace(
-          uiMountToRos(c.mount),
-          uiTaskToRos(task, minReachabilityPct, bubbleShape),
-          1400
-        );
-      } finally {
-        setIsComputing(false);
+      if (c.robotId !== activeRobotId) {
+        await client.selectRobot(c.robotId);
       }
+      setMount(c.mount);
+      sendSolveWorkspace(c.mount, task, minReachabilityPct, bubbleShape);
     },
-    [activeRobotId, task, minReachabilityPct, bubbleShape]
+    [activeRobotId, task, minReachabilityPct, bubbleShape, sendSolveWorkspace]
   );
 
   // Publish pinned 3D waypoints + datum X/Y/Z measurement lines to ROS 2 (/magicreach/waypoints)
@@ -393,21 +549,18 @@ export function StudioApp() {
     client.publishWaypointMarkers(waypoints, datum, datumLabel);
   }, [waypoints, waypointDatum, mount.basePosition, rosStatus]);
 
-  const handleJointChange = useCallback(
-    (idx: number, val: number) => {
-      setJointAngles((prev) => {
-        const next = [...prev];
-        next[idx] = val;
-        clientRef.current?.setJointState(next, false).then((res) => {
-          setLiveCollisionLabel(
-            res.collision_free ? null : res.colliding_object || "Self-collision"
-          );
-        });
-        return next;
+  const handleJointChange = useCallback((idx: number, val: number) => {
+    setJointAngles((prev) => {
+      const next = [...prev];
+      next[idx] = val;
+      clientRef.current?.setJointState(next, false).then((res) => {
+        setLiveCollisionLabel(
+          res.collision_free ? null : res.colliding_object || "Self-collision"
+        );
       });
-    },
-    []
-  );
+      return next;
+    });
+  }, []);
 
   const handleResetPose = useCallback(() => {
     setLastIk(null);
@@ -436,26 +589,21 @@ export function StudioApp() {
         robot={activeRobot}
         analysis={analysis}
         solvedVolume={solvedVolume}
+        workspaceSolved={workspaceSolved}
+        isComputing={isComputing}
+        minReachabilityPct={minReachabilityPct}
         bubbleShape={bubbleShape}
         bestCandidate={bestCandidate}
         rosStatus={rosStatus}
         onOpenReport={() => setReportOpen(true)}
-        onOpenEnvision={() => {
-          setActiveStep("workspace");
-          if (candidates.length === 0) runEnvision();
-        }}
+        onOpenEnvision={() => handleStepChange("workspace")}
         onDownloadUrdf={handleDownloadUrdf}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <LeftSidebar
           activeStep={activeStep}
-          onStepChange={(st) => {
-            setActiveStep(st);
-            if (st === "workspace" && candidates.length === 0) {
-              runEnvision();
-            }
-          }}
+          onStepChange={handleStepChange}
           robots={robots}
           activeRobot={activeRobot}
           onSelectRobot={handleSelectRobot}
@@ -495,6 +643,18 @@ export function StudioApp() {
           onHoverGhost={setGhostCandidate}
           onApplyCandidate={handleApplyCandidate}
           onRunEnvision={runEnvision}
+          workspaceSolved={workspaceSolved}
+          isComputing={isComputing}
+          solveProgress={solveProgress}
+          lastSolveMs={lastSolveMs}
+          onSolveWorkspace={() =>
+            sendSolveWorkspace(mount, task, minReachabilityPct, bubbleShape)
+          }
+          volumeTours={volumeTours}
+          replayStatus={replayStatus}
+          selectedReplayVolume={selectedReplayVolume}
+          onSelectReplayVolume={handleSelectReplayVolume}
+          onToggleReplay={handleToggleReplay}
         />
 
         <main className="relative min-w-0 flex-1 bg-[#0e1014]">
@@ -572,6 +732,15 @@ export function StudioApp() {
             liveCollisionLabel={liveCollisionLabel}
             analysis={analysis}
             isComputing={isComputing}
+            workspaceSolved={workspaceSolved}
+            activeStep={activeStep}
+            solveProgress={solveProgress}
+            showSolvedBanner={showSolvedBanner}
+            lastSolveMs={lastSolveMs}
+            replayStatus={replayStatus}
+            waypointNotice={waypointNotice}
+            onGoToSolveStep={() => handleStepChange("workspace")}
+            onStopReplay={() => clientRef.current?.controlReplay(false).catch(() => {})}
           />
         </main>
       </div>

@@ -2,15 +2,20 @@
 
 import React, { useState } from "react";
 import {
+  CheckCircle2,
   Crosshair,
   Eye,
   EyeOff,
   Layers,
   MapPin,
   Orbit,
+  Play,
   RotateCcw,
   Sliders,
+  Square,
 } from "lucide-react";
+import type { RosReplayStatus, RosSolveProgress } from "@/lib/ros/client";
+import type { SidebarStep } from "./LeftSidebar";
 import {
   RAD2DEG,
   type BubbleShape,
@@ -47,6 +52,15 @@ interface ViewportOverlayProps {
   liveCollisionLabel?: string | null;
   analysis: WorkspaceAnalysisResult | null;
   isComputing: boolean;
+  workspaceSolved: boolean;
+  activeStep: SidebarStep;
+  solveProgress: RosSolveProgress | null;
+  showSolvedBanner: boolean;
+  lastSolveMs: number | null;
+  replayStatus: RosReplayStatus | null;
+  waypointNotice?: string | null;
+  onGoToSolveStep: () => void;
+  onStopReplay: () => void;
 }
 
 const POINT_COLOR_MODES: Array<{ id: VizMode; label: string }> = [
@@ -90,6 +104,15 @@ export function ViewportOverlay({
   liveCollisionLabel,
   analysis,
   isComputing,
+  workspaceSolved,
+  activeStep,
+  solveProgress,
+  showSolvedBanner,
+  lastSolveMs,
+  replayStatus,
+  waypointNotice,
+  onGoToSolveStep,
+  onStopReplay,
 }: ViewportOverlayProps) {
   const [showJoints, setShowJoints] = useState(false);
   const [lastPointMode, setLastPointMode] = useState<VizMode>("useful");
@@ -218,14 +241,82 @@ export function ViewportOverlay({
         </div>
       </div>
 
-      {/* Subtle computing status & live collision guard */}
+      {/* Live Solve Progress Bar / Solved Confirmation / Replay Pill / Preview Notice */}
       {isComputing && (
-        <div className="pointer-events-none absolute top-13 left-1/2 z-20 -translate-x-1/2 rounded border border-[#2d323e] bg-[#13151a]/95 px-3 py-1 font-mono text-[11px] text-zinc-300">
-          Solving workspace...
+        <div className="pointer-events-none absolute top-14 left-1/2 z-20 w-80 -translate-x-1/2 rounded border border-sky-500/50 bg-[#13151a]/95 px-3.5 py-2.5 shadow-xl">
+          <div className="flex items-center justify-between font-mono text-[11px]">
+            <span className="font-semibold text-sky-300">Solving Workspace</span>
+            <span className="font-semibold text-white tabular">
+              {Math.round(solveProgress?.progress_pct ?? 5)}%
+            </span>
+          </div>
+          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#222630]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-150"
+              style={{ width: `${Math.max(4, Math.min(100, solveProgress?.progress_pct ?? 8))}%` }}
+            />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[10px] text-zinc-400">
+            <span className="truncate">
+              {solveProgress?.phase || "Initializing Pinocchio + TRAC-IK + Coal..."}
+            </span>
+            {solveProgress && solveProgress.samples_total > 0 && (
+              <span className="shrink-0 tabular text-zinc-300">
+                {solveProgress.samples_done}/{solveProgress.samples_total}
+              </span>
+            )}
+          </div>
         </div>
       )}
+
+      {!isComputing && showSolvedBanner && workspaceSolved && (
+        <div className="pointer-events-none absolute top-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded border border-emerald-500/60 bg-emerald-950/95 px-3.5 py-1.5 font-mono text-[11px] font-medium text-emerald-200 shadow-lg">
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+          <span>
+            Workspace Solved
+            {lastSolveMs !== null ? ` in ${(lastSolveMs / 1000).toFixed(2)}s` : ""}
+            {solvedVolume ? ` · ${solvedVolume.shapes[bubbleShape].volumeLiters} L` : ""}
+          </span>
+        </div>
+      )}
+
+      {!isComputing && !showSolvedBanner && replayStatus?.playing && (
+        <div className="pointer-events-auto absolute top-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded border border-emerald-500/60 bg-[#13151a]/95 px-3.5 py-1.5 font-mono text-[11px] text-emerald-200 shadow-lg">
+          <Play className="h-3 w-3 fill-emerald-400 text-emerald-400" />
+          <span>
+            Replaying {replayStatus.volume_label || `Vol #${replayStatus.active_volume_index + 1}`} · Pose{" "}
+            {replayStatus.current_point}/{replayStatus.total_points}
+          </span>
+          <button
+            onClick={onStopReplay}
+            className="flex items-center gap-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-red-300 hover:bg-red-500/35"
+          >
+            <Square className="h-2.5 w-2.5 fill-current" />
+            Stop
+          </button>
+        </div>
+      )}
+
+      {!isComputing && !workspaceSolved && activeStep !== "workspace" && !liveCollisionLabel && (
+        <div className="pointer-events-auto absolute top-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded border border-amber-500/40 bg-[#13151a]/95 px-3 py-1.5 font-mono text-[10px] text-amber-200/95 shadow-lg">
+          <span>Preview mode — workspace solves in Step 3</span>
+          <button
+            onClick={onGoToSolveStep}
+            className="rounded bg-blue-600 px-2 py-0.5 font-sans text-[10px] font-medium text-white hover:bg-blue-500"
+          >
+            Solve Now →
+          </button>
+        </div>
+      )}
+
+      {!isComputing && waypointNotice && (
+        <div className="pointer-events-none absolute top-24 left-1/2 z-20 -translate-x-1/2 rounded border border-amber-500/60 bg-amber-950/95 px-3 py-1 font-mono text-[10px] text-amber-200 shadow-lg">
+          {waypointNotice}
+        </div>
+      )}
+
       {!isComputing && liveCollisionLabel && (
-        <div className="pointer-events-none absolute top-13 left-1/2 z-20 -translate-x-1/2 rounded border border-red-500/60 bg-red-950/90 px-3 py-1 font-mono text-[11px] font-medium text-red-200">
+        <div className="pointer-events-none absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded border border-red-500/60 bg-red-950/90 px-3 py-1 font-mono text-[11px] font-medium text-red-200">
           Collision blocked: {liveCollisionLabel}
         </div>
       )}

@@ -1,6 +1,7 @@
 MountConfig mount
 TaskConstraints task
 int32 sample_count
+bool preview_only
 ---
 bool ok
 string message

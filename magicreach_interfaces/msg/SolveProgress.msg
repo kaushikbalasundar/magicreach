@@ -1,0 +1,9 @@
+std_msgs/Header header
+bool active
+bool done
+float32 progress_pct
+string phase
+int32 samples_done
+int32 samples_total
+float32 elapsed_ms
+float32 feasible_volume_liters

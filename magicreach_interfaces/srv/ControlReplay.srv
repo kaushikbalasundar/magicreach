@@ -1,0 +1,7 @@
+bool start
+int32 volume_index
+float32 speed
+---
+bool playing
+int32 volume_count
+string message

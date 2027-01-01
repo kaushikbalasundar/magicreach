@@ -107,6 +107,12 @@ WorkspaceAnalysisResult analyzeWorkspace(
     const TaskConstraints& task,
     const WorkspaceAnalyzeOptions& options) {
   const auto t0 = std::chrono::steady_clock::now();
+  auto emit_progress = [&](double pct, const std::string& phase, int done, int total) {
+    if (options.on_progress) {
+      options.on_progress(std::clamp(pct, 0.0, 100.0), phase, done, total);
+    }
+  };
+  emit_progress(2.0, "Initializing Pinocchio & TRAC-IK solver", 0, options.sample_count);
 
   const auto& meta = model.metadata();
   const auto joints = model.joints();
@@ -315,6 +321,12 @@ WorkspaceAnalysisResult analyzeWorkspace(
     push_node({0, 0, 0}, seed_q, nullptr, nullptr);
 
     while (!q_bfs.empty() && static_cast<int>(raw_samples.size()) < max_nodes) {
+      if (raw_samples.size() % 20 == 0) {
+        const double frac = static_cast<double>(raw_samples.size()) / std::max(1, max_nodes);
+        emit_progress(8.0 + frac * 57.0,
+                      "Single-branch BFS flood-fill (TRAC-IK + Coal)",
+                      static_cast<int>(raw_samples.size()), max_nodes);
+      }
       const auto cur = q_bfs.front();
       q_bfs.pop();
       for (const auto& d : dirs) {
@@ -350,12 +362,31 @@ WorkspaceAnalysisResult analyzeWorkspace(
     std::uniform_real_distribution<double> uni(0.0, 1.0);
     Eigen::VectorXd q(n);
 
-    for (int s = 0; s < sample_count; ++s) {
+    // For unconstrained / non-spin Monte Carlo FK, oversample in C++20 (Pinocchio FK is ~0.03 ms/sample)
+    // so the 3D voxel density field has dense coverage across the full nominal workspace without holes.
+    const int effective_samples =
+        (required_spin <= 0.0 && sample_count >= 600)
+            ? std::max(sample_count, 4200)
+            : sample_count;
+    raw_samples.reserve(static_cast<size_t>(effective_samples));
+    const int eff_stride = std::max(1, effective_samples / 16);
+    for (int s = 0; s < effective_samples; ++s) {
+      if (s % eff_stride == 0) {
+        const double frac = static_cast<double>(s) / std::max(1, effective_samples);
+        emit_progress(6.0 + frac * 59.0,
+                      required_spin > 0.0
+                          ? "Sampling kinematics, Coal collisions & Tool-Z spin"
+                          : "Sampling kinematics, gravity torques & Coal collisions",
+                      s, effective_samples);
+      }
       for (int i = 0; i < n; ++i) {
         const auto& j = joints[static_cast<size_t>(i)];
         const double lo = (j.type == JointType::Continuous) ? -kPi : j.lower;
         const double hi = (j.type == JointType::Continuous) ? kPi : j.upper;
-        q[i] = lo + uni(rng) * (hi - lo);
+        // Sample inside full kinematic range; keep a tiny 1% interior margin so redundant/flange
+        // joints don't artificially fail joint-limit checks at nominal interior positions.
+        const double pad = (j.type == JointType::Continuous) ? 0.0 : 0.015 * (hi - lo);
+        q[i] = (lo + pad) + uni(rng) * ((hi - pad) - (lo + pad));
       }
 
       const auto fk = model.computeForwardKinematics(q, mount);
@@ -415,6 +446,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
   }
 
   // 2. Structured Target Zone IK Grid
+  emit_progress(68.0, "Probing target zone with TRAC-IK", 0, 1);
   const auto grid_pts = generateTargetGridPoints(task.target_zone, options.target_grid_dims);
   std::vector<TargetGridPoint> target_grid;
   target_grid.reserve(grid_pts.size());
@@ -423,7 +455,14 @@ WorkspaceAnalysisResult analyzeWorkspace(
   std::unordered_set<std::string> colliding_names;
   std::optional<Eigen::VectorXd> prev_q;
 
+  size_t grid_idx = 0;
   for (const auto& pt : grid_pts) {
+    if (grid_idx % 8 == 0) {
+      const double frac = static_cast<double>(grid_idx) / std::max<size_t>(1, grid_pts.size());
+      emit_progress(68.0 + frac * 14.0, "Probing target zone with TRAC-IK",
+                    static_cast<int>(grid_idx), static_cast<int>(grid_pts.size()));
+    }
+    grid_idx++;
     IkRequest req;
     req.target_position = pt;
     req.approach = task.approach;
@@ -448,9 +487,11 @@ WorkspaceAnalysisResult analyzeWorkspace(
     const bool torque_ok = ik.max_torque_ratio <= torque_limit_ratio;
     const auto vel = computeVelocityCapabilities(model, ik.fk, req_lin_speed, req_ang_speed);
     const bool vel_ok = vel.feasible;
-    const double manip_norm = std::min(1.0, ik.ellipsoid.yoshikawa / max_raw_manip);
+    // Geometric-mean singular value ratio (w / w_max)^(1/3): scales linearly with singular values
+    // so healthy interior poses aren't falsely flagged as singular while true singularities still fail.
+    const double manip_norm = std::min(1.0, std::cbrt(std::max(0.0, ik.ellipsoid.yoshikawa / max_raw_manip)));
     const double jmargin = model.minJointMargin(ik.joint_angles);
-    const bool dexterous = manip_norm >= task.min_manipulability && jmargin >= task.min_joint_margin * 0.5;
+    const bool dexterous = manip_norm >= task.min_manipulability && jmargin >= task.min_joint_margin * 0.35;
     const bool col_free = ik.collision.collision_free;
 
     double spin_deg = last_joint_half_deg;
@@ -535,8 +576,8 @@ WorkspaceAnalysisResult analyzeWorkspace(
   double sum_lin = 0.0, sum_ang = 0.0, max_sample_spin = 0.0, max_torque_overall = 0.0;
 
   for (const auto& s : raw_samples) {
-    const double manip_norm = std::min(1.0, s.manip / max_raw_manip);
-    const bool dex = manip_norm >= task.min_manipulability && s.joint_margin >= task.min_joint_margin;
+    const double manip_norm = std::min(1.0, std::cbrt(std::max(0.0, s.manip / max_raw_manip)));
+    const bool dex = manip_norm >= task.min_manipulability && s.joint_margin >= task.min_joint_margin * 0.35;
     const bool useful = s.branch_connected && s.meets_approach && s.collision_free &&
                         s.torque_feasible && s.velocity_feasible && dex && s.meets_spin;
 
@@ -682,14 +723,37 @@ WorkspaceAnalysisResult analyzeWorkspace(
   res.samples = std::move(samples);
   res.target_grid = std::move(target_grid);
   res.metrics = std::move(m);
+  emit_progress(86.0, "Solving Surface Nets iso-surface & continuous volumes",
+                static_cast<int>(res.samples.size()), static_cast<int>(res.samples.size()));
   res.solved_volume = solveUsefulWorkspaceVolume(
       res.samples, meta, mount, task.min_reachability_pct, task.bubble_shape);
+  // Ensure total_reachable_volume_liters uses the same continuous voxel field basis as the
+  // solved feasible volume so Reach Env accurately reflects the full nominal 3D volume
+  // and always satisfies Feasible <= Reach Env.
+  if (!res.samples.empty()) {
+    std::vector<WorkspaceSample> all_as_useful = res.samples;
+    for (auto& s : all_as_useful) s.useful = true;
+    const auto full_env = buildFreeformIsoSurface(all_as_useful, 0.0);
+    if (full_env.volume_liters > res.metrics.total_reachable_volume_liters) {
+      res.metrics.total_reachable_volume_liters = full_env.volume_liters;
+    }
+    if (res.solved_volume.active.volume_liters > res.metrics.total_reachable_volume_liters) {
+      res.metrics.total_reachable_volume_liters = res.solved_volume.active.volume_liters;
+    }
+    if (res.solved_volume.active.volume_liters > 0.0) {
+      res.metrics.useful_volume_liters = res.solved_volume.active.volume_liters;
+    }
+  }
   res.max_raw_manipulability = max_raw_manip;
+  emit_progress(96.0, "Generating decision brief & replay trajectories",
+                static_cast<int>(res.samples.size()), static_cast<int>(res.samples.size()));
   res.brief = buildDecisionBrief(meta, res);
   res.compute_time_ms = static_cast<int>(
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now() - t0)
           .count());
+  emit_progress(100.0, "Workspace solved",
+                static_cast<int>(res.samples.size()), static_cast<int>(res.samples.size()));
   return res;
 }
 

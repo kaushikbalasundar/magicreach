@@ -154,7 +154,8 @@ export function ZenohViewport({
           topic: "/magicreach/workspace_cloud",
           qos: QoS.transientLocal,
           colorBy: "rgb",
-          size: 0.02,
+          alpha: 0.0,
+          size: 0.001,
           sizeMetres: true,
         });
         const obstacles = created.addDisplay("interactive-markers", {
@@ -165,6 +166,10 @@ export function ZenohViewport({
         });
         created.addDisplay("marker-array", {
           topic: "/magicreach/waypoints",
+          qos: QoS.transientLocal,
+        });
+        created.addDisplay("marker-array", {
+          topic: "/magicreach/replay_markers",
           qos: QoS.transientLocal,
         });
 

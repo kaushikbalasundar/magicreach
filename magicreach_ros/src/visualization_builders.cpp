@@ -49,7 +49,14 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
   cloud.header.stamp = stamp;
   cloud.header.frame_id = frame_id;
   cloud.height = 1;
-  cloud.width = static_cast<uint32_t>(analysis.samples.size());
+  // Cap visual PointCloud2 to ~2200 evenly strided points for crisp 60 FPS WebGL rendering
+  const size_t total_n = analysis.samples.size();
+  const size_t stride = total_n > 2200 ? (total_n / 2200) : 1;
+  std::vector<size_t> indices;
+  indices.reserve(std::min<size_t>(total_n, 2400));
+  for (size_t i = 0; i < total_n; i += stride) indices.push_back(i);
+
+  cloud.width = static_cast<uint32_t>(indices.size());
   cloud.is_bigendian = false;
   cloud.is_dense = true;
 
@@ -69,8 +76,8 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
   cloud.row_step = cloud.point_step * cloud.width;
   cloud.data.resize(cloud.row_step);
 
-  for (size_t i = 0; i < analysis.samples.size(); ++i) {
-    const auto& s = analysis.samples[i];
+  for (size_t out_i = 0; out_i < indices.size(); ++out_i) {
+    const auto& s = analysis.samples[indices[out_i]];
     uint8_t r = 51, g = 65, b = 85;
     if (s.useful) {
       r = 16; g = 185; b = 129;  // emerald
@@ -89,7 +96,7 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
         static_cast<float>(s.max_linear_speed_ms),
         static_cast<float>(s.achievable_spin_deg),
     };
-    std::memcpy(cloud.data.data() + i * 36, vals, sizeof(vals));
+    std::memcpy(cloud.data.data() + out_i * 36, vals, sizeof(vals));
   }
   return cloud;
 }
@@ -99,7 +106,8 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     const magicreach::ForwardKinematicsState& live_fk,
     const magicreach::ManipulabilityEllipsoid& live_ell,
     const std::string& frame_id,
-    const rclcpp::Time& stamp) {
+    const rclcpp::Time& stamp,
+    bool include_workspace_envelope) {
   visualization_msgs::msg::MarkerArray arr;
 
   // Clear previous markers cleanly first
@@ -123,7 +131,7 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
 
   // 1. Solved Feasible Workspace Envelope (Freeform Surface Nets TRIANGLE_LIST or Inscribed Shape)
   const auto& sv = analysis.solved_volume;
-  if (sv.active_shape == magicreach::BubbleShape::Organic &&
+  if (include_workspace_envelope && sv.active_shape == magicreach::BubbleShape::Organic &&
       !sv.iso_surface.triangles.empty()) {
     auto m = baseMarker("iso_surface", 1, visualization_msgs::msg::Marker::TRIANGLE_LIST);
     m.scale.x = m.scale.y = m.scale.z = 1.0;
@@ -135,7 +143,7 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
       m.points.push_back(toPt(sv.iso_surface.vertices[tri[2]]));
     }
     arr.markers.push_back(std::move(m));
-  } else if (sv.active.volume_liters > 0.0) {
+  } else if (include_workspace_envelope && sv.active.volume_liters > 0.0) {
     const auto& b = sv.active;
     if (b.shape == magicreach::BubbleShape::Sphere) {
       auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::SPHERE);
@@ -242,7 +250,7 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
   }
 
   // 5. Target Grid Probes (SPHERE_LIST: green pass / amber constraint fail / red unreachable)
-  if (!analysis.target_grid.empty()) {
+  if (include_workspace_envelope && !analysis.target_grid.empty()) {
     auto gm = baseMarker("target_grid", 40, visualization_msgs::msg::Marker::SPHERE_LIST);
     gm.scale.x = gm.scale.y = gm.scale.z = 0.022;
     for (const auto& g : analysis.target_grid) {
@@ -263,6 +271,102 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     if (o.kind == "table") om.color = rgba(0.15f, 0.20f, 0.30f, 0.65f);
     else om.color = rgba(0.92f, 0.35f, 0.15f, 0.38f);
     arr.markers.push_back(std::move(om));
+  }
+
+  return arr;
+}
+
+visualization_msgs::msg::MarkerArray buildClearMarkersMsg(
+    const std::string& frame_id,
+    const rclcpp::Time& stamp) {
+  visualization_msgs::msg::MarkerArray arr;
+  visualization_msgs::msg::Marker del;
+  del.header.stamp = stamp;
+  del.header.frame_id = frame_id;
+  del.action = visualization_msgs::msg::Marker::DELETEALL;
+  arr.markers.push_back(del);
+  return arr;
+}
+
+visualization_msgs::msg::MarkerArray buildReplayMarkersMsg(
+    const std::vector<magicreach::ContinuousVolumeTour>& tours,
+    int active_volume_idx,
+    int active_point_idx,
+    const magicreach::Vec3& current_tcp,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp) {
+  auto arr = buildClearMarkersMsg(frame_id, stamp);
+  if (tours.empty()) return arr;
+
+  const std::array<std_msgs::msg::ColorRGBA, 4> palette = {
+      rgba(0.06f, 0.84f, 0.56f, 0.92f),  // Vol #1 emerald
+      rgba(0.22f, 0.74f, 0.97f, 0.92f),  // Vol #2 sky
+      rgba(0.98f, 0.68f, 0.12f, 0.92f),  // Vol #3 amber
+      rgba(0.91f, 0.47f, 0.98f, 0.92f),  // Vol #4 fuchsia
+  };
+
+  auto baseMarker = [&](const std::string& ns, int32_t id, int32_t type) {
+    visualization_msgs::msg::Marker m;
+    m.header.stamp = stamp;
+    m.header.frame_id = frame_id;
+    m.ns = ns;
+    m.id = id;
+    m.type = type;
+    m.action = visualization_msgs::msg::Marker::ADD;
+    m.pose.orientation.w = 1.0;
+    return m;
+  };
+
+  // 1. Sampled points across every continuous volume (color-coded by volume)
+  auto pts_marker = baseMarker("replay_points", 1, visualization_msgs::msg::Marker::SPHERE_LIST);
+  pts_marker.scale.x = pts_marker.scale.y = pts_marker.scale.z = 0.032;
+  for (size_t vi = 0; vi < tours.size(); ++vi) {
+    auto col = palette[vi % palette.size()];
+    if (static_cast<int>(vi) != active_volume_idx) col.a = 0.40f;
+    for (const auto& p : tours[vi].positions) {
+      pts_marker.points.push_back(toPt(p));
+      pts_marker.colors.push_back(col);
+    }
+  }
+  arr.markers.push_back(std::move(pts_marker));
+
+  // 2. Active continuous volume tour path & active target highlight
+  if (active_volume_idx >= 0 && active_volume_idx < static_cast<int>(tours.size())) {
+    const auto& tour = tours[static_cast<size_t>(active_volume_idx)];
+    const auto vcol = palette[static_cast<size_t>(active_volume_idx) % palette.size()];
+
+    if (tour.positions.size() >= 2) {
+      auto path_m = baseMarker("replay_path", 2, visualization_msgs::msg::Marker::LINE_STRIP);
+      path_m.scale.x = 0.006;
+      path_m.color = vcol;
+      for (const auto& p : tour.positions) path_m.points.push_back(toPt(p));
+      arr.markers.push_back(std::move(path_m));
+    }
+
+    if (active_point_idx >= 0 && active_point_idx < static_cast<int>(tour.positions.size())) {
+      const auto& target_p = tour.positions[static_cast<size_t>(active_point_idx)];
+      auto tgt = baseMarker("replay_active", 3, visualization_msgs::msg::Marker::SPHERE);
+      tgt.pose.position = toPt(target_p);
+      tgt.scale.x = tgt.scale.y = tgt.scale.z = 0.056;
+      tgt.color = rgba(1.0f, 0.96f, 0.35f, 0.95f);
+      arr.markers.push_back(std::move(tgt));
+
+      auto lbl = baseMarker("replay_label", 4, visualization_msgs::msg::Marker::TEXT_VIEW_FACING);
+      lbl.pose.position = toPt(target_p + magicreach::Vec3(0.0, 0.0, 0.09));
+      lbl.scale.z = 0.044;
+      lbl.color = rgba(1.0f, 0.98f, 0.85f, 0.98f);
+      lbl.text = "Vol #" + std::to_string(tour.volume_id) + " · Pose " +
+                 std::to_string(active_point_idx + 1) + "/" +
+                 std::to_string(tour.positions.size());
+      arr.markers.push_back(std::move(lbl));
+    }
+
+    // Live TCP connector bead
+    auto tcp_m = baseMarker("replay_tcp", 5, visualization_msgs::msg::Marker::SPHERE);
+    tcp_m.pose.position = toPt(current_tcp);
+    tcp_m.scale.x = tcp_m.scale.y = tcp_m.scale.z = 0.036;
+    tcp_m.color = rgba(0.22f, 0.95f, 0.98f, 0.92f);
+    arr.markers.push_back(std::move(tcp_m));
   }
 
   return arr;

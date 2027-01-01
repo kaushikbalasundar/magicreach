@@ -27,6 +27,7 @@ magicreach_interfaces::msg::WorkspaceState toStateMsg(
     const magicreach::RobotMetadata& meta,
     const magicreach::IKinematicsModel* model,
     const magicreach::CollisionResult& live_collision,
+    bool workspace_solved,
     const rclcpp::Time& stamp);
 
 void fillSolveIkResponse(const magicreach::IkSolution& sol,

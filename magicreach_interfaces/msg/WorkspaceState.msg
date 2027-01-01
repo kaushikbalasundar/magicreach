@@ -7,6 +7,8 @@ SolvedBubble active_bubble
 SolvedBubble[] shape_bubbles
 float64[] curve_thresholds
 float64[] curve_volumes_liters
+VolumeTourInfo[] volume_tours
+bool workspace_solved
 bool live_collision_free
 string live_colliding_object
 string brief_decision

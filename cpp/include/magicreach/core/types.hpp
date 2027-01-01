@@ -258,6 +258,16 @@ struct SolvedBubble {
   Vec3 size{Vec3::Zero()};
 };
 
+struct ContinuousVolumeTour {
+  int volume_id{1};
+  std::string label;
+  int total_samples{0};
+  double estimated_volume_liters{0.0};
+  Vec3 centroid{Vec3::Zero()};
+  std::vector<Vec3> positions;
+  std::vector<Eigen::VectorXd> joint_angles;
+};
+
 struct SolvedWorkspaceVolume {
   double threshold_pct{80.0};
   BubbleShape active_shape{BubbleShape::Organic};
@@ -266,6 +276,7 @@ struct SolvedWorkspaceVolume {
   std::vector<std::pair<double, double>> volume_curve;
   std::optional<Vec3> recommended_pose_target;
   TriangleMesh iso_surface;
+  std::vector<ContinuousVolumeTour> volume_tours;
 };
 
 struct WorkspaceMetrics {

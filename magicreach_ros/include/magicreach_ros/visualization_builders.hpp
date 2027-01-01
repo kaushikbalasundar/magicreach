@@ -40,6 +40,19 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     const magicreach::ForwardKinematicsState& live_fk,
     const magicreach::ManipulabilityEllipsoid& live_ell,
     const std::string& frame_id,
+    const rclcpp::Time& stamp,
+    bool include_workspace_envelope = true);
+
+visualization_msgs::msg::MarkerArray buildReplayMarkersMsg(
+    const std::vector<magicreach::ContinuousVolumeTour>& tours,
+    int active_volume_idx,
+    int active_point_idx,
+    const magicreach::Vec3& current_tcp,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp);
+
+visualization_msgs::msg::MarkerArray buildClearMarkersMsg(
+    const std::string& frame_id,
     const rclcpp::Time& stamp);
 
 sensor_msgs::msg::JointState buildJointStateMsg(

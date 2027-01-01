@@ -39,6 +39,24 @@ TEST_F(WorkspaceTest, SolvesMonotonic0To100VolumeAndFreeformSurfaceNetsIsoSurfac
   const auto v20 = buildFreeformIsoSurface(res.samples, 20.0);
   const auto v80 = buildFreeformIsoSurface(res.samples, 80.0);
   EXPECT_GE(v20.volume_liters, v80.volume_liters);
+
+  // Every iso-surface vertex must stay strictly inside the robot's physical reachable envelope!
+  const Vec3 shoulder(0.0, 0.0, 0.34);
+  double max_useful_r = 0.0;
+  for (const auto& s : res.samples) {
+    if (s.useful) max_useful_r = std::max(max_useful_r, (s.position - shoulder).norm());
+  }
+  const auto v90 = buildFreeformIsoSurface(res.samples, 90.0);
+  for (const auto& v : v90.vertices) {
+    EXPECT_LE((v - shoulder).norm(), max_useful_r + 0.09)
+        << "Iso-surface vertex inflated outside physical robot reach!";
+  }
+
+  // Continuous reachable volume tours must be extracted with valid joint solutions
+  ASSERT_FALSE(res.solved_volume.volume_tours.empty());
+  const auto& t0 = res.solved_volume.volume_tours.front();
+  EXPECT_GE(t0.positions.size(), 2u);
+  EXPECT_EQ(t0.positions.size(), t0.joint_angles.size());
 }
 
 TEST_F(WorkspaceTest, SingleBranchBfsCoversAllCardinalHorizontalDirectionsAndShrinksAtHighSpeed) {

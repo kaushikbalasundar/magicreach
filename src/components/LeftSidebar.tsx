@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Box,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Crosshair,
@@ -14,13 +15,20 @@ import {
   HelpCircle,
   MapPin,
   Move,
+  Play,
   Plus,
   RefreshCw,
   RotateCw,
   Sliders,
+  Square,
   Trash2,
   Upload,
 } from "lucide-react";
+import type {
+  RosReplayStatus,
+  RosSolveProgress,
+  RosVolumeTourInfo,
+} from "@/lib/ros/client";
 import type {
   ApproachMode,
   BubbleShape,
@@ -72,6 +80,16 @@ interface LeftSidebarProps {
   onHoverGhost: (candidate: ConfigCandidate | null) => void;
   onApplyCandidate: (candidate: ConfigCandidate) => void;
   onRunEnvision: () => void;
+  workspaceSolved: boolean;
+  isComputing: boolean;
+  solveProgress: RosSolveProgress | null;
+  lastSolveMs: number | null;
+  onSolveWorkspace: () => void;
+  volumeTours: RosVolumeTourInfo[];
+  replayStatus: RosReplayStatus | null;
+  selectedReplayVolume: number;
+  onSelectReplayVolume: (idx: number) => void;
+  onToggleReplay: () => void;
 }
 
 const WORKTABLE_OBS = {
@@ -158,6 +176,16 @@ export function LeftSidebar({
   onHoverGhost,
   onApplyCandidate,
   onRunEnvision,
+  workspaceSolved,
+  isComputing,
+  solveProgress,
+  lastSolveMs,
+  onSolveWorkspace,
+  volumeTours,
+  replayStatus,
+  selectedReplayVolume,
+  onSelectReplayVolume,
+  onToggleReplay,
 }: LeftSidebarProps) {
   const [showArmPicker, setShowArmPicker] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<"all" | RobotCategory>("all");
@@ -1098,7 +1126,7 @@ export function LeftSidebar({
               }}
               className="flex w-full items-center justify-center gap-1.5 rounded bg-blue-600 py-2 text-[11px] font-medium text-white transition hover:bg-blue-500"
             >
-              <span>Next: Inspect Solved Workspace</span>
+              <span>Next: Solve &amp; Inspect Workspace</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -1108,20 +1136,144 @@ export function LeftSidebar({
       {/* ==================== STEP 3: SOLVED WORKSPACE & OPTIMIZER ==================== */}
       {activeStep === "workspace" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
-          {/* Hero Feasible Volume Card */}
+          {/* Hero Feasible Volume Card + Explicit Solve Progress & Completion Status */}
           <div className="p-3 space-y-2.5 bg-[#151820]">
-            <div className="flex items-baseline justify-between">
-              <div>
-                <div className="text-[11px] font-semibold text-zinc-100">
-                  Solved Feasible Workspace
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-100">
+                  <span>Solved Feasible Workspace</span>
+                  {workspaceSolved && !isComputing && (
+                    <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-medium text-emerald-300">
+                      <CheckCircle2 className="h-2.5 w-2.5" />
+                      Done{lastSolveMs !== null ? ` · ${(lastSolveMs / 1000).toFixed(2)}s` : ""}
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] text-zinc-500">
-                  {solvedVolume ? solvedVolume.shapes[bubbleShape].dimensionsLabel : "Computing..."}
+                  {isComputing
+                    ? solveProgress?.phase || "Solving workspace..."
+                    : workspaceSolved && solvedVolume
+                    ? solvedVolume.shapes[bubbleShape].dimensionsLabel
+                    : "Not solved yet for current configuration"}
                 </div>
               </div>
-              <div className="font-mono text-lg font-semibold text-emerald-400 tabular">
-                {solvedVolume ? `${solvedVolume.shapes[bubbleShape].volumeLiters} L` : "—"}
+              <div className="shrink-0 font-mono text-lg font-semibold text-emerald-400 tabular">
+                {workspaceSolved && solvedVolume
+                  ? `${solvedVolume.shapes[bubbleShape].volumeLiters} L`
+                  : "—"}
               </div>
+            </div>
+
+            {/* Live Solve Progress Bar OR Re-Solve Action */}
+            {isComputing ? (
+              <div className="space-y-1.5 rounded border border-sky-500/40 bg-[#101216] p-2.5">
+                <div className="flex items-center justify-between font-mono text-[10px]">
+                  <span className="text-sky-300">Solving kinematics &amp; volume...</span>
+                  <span className="font-semibold text-white tabular">
+                    {Math.round(solveProgress?.progress_pct ?? 5)}%
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#222630]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(5, Math.min(100, solveProgress?.progress_pct ?? 8))}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between font-mono text-[9px] text-zinc-400">
+                  <span className="truncate">{solveProgress?.phase || "Running Pinocchio + TRAC-IK"}</span>
+                  {solveProgress && solveProgress.samples_total > 0 && (
+                    <span className="shrink-0 tabular">
+                      {solveProgress.samples_done}/{solveProgress.samples_total}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onSolveWorkspace}
+                className={`flex w-full items-center justify-center gap-1.5 rounded py-1.5 text-[11px] font-medium transition ${
+                  workspaceSolved
+                    ? "border border-[#2d323e] bg-[#1a1d24] text-zinc-200 hover:border-zinc-500"
+                    : "bg-blue-600 text-white hover:bg-blue-500"
+                }`}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{workspaceSolved ? "Re-Solve Workspace" : "Solve Workspace Now"}</span>
+              </button>
+            )}
+
+            {/* Continuous Reachable Volume Solution Replay */}
+            <div className="space-y-2 rounded border border-[#272b34] bg-[#101216] p-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[10px] font-semibold text-zinc-200">
+                    Solution Replay ({volumeTours.length}{" "}
+                    {volumeTours.length === 1 ? "Continuous Volume" : "Continuous Volumes"})
+                  </div>
+                  <div className="text-[9px] text-zinc-500">
+                    Animate the arm reaching sampled points in each continuous volume
+                  </div>
+                </div>
+              </div>
+
+              {volumeTours.length > 1 && (
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onSelectReplayVolume(-1)}
+                    className={`rounded-sm px-1.5 py-0.5 font-mono text-[9px] transition ${
+                      selectedReplayVolume === -1
+                        ? "bg-emerald-500/20 font-semibold text-emerald-300"
+                        : "bg-[#181b22] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    All ({volumeTours.length})
+                  </button>
+                  {volumeTours.map((vt, idx) => (
+                    <button
+                      key={vt.volume_id}
+                      type="button"
+                      onClick={() => onSelectReplayVolume(idx)}
+                      className={`rounded-sm px-1.5 py-0.5 font-mono text-[9px] transition ${
+                        selectedReplayVolume === idx
+                          ? "bg-emerald-500/20 font-semibold text-emerald-300"
+                          : "bg-[#181b22] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Vol #{vt.volume_id} ({vt.tour_points}p)
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={!workspaceSolved || isComputing || volumeTours.length === 0}
+                onClick={onToggleReplay}
+                className={`flex w-full items-center justify-center gap-1.5 rounded border py-1.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  replayStatus?.playing
+                    ? "border-red-500/70 bg-red-500/15 text-red-200 hover:bg-red-500/25"
+                    : "border-emerald-500/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                }`}
+              >
+                {replayStatus?.playing ? (
+                  <>
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>
+                      Stop Replay ({replayStatus.volume_label || "Playing"} ·{" "}
+                      {replayStatus.current_point}/{replayStatus.total_points})
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>Replay Robot Solutions</span>
+                  </>
+                )}
+              </button>
             </div>
 
             {/* Single Clean Reliability Slider (0-100%) */}

@@ -18,6 +18,9 @@ interface HeaderBarProps {
   robot: RobotModel;
   analysis: WorkspaceAnalysisResult | null;
   solvedVolume: SolvedWorkspaceVolume | null;
+  workspaceSolved: boolean;
+  isComputing: boolean;
+  minReachabilityPct: number;
   bubbleShape: BubbleShape;
   bestCandidate: ConfigCandidate | null;
   rosStatus?: "connecting" | "open" | "reconnecting" | "closed";
@@ -30,6 +33,9 @@ export function HeaderBar({
   robot,
   analysis,
   solvedVolume,
+  workspaceSolved,
+  isComputing,
+  minReachabilityPct,
   bubbleShape,
   bestCandidate,
   rosStatus,
@@ -119,7 +125,25 @@ export function HeaderBar({
         </div>
 
         {/* Inline Live Telemetry Strip */}
-        {m && (
+        {!workspaceSolved && !isComputing && (
+          <>
+            <span className="hidden h-4 w-px bg-[#272b34] lg:inline-block" />
+            <div className="hidden items-center gap-2 font-mono text-[10px] text-amber-300/90 lg:flex">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              <span>Preview mode · Solve workspace in Step 3</span>
+            </div>
+          </>
+        )}
+        {isComputing && (
+          <>
+            <span className="hidden h-4 w-px bg-[#272b34] lg:inline-block" />
+            <div className="hidden items-center gap-2 font-mono text-[10px] text-sky-300 lg:flex">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-sky-400" />
+              <span>Solving workspace...</span>
+            </div>
+          </>
+        )}
+        {workspaceSolved && !isComputing && m && (
           <>
             <span className="hidden h-4 w-px bg-[#272b34] lg:inline-block" />
             <div className="hidden items-center gap-4 font-mono text-[11px] tabular lg:flex">
@@ -131,7 +155,7 @@ export function HeaderBar({
                     }`}
                   />
                   <span className="text-zinc-400">
-                    Feasible (ρ≥{solvedVolume.thresholdPct}%)
+                    Feasible (ρ≥{minReachabilityPct}%)
                   </span>
                   <span className="font-semibold text-emerald-400">
                     {activeSolved.volumeLiters} L
