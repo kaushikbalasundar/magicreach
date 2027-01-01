@@ -38,6 +38,7 @@ export interface PinnedWaypoint {
 interface ZenohViewportProps {
   wsUrl: string;
   vizMode: ZenohVizMode;
+  showReachEnvelope: boolean;
   showEllipsoid: boolean;
   showSingularities: boolean;
   showObstacles: boolean;
@@ -58,6 +59,7 @@ interface ZenohViewportProps {
 export function ZenohViewport({
   wsUrl,
   vizMode,
+  showReachEnvelope,
   showEllipsoid,
   showSingularities,
   showObstacles,
@@ -71,6 +73,7 @@ export function ZenohViewport({
   const viewerRef = useRef<CreatedViewer | null>(null);
   const handlesRef = useRef<{
     envelope?: DisplayHandle;
+    reachEnvelope?: DisplayHandle;
     singularities?: DisplayHandle;
     gizmos?: DisplayHandle;
     obstacleBoxes?: DisplayHandle;
@@ -142,6 +145,11 @@ export function ZenohViewport({
           qos: QoS.transientLocal,
           namespaces: ["iso_surface", "inscribed_shape", "slice_plane"],
         });
+        const reachEnvelope = created.addDisplay("marker-array", {
+          topic: "/magicreach/workspace_markers",
+          qos: QoS.transientLocal,
+          namespaces: ["reach_envelope"],
+        });
         const singularities = created.addDisplay("marker-array", {
           topic: "/magicreach/workspace_markers",
           qos: QoS.transientLocal,
@@ -198,6 +206,7 @@ export function ZenohViewport({
 
         handlesRef.current = {
           envelope,
+          reachEnvelope,
           singularities,
           gizmos,
           obstacleBoxes,
@@ -226,11 +235,21 @@ export function ZenohViewport({
 
   // Update RViz display visibility & GPU point-cloud coloring live (zero lost latched markers)
   useEffect(() => {
-    const { envelope, singularities, obstacleBoxes, targetZone, ellipsoid, grid, cloud, obstacles } =
-      handlesRef.current;
+    const {
+      envelope,
+      reachEnvelope,
+      singularities,
+      obstacleBoxes,
+      targetZone,
+      ellipsoid,
+      grid,
+      cloud,
+      obstacles,
+    } = handlesRef.current;
     if (!envelope || !cloud) return;
 
     envelope.setOptions({ alpha: vizMode === "bubbles" ? 1.0 : 0.0 });
+    reachEnvelope?.setOptions({ alpha: vizMode === "bubbles" && showReachEnvelope ? 1.0 : 0.0 });
     singularities?.setOptions({ alpha: showSingularities ? 1.0 : 0.0 });
     grid?.setOptions({ alpha: vizMode === "target-grid" ? 1.0 : 0.0 });
     ellipsoid?.setOptions({ alpha: showEllipsoid ? 1.0 : 0.0 });
@@ -293,7 +312,7 @@ export function ZenohViewport({
     if (obstacles) {
       obstacles.setOptions({ showDescriptions: showObstacles });
     }
-  }, [vizMode, showEllipsoid, showSingularities, showObstacles, showTargetZoneBox]);
+  }, [vizMode, showReachEnvelope, showEllipsoid, showSingularities, showObstacles, showTargetZoneBox]);
 
   // Toggle native zenoh-ros-web Publish Point tool for Click-to-IK & Pin Waypoint
   useEffect(() => {

@@ -189,6 +189,25 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     if (!m.points.empty()) arr.markers.push_back(std::move(m));
   };
 
+  // 0. Continuous Outer Maximum-Reach Surface (amber-gold translucent shell, toggleable in UI)
+  if (include_workspace_envelope && !sv.reach_envelope.triangles.empty()) {
+    auto rm = baseMarker("reach_envelope", 12, visualization_msgs::msg::Marker::TRIANGLE_LIST);
+    rm.scale.x = rm.scale.y = rm.scale.z = 1.0;
+    rm.color = rgba(0.95f, 0.68f, 0.18f, 0.11f);
+    rm.points.reserve(sv.reach_envelope.triangles.size() * 3);
+    for (const auto& tri : sv.reach_envelope.triangles) {
+      const auto& v0 = sv.reach_envelope.vertices[tri[0]];
+      const auto& v1 = sv.reach_envelope.vertices[tri[1]];
+      const auto& v2 = sv.reach_envelope.vertices[tri[2]];
+      const magicreach::Vec3 tri_c = (v0 + v1 + v2) / 3.0;
+      if (!passesSliceHalfspace(tri_c, slice)) continue;
+      rm.points.push_back(toPt(v0));
+      rm.points.push_back(toPt(v1));
+      rm.points.push_back(toPt(v2));
+    }
+    if (!rm.points.empty()) arr.markers.push_back(std::move(rm));
+  }
+
   if (include_workspace_envelope && sv.active_shape == magicreach::BubbleShape::Organic) {
     emitIsoMesh("iso_surface", 1, 0.30f);
   } else if (include_workspace_envelope && sv.active.volume_liters > 0.0) {

@@ -666,9 +666,11 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
                           static_cast<int>(last_analysis_.samples.size()), 0.0f, 0.0f);
 
     last_analysis_.task = task_;
+    auto saved_reach_env = std::move(last_analysis_.solved_volume.reach_envelope);
     last_analysis_.solved_volume = magicreach::solveUsefulWorkspaceVolume(
         last_analysis_.samples, active_robot_->metadata, mount_,
         task_.min_reachability_pct, task_.bubble_shape);
+    last_analysis_.solved_volume.reach_envelope = std::move(saved_reach_env);
     if (last_analysis_.solved_volume.active.volume_liters > 0.0) {
       last_analysis_.metrics.useful_volume_liters = last_analysis_.solved_volume.active.volume_liters;
       if (last_analysis_.metrics.useful_volume_liters >

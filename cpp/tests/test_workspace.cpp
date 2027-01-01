@@ -517,7 +517,7 @@ TEST_F(WorkspaceTest, ToolZSpinRespectsDistalJointLimitsAndScalesMonotonically) 
   WorkspaceAnalyzeOptions opts;
   opts.sample_count = 900;
 
-  // UR5e wrist_3 spans [-360°, +360°] (720° total): ±90° and ±180° must both have huge feasible volumes
+  // UR5e wrist_3 spans [-360°, +360°] (720° total): ±90° and ±180° retain ~100% of nominal workspace!
   t.required_tool_z_spin_deg = 0.0;
   const auto ur_0 = service_->analyze("ur5e", mount, t, opts);
   t.required_tool_z_spin_deg = 90.0;
@@ -525,10 +525,21 @@ TEST_F(WorkspaceTest, ToolZSpinRespectsDistalJointLimitsAndScalesMonotonically) 
   t.required_tool_z_spin_deg = 180.0;
   const auto ur_180 = service_->analyze("ur5e", mount, t, opts);
 
-  EXPECT_GT(ur_90.solved_volume.shapes[0].volume_liters, 1200.0);
-  EXPECT_GT(ur_180.solved_volume.shapes[0].volume_liters, 800.0);
-  EXPECT_GE(ur_0.solved_volume.shapes[0].volume_liters + 150.0,
-            ur_180.solved_volume.shapes[0].volume_liters);
+  EXPECT_GT(ur_90.solved_volume.shapes[0].volume_liters, 2000.0);
+  EXPECT_GT(ur_180.solved_volume.shapes[0].volume_liters, 2000.0);
+  EXPECT_NEAR(ur_180.solved_volume.shapes[0].volume_liters,
+              ur_0.solved_volume.shapes[0].volume_liters,
+              ur_0.solved_volume.shapes[0].volume_liters * 0.15);
+
+  // KUKA LBR Med 7 A7 spans [-175°, +175°] (350° total): ±90° works across the dome,
+  // while ±360° exceeds A7's coaxial spin range and must strictly drop volume!
+  t.required_tool_z_spin_deg = 90.0;
+  const auto kuka_90 = service_->analyze("kuka-lbr-med-7", mount, t, opts);
+  t.required_tool_z_spin_deg = 360.0;
+  const auto kuka_360 = service_->analyze("kuka-lbr-med-7", mount, t, opts);
+  EXPECT_GT(kuka_90.solved_volume.shapes[0].volume_liters, 1200.0);
+  EXPECT_LT(kuka_360.solved_volume.shapes[0].volume_liters,
+            kuka_90.solved_volume.shapes[0].volume_liters * 0.50);
 }
 
 }  // namespace

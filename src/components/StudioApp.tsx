@@ -105,6 +105,7 @@ export function StudioApp() {
   const [vizMode, setVizMode] = useState<VizMode>("bubbles");
   const [sliceAxis, setSliceAxis] = useState<SliceAxis>("none");
   const [slicePosition, setSlicePosition] = useState<number>(0.0);
+  const [showReachEnvelope, setShowReachEnvelope] = useState<boolean>(true);
   const [showEllipsoid, setShowEllipsoid] = useState<boolean>(true);
   const [showSingularities, setShowSingularities] = useState<boolean>(true);
   const [showObstacles, setShowObstacles] = useState<boolean>(true);
@@ -722,6 +723,7 @@ export function StudioApp() {
           <ZenohViewport
             wsUrl={wsUrl}
             vizMode={zenohVizMode}
+            showReachEnvelope={showReachEnvelope}
             showEllipsoid={showEllipsoid}
             showSingularities={showSingularities}
             showObstacles={showObstacles}
@@ -790,6 +792,8 @@ export function StudioApp() {
             onSliceAxisChange={handleSliceAxisChange}
             slicePosition={slicePosition}
             onSlicePositionChange={handleSlicePositionChange}
+            showReachEnvelope={showReachEnvelope}
+            onToggleReachEnvelope={() => setShowReachEnvelope((v) => !v)}
             showEllipsoid={showEllipsoid}
             onToggleEllipsoid={() => setShowEllipsoid((v) => !v)}
             showSingularities={showSingularities}

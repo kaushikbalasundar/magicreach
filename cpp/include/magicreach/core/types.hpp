@@ -278,6 +278,7 @@ struct SolvedWorkspaceVolume {
   std::vector<std::pair<double, double>> volume_curve;
   std::optional<Vec3> recommended_pose_target;
   TriangleMesh iso_surface;
+  TriangleMesh reach_envelope;  // Continuous outer kinematic maximum-reach surface (0% shell)
   std::vector<ContinuousVolumeTour> volume_tours;
 };
 

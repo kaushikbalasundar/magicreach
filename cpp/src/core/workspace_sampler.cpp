@@ -1046,6 +1046,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
     if (full_env.volume_liters > res.metrics.total_reachable_volume_liters) {
       res.metrics.total_reachable_volume_liters = full_env.volume_liters;
     }
+    res.solved_volume.reach_envelope = full_env;
     if (res.solved_volume.active.volume_liters > res.metrics.total_reachable_volume_liters) {
       res.metrics.total_reachable_volume_liters = res.solved_volume.active.volume_liters;
     }

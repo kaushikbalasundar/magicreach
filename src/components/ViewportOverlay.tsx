@@ -41,6 +41,8 @@ interface ViewportOverlayProps {
   onSliceAxisChange: (a: SliceAxis) => void;
   slicePosition: number;
   onSlicePositionChange: (v: number) => void;
+  showReachEnvelope: boolean;
+  onToggleReachEnvelope: () => void;
   showEllipsoid: boolean;
   onToggleEllipsoid: () => void;
   showSingularities: boolean;
@@ -95,6 +97,8 @@ export function ViewportOverlay({
   onSliceAxisChange,
   slicePosition,
   onSlicePositionChange,
+  showReachEnvelope,
+  onToggleReachEnvelope,
   showEllipsoid,
   onToggleEllipsoid,
   showSingularities,
@@ -137,43 +141,65 @@ export function ViewportOverlay({
     <>
       {/* Top viewport CAD controls */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center rounded border border-[#272b34] bg-[#13151a]/95 p-0.5">
-          <button
-            onClick={() => onVizModeChange("bubbles")}
-            className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
-              vizMode === "bubbles"
-                ? "bg-[#252a35] text-white"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            Envelope
-          </button>
-          <button
-            onClick={() => {
-              const target =
-                lastPointMode === "roll" && !hasSpinConstraint ? "useful" : lastPointMode;
-              onVizModeChange(target);
-            }}
-            className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
-              isPointCloud
-                ? "bg-[#252a35] text-white"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            Point Cloud
-          </button>
-          {analysis?.task.targetZone.shape && analysis.task.targetZone.shape !== "none" && (
+        <div className="pointer-events-auto flex items-center gap-1">
+          <div className="flex items-center rounded border border-[#272b34] bg-[#13151a]/95 p-0.5">
             <button
-              onClick={() => onVizModeChange("target-grid")}
+              onClick={() => onVizModeChange("bubbles")}
               className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
-                vizMode === "target-grid"
+                vizMode === "bubbles"
                   ? "bg-[#252a35] text-white"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
-              Target Grid
+              Envelope
             </button>
-          )}
+            {analysis?.task.targetZone.shape && analysis.task.targetZone.shape !== "none" && (
+              <button
+                onClick={() => onVizModeChange("target-grid")}
+                className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
+                  vizMode === "target-grid"
+                    ? "bg-[#252a35] text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Target Grid
+              </button>
+            )}
+          </div>
+
+          <button
+            onClick={onToggleReachEnvelope}
+            title="Show continuous outer maximum-reach surface around the feasible workspace"
+            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+              showReachEnvelope && vizMode === "bubbles"
+                ? "border-amber-500/70 bg-amber-500/15 text-amber-200"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <Orbit className="h-3.5 w-3.5" />
+            Max Reach
+          </button>
+
+          <button
+            onClick={() => {
+              if (isPointCloud) {
+                onVizModeChange("bubbles");
+              } else {
+                const target =
+                  lastPointMode === "roll" && !hasSpinConstraint ? "useful" : lastPointMode;
+                onVizModeChange(target);
+              }
+            }}
+            title="Toggle raw sampled point cloud view (optional)"
+            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+              isPointCloud
+                ? "border-sky-500/70 bg-sky-500/15 text-sky-200"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-300"
+            }`}
+          >
+            {isPointCloud ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            Samples
+          </button>
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1">
@@ -350,6 +376,12 @@ export function ViewportOverlay({
                   ? `${solvedVolume.shapes[bubbleShape].label}: ${solvedVolume.shapes[bubbleShape].volumeLiters} L`
                   : "Feasible envelope"}
               </span>
+              {showReachEnvelope && analysis && analysis.metrics.totalReachableVolumeLiters > 0 && (
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-amber-400" />
+                  Max Reach: {analysis.metrics.totalReachableVolumeLiters} L
+                </span>
+              )}
               {showSingularities && (
                 <span className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-rose-500" /> Singularities

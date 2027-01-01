@@ -59,11 +59,21 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
   const auto gizmos = buildLiveGizmosMsg(task, fk, ell, "world", stamp);
   EXPECT_GE(gizmos.markers.size(), 3u);
 
-  // Live Slice cutaway must reduce triangle count cleanly
+  // Live Slice cutaway must reduce BOTH iso_surface and continuous reach_envelope triangle counts
   const auto sliced = buildWorkspaceMarkersMsg(res, fk, ell, "world", stamp, true, SliceSpec{"xz", 0.0});
   size_t full_pts = 0, sliced_pts = 0;
-  for (const auto& m : markers.markers) if (m.ns == "iso_surface") full_pts += m.points.size();
-  for (const auto& m : sliced.markers) if (m.ns == "iso_surface") sliced_pts += m.points.size();
+  size_t full_reach_pts = 0, sliced_reach_pts = 0;
+  for (const auto& m : markers.markers) {
+    if (m.ns == "iso_surface") full_pts += m.points.size();
+    if (m.ns == "reach_envelope") full_reach_pts += m.points.size();
+  }
+  for (const auto& m : sliced.markers) {
+    if (m.ns == "iso_surface") sliced_pts += m.points.size();
+    if (m.ns == "reach_envelope") sliced_reach_pts += m.points.size();
+  }
+  EXPECT_GT(full_reach_pts, 0u) << "Continuous outer reach_envelope surface must be emitted";
+  EXPECT_GT(sliced_reach_pts, 0u);
+  EXPECT_LT(sliced_reach_pts, full_reach_pts);
   if (full_pts > 0) {
     EXPECT_GT(sliced_pts, 0u);
     EXPECT_LT(sliced_pts, full_pts);
