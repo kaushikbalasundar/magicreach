@@ -131,6 +131,8 @@ WorkspaceAnalysisResult analyzeWorkspace(
   const int n = model.dof();
   const int sample_count = options.fast_target_only ? 0 : options.sample_count;
   const double torque_limit_ratio = 1.0 / std::max(0.5, task.torque_safety_factor);
+  const bool payload_over_rated =
+      (meta.payload_kg > 0.0 && task.payload_kg > meta.payload_kg + 1e-6);
   const double required_spin = std::max(0.0, task.required_tool_z_spin_deg);
   const double spin_cap_deg = std::max(220.0, required_spin * 2.0 + 30.0);
   const double req_lin_speed = std::max(0.0, task.max_linear_speed_ms);
@@ -895,8 +897,11 @@ WorkspaceAnalysisResult analyzeWorkspace(
   m.mean_manipulability_norm = grid_reach > 0 ? g_manip_norm / grid_reach : (ns > 0 ? sum_manip_norm / ns : 0.0);
   m.mean_isotropy = grid_reach > 0 ? g_iso / grid_reach : (ns > 0 ? sum_iso / ns : 0.0);
   m.max_reach_radius_m = max_reach_r > 0.0 ? max_reach_r : meta.max_reach_m;
-  m.torque_feasible_pct = ns > 0 ? (100.0 * torque_pass) / ns : 100.0;
-  m.max_torque_utilization_pct = std::min(300.0, max_torque_overall * 100.0);
+  m.torque_feasible_pct = payload_over_rated ? 0.0 : (ns > 0 ? (100.0 * torque_pass) / ns : 100.0);
+  if (payload_over_rated) {
+    max_torque_overall = std::max(max_torque_overall, task.payload_kg / meta.payload_kg);
+  }
+  m.max_torque_utilization_pct = std::min(500.0, max_torque_overall * 100.0);
   m.collision_free_pct = ns > 0 ? (100.0 * col_pass) / ns : 100.0;
   m.approach_pass_pct = ns > 0 ? (100.0 * app_pass) / ns : 100.0;
   m.roll_pass_pct = (required_spin <= 0.0) ? 100.0 : (ns > 0 ? (100.0 * spin_pass) / ns : 0.0);
@@ -940,10 +945,18 @@ WorkspaceAnalysisResult analyzeWorkspace(
     });
   }
 
+  if (payload_over_rated) {
+    std::ostringstream oss;
+    oss << std::fixed;
+    oss.precision(1);
+    oss << "Requested payload (" << task.payload_kg << " kg) exceeds " << meta.name
+        << " rated max payload (" << meta.payload_kg << " kg) — zero feasible workspace.";
+    m.bottlenecks.push_back(oss.str());
+  }
   if (fail_reach > 0) m.bottlenecks.push_back(std::to_string((100 * fail_reach) / total_grid) + "% of target zone is outside kinematic reach.");
   if (fail_app > 0) m.bottlenecks.push_back(std::to_string((100 * fail_app) / total_grid) + "% of target points violate the approach cone.");
   if (fail_col > 0) m.bottlenecks.push_back(std::to_string((100 * fail_col) / total_grid) + "% of target points fail Coal self/obstacle collision checks.");
-  if (fail_torque > 0) m.bottlenecks.push_back(std::to_string((100 * fail_torque) / total_grid) + "% of target points exceed Pinocchio static gravity torque limits.");
+  if (fail_torque > 0 && !payload_over_rated) m.bottlenecks.push_back(std::to_string((100 * fail_torque) / total_grid) + "% of target points exceed Pinocchio static gravity torque limits.");
   if (fail_vel > 0 || (enforce_single_branch && (blocked_vel > 0 || blocked_flip > 0))) {
     m.bottlenecks.push_back("Velocity/continuity constraints active (" +
                             std::to_string(blocked_flip) + " branch flips & " +
@@ -981,9 +994,10 @@ WorkspaceAnalysisResult analyzeWorkspace(
     if (res.solved_volume.active.volume_liters > res.metrics.total_reachable_volume_liters) {
       res.metrics.total_reachable_volume_liters = res.solved_volume.active.volume_liters;
     }
-    if (res.solved_volume.active.volume_liters > 0.0) {
-      res.metrics.useful_volume_liters = res.solved_volume.active.volume_liters;
-    }
+    res.metrics.useful_volume_liters = res.solved_volume.active.volume_liters;
+  }
+  if (payload_over_rated || (!res.samples.empty() && res.solved_volume.active.volume_liters <= 0.0)) {
+    res.metrics.verdict = "infeasible";
   }
   res.max_raw_manipulability = max_raw_manip;
   emit_progress(96.0, "Generating decision brief & replay trajectories",

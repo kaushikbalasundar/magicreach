@@ -706,6 +706,7 @@ export function StudioApp() {
           workspaceSolved={workspaceSolved}
           isComputing={isComputing}
           solveProgress={solveProgress}
+          bottleneck={analysis?.metrics.bottlenecks?.[0]}
           lastSolveMs={lastSolveMs}
           onSolveWorkspace={() =>
             sendSolveWorkspace(mount, task, minReachabilityPct, bubbleShape)

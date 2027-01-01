@@ -308,5 +308,60 @@ TEST_F(WorkspaceTest, OptimizerRanksMountsAndReturnsDecisionBrief) {
   EXPECT_GE(cands.front().score, cands.back().score);
 }
 
+// 8. Rated maximum payload & realistic datasheet joint effort limits across ALL 12 built-in arms
+TEST_F(WorkspaceTest, EnforcesRatedPayloadAndAccurateJointEffortLimitsAcrossAll12Arms) {
+  const auto robots = service_->listRobots();
+  ASSERT_EQ(robots.size(), 12u);
+
+  MountConfig mount;
+  for (const auto& meta : robots) {
+    const auto loaded = service_->getRobot(meta.id);
+    ASSERT_GT(meta.payload_kg, 0.0) << meta.id << " missing rated payload_kg";
+    for (const auto& j : loaded->model->joints()) {
+      EXPECT_GE(j.effort, 0.5) << meta.id << " joint " << j.name << " has placeholder effort=" << j.effort;
+      EXPECT_LE(j.effort, 500.0) << meta.id << " joint " << j.name << " has unrealistic effort=" << j.effort;
+    }
+    const auto q_home = loaded->model->homeAngles();
+    const auto fk_home = loaded->model->computeForwardKinematics(q_home, mount);
+    const auto [taus_over, ratio_over] = loaded->model->computeStaticTorques(
+        q_home, fk_home, mount, meta.payload_kg * 1.5);
+    (void)taus_over;
+    EXPECT_GE(ratio_over, 1.49)
+        << meta.id << " failed to flag overloaded payload (" << meta.payload_kg * 1.5 << " kg > "
+        << meta.payload_kg << " kg)";
+  }
+
+  // KUKA LBR Med 7 R800 (rated 7 kg) with 15 kg payload MUST yield 0 L feasible workspace everywhere
+  TaskConstraints t_over;
+  t_over.target_zone.shape = "none";
+  t_over.approach.mode = ApproachMode::Any;
+  t_over.payload_kg = 15.0;
+  t_over.min_reachability_pct = 80.0;
+
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 1000;
+  const auto r_over = service_->analyze("kuka-lbr-med-7", mount, t_over, opts);
+  EXPECT_EQ(r_over.metrics.verdict, "infeasible");
+  EXPECT_DOUBLE_EQ(r_over.metrics.useful_volume_liters, 0.0);
+  EXPECT_GE(r_over.metrics.max_torque_utilization_pct, 200.0);
+  EXPECT_TRUE(r_over.solved_volume.volume_tours.empty());
+  for (const auto& b : r_over.solved_volume.shapes) {
+    EXPECT_DOUBLE_EQ(b.volume_liters, 0.0) << "Overloaded 15kg KUKA shape " << b.label << " must be 0 L";
+  }
+  ASSERT_FALSE(r_over.metrics.bottlenecks.empty());
+  EXPECT_NE(r_over.metrics.bottlenecks[0].find("rated max payload"), std::string::npos);
+
+  // Under-rated heavy payload + long tool lever arm must measurably increase peak torque utilization
+  TaskConstraints t_light = t_over;
+  t_light.payload_kg = 0.0;
+  TaskConstraints t_heavy = t_over;
+  t_heavy.payload_kg = 6.8;
+  MountConfig long_tool;
+  long_tool.tcp_offset = Vec3(0.0, 0.0, 0.30);
+  const auto r_light = service_->analyze("kuka-lbr-med-7", long_tool, t_light, opts);
+  const auto r_heavy = service_->analyze("kuka-lbr-med-7", long_tool, t_heavy, opts);
+  EXPECT_GT(r_heavy.metrics.max_torque_utilization_pct, r_light.metrics.max_torque_utilization_pct + 20.0);
+}
+
 }  // namespace
 }  // namespace magicreach

@@ -409,6 +409,11 @@ std::pair<Eigen::VectorXd, double> PinocchioModel::computeStaticTorques(
     const double lim = std::max(0.1, joints_[static_cast<size_t>(i)].effort);
     max_ratio = std::max(max_ratio, std::abs(torques[i]) / lim);
   }
+  // Enforce manufacturer rated maximum payload (structural/gearbox/brake/controller rating)
+  // across all solvers, IK probes, target grids, and mount/arm comparisons.
+  if (meta_.payload_kg > 0.0 && payload_kg > meta_.payload_kg + 1e-6) {
+    max_ratio = std::max(max_ratio, payload_kg / meta_.payload_kg);
+  }
   return {torques, max_ratio};
 }
 

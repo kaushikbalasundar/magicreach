@@ -83,6 +83,7 @@ interface LeftSidebarProps {
   workspaceSolved: boolean;
   isComputing: boolean;
   solveProgress: RosSolveProgress | null;
+  bottleneck?: string;
   lastSolveMs: number | null;
   onSolveWorkspace: () => void;
   volumeTours: RosVolumeTourInfo[];
@@ -179,6 +180,7 @@ export function LeftSidebar({
   workspaceSolved,
   isComputing,
   solveProgress,
+  bottleneck,
   lastSolveMs,
   onSolveWorkspace,
   volumeTours,
@@ -662,11 +664,20 @@ export function LeftSidebar({
             <div className="grid grid-cols-2 gap-3">
               <label
                 className="space-y-1"
-                title="Combined tool + object mass used for static gravity torque check τ_g = -Jv^T f_g"
+                title="Combined tool + object mass used for rated payload and static gravity torque check τ_g = -Jv^T f_g"
               >
                 <div className="flex justify-between font-mono text-[10px] text-zinc-400">
                   <span>Payload</span>
-                  <span className="text-zinc-200 tabular">{task.payloadKg.toFixed(1)} kg</span>
+                  <span
+                    className={`tabular ${
+                      activeRobot.payloadKg > 0 && task.payloadKg > activeRobot.payloadKg
+                        ? "font-semibold text-red-400"
+                        : "text-zinc-200"
+                    }`}
+                  >
+                    {task.payloadKg.toFixed(1)}
+                    {activeRobot.payloadKg > 0 ? ` / ${activeRobot.payloadKg} kg` : " kg"}
+                  </span>
                 </div>
                 <input
                   type="range"
@@ -707,6 +718,11 @@ export function LeftSidebar({
                 />
               </label>
             </div>
+            {activeRobot.payloadKg > 0 && task.payloadKg > activeRobot.payloadKg && (
+              <div className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-[10px] text-red-300">
+                Exceeds {activeRobot.name} rated max payload ({activeRobot.payloadKg} kg) — feasible workspace will be 0 L.
+              </div>
+            )}
           </div>
 
           {/* Speed Limits & Single-Branch Continuity */}
@@ -1312,12 +1328,28 @@ export function LeftSidebar({
                     : "Not solved yet for current configuration"}
                 </div>
               </div>
-              <div className="shrink-0 font-mono text-lg font-semibold text-emerald-400 tabular">
+              <div
+                className={`shrink-0 font-mono text-lg font-semibold tabular ${
+                  workspaceSolved && solvedVolume && solvedVolume.shapes[bubbleShape].volumeLiters <= 0
+                    ? "text-red-400"
+                    : "text-emerald-400"
+                }`}
+              >
                 {workspaceSolved && solvedVolume
                   ? `${solvedVolume.shapes[bubbleShape].volumeLiters} L`
                   : "—"}
               </div>
             </div>
+
+            {workspaceSolved &&
+              !isComputing &&
+              solvedVolume &&
+              solvedVolume.shapes[bubbleShape].volumeLiters <= 0 &&
+              bottleneck && (
+                <div className="rounded border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[10px] leading-snug text-red-300">
+                  {bottleneck}
+                </div>
+              )}
 
             {/* Live Solve Progress Bar OR Re-Solve Action */}
             {isComputing ? (
