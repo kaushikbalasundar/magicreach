@@ -161,5 +161,46 @@ TEST(RosAdaptersTest, TargetZoneGizmosReflectBoxSurfaceCylinderAndNoneShapes) {
   EXPECT_EQ(cyl_l, 144u);
 }
 
+TEST(RosAdaptersTest, InfeasibleZeroVolumeEmitsNoGreenEnvelopeAndObstaclesEmitCubes) {
+  auto col = std::make_shared<magicreach::CoalCollisionChecker>();
+  auto cat = std::make_shared<magicreach::RobotCatalog>(
+      magicreach::RobotCatalog::findDefaultUrdfDir(), col);
+  magicreach::WorkspaceService svc(cat, col);
+
+  magicreach::MountConfig mount;
+  magicreach::TaskConstraints task;
+  task.target_zone.shape = "none";
+  task.payload_kg = 15.0;  // Exceeds KUKA 7 kg rated payload -> 0 L infeasible
+  task.obstacles = {
+      magicreach::ObstacleBox{"obs1", "Wall", "wall", magicreach::Vec3(0.5, 0.0, 0.4), magicreach::Vec3(0.1, 1.0, 0.8)},
+      magicreach::ObstacleBox{"obs2", "Table", "table", magicreach::Vec3(0.0, 0.0, -0.05), magicreach::Vec3(1.2, 1.2, 0.1)},
+  };
+
+  magicreach::WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 500;
+  const auto res = svc.analyze("kuka-lbr-med-7", mount, task, opts);
+  const auto loaded = svc.getRobot("kuka-lbr-med-7");
+  const auto fk = loaded->model->computeForwardKinematics(loaded->model->homeAngles(), mount);
+  const auto ell = loaded->model->computeManipulability(fk);
+  const rclcpp::Time stamp(0, 0, RCL_ROS_TIME);
+
+  const auto markers = buildWorkspaceMarkersMsg(res, fk, ell, "world", stamp, true);
+  for (const auto& m : markers.markers) {
+    EXPECT_NE(m.ns, "iso_surface") << "Infeasible 0 L solve must not emit green iso_surface";
+    EXPECT_NE(m.ns, "inscribed_shape") << "Infeasible 0 L solve must not emit green inscribed_shape";
+  }
+
+  const auto gizmos = buildLiveGizmosMsg(task, fk, ell, "world", stamp);
+  int obs_cubes = 0;
+  for (const auto& m : gizmos.markers) {
+    if (m.ns == "obstacles" && m.type == visualization_msgs::msg::Marker::CUBE) obs_cubes++;
+  }
+  EXPECT_EQ(obs_cubes, 2);
+
+  const auto clear_msg = buildClearMarkersMsg("world", stamp);
+  ASSERT_EQ(clear_msg.markers.size(), 1u);
+  EXPECT_EQ(clear_msg.markers[0].action, visualization_msgs::msg::Marker::DELETEALL);
+}
+
 }  // namespace
 }  // namespace magicreach_ros

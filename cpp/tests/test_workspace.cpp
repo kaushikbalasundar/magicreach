@@ -320,6 +320,8 @@ TEST_F(WorkspaceTest, EnforcesRatedPayloadAndAccurateJointEffortLimitsAcrossAll1
     for (const auto& j : loaded->model->joints()) {
       EXPECT_GE(j.effort, 0.5) << meta.id << " joint " << j.name << " has placeholder effort=" << j.effort;
       EXPECT_LE(j.effort, 500.0) << meta.id << " joint " << j.name << " has unrealistic effort=" << j.effort;
+      EXPECT_GE(j.velocity, 0.5) << meta.id << " joint " << j.name << " has placeholder velocity=" << j.velocity;
+      EXPECT_LE(j.velocity, 20.0) << meta.id << " joint " << j.name << " has unrealistic velocity=" << j.velocity;
     }
     const auto q_home = loaded->model->homeAngles();
     const auto fk_home = loaded->model->computeForwardKinematics(q_home, mount);
@@ -361,6 +363,172 @@ TEST_F(WorkspaceTest, EnforcesRatedPayloadAndAccurateJointEffortLimitsAcrossAll1
   const auto r_light = service_->analyze("kuka-lbr-med-7", long_tool, t_light, opts);
   const auto r_heavy = service_->analyze("kuka-lbr-med-7", long_tool, t_heavy, opts);
   EXPECT_GT(r_heavy.metrics.max_torque_utilization_pct, r_light.metrics.max_torque_utilization_pct + 20.0);
+}
+
+// 9. Every single one of the 12 built-in robots must produce a valid nominal workspace & pass invariants
+TEST_F(WorkspaceTest, All12RobotsProduceValidNominalWorkspacesAndInvariants) {
+  const auto robots = service_->listRobots();
+  ASSERT_EQ(robots.size(), 12u);
+
+  MountConfig mount;
+  mount.tcp_offset = Vec3(0.0, 0.0, 0.04);
+  TaskConstraints task;
+  task.target_zone.shape = "none";
+  task.approach.mode = ApproachMode::Any;
+  task.payload_kg = 0.0;
+  task.min_reachability_pct = 80.0;
+
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 700;  // res=10 fast full-catalog sweep
+
+  for (const auto& meta : robots) {
+    const auto res = service_->analyze(meta.id, mount, task, opts);
+    const double iso = res.solved_volume.shapes[0].volume_liters;
+    const double reach = res.metrics.total_reachable_volume_liters;
+    const double min_expected = (meta.max_reach_m >= 0.70) ? 250.0 : 8.0;
+    EXPECT_GT(iso, min_expected) << meta.id << " nominal 80% Iso-Surf collapsed: " << iso << " L";
+    EXPECT_LE(iso, reach + 0.5) << meta.id << " Iso-Surf exceeded Reach Env";
+    for (const auto& b : res.solved_volume.shapes) {
+      if (b.shape != BubbleShape::Organic) {
+        EXPECT_LE(b.volume_liters, iso + 0.2)
+            << meta.id << " inscribed " << b.label << " exceeded Iso-Surf";
+      }
+    }
+    EXPECT_FALSE(res.solved_volume.volume_tours.empty()) << meta.id << " produced 0 replay tours";
+  }
+}
+
+// 10. Velocity polytope enforcement & sample-level bottleneck diagnosis (with Target Grid OFF)
+TEST_F(WorkspaceTest, VelocityPolytopeLimitsAndSampleLevelBottleneckDiagnosis) {
+  MountConfig mount;
+  mount.tcp_offset = Vec3(0.0, 0.0, 0.05);
+
+  TaskConstraints t_base;
+  t_base.target_zone.shape = "none";
+  t_base.approach.mode = ApproachMode::Any;
+  t_base.payload_kg = 1.4;
+  t_base.min_reachability_pct = 80.0;
+
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 900;
+
+  // UR5e max joint velocity is 180 deg/s -> 225 deg/s isotropic TCP angular speed MUST yield 0 L
+  // AND emit a clear sample-level velocity bottleneck even when Target Grid is OFF!
+  TaskConstraints t_over_vel = t_base;
+  t_over_vel.max_angular_speed_deg_s = 225.0;
+  const auto r_over = service_->analyze("ur5e", mount, t_over_vel, opts);
+  EXPECT_DOUBLE_EQ(r_over.solved_volume.shapes[0].volume_liters, 0.0);
+  EXPECT_DOUBLE_EQ(r_over.metrics.velocity_feasible_pct, 0.0);
+  EXPECT_EQ(r_over.metrics.verdict, "infeasible");
+  ASSERT_FALSE(r_over.metrics.bottlenecks.empty());
+  EXPECT_NE(r_over.metrics.bottlenecks[0].find("TCP speed limit"), std::string::npos)
+      << "Got: " << r_over.metrics.bottlenecks[0];
+  EXPECT_NE(r_over.metrics.bottlenecks[0].find("180"), std::string::npos)
+      << "Expected UR5e 180 deg/s max joint speed in bottleneck: " << r_over.metrics.bottlenecks[0];
+
+  // Feasible moderate speed (v=0.25 m/s, w=45 deg/s) must preserve substantial workspace & shrink smoothly
+  TaskConstraints t_mod = t_base;
+  t_mod.max_linear_speed_ms = 0.25;
+  t_mod.max_angular_speed_deg_s = 45.0;
+  const auto r_free = service_->analyze("ur5e", mount, t_base, opts);
+  const auto r_mod = service_->analyze("ur5e", mount, t_mod, opts);
+  EXPECT_GT(r_mod.solved_volume.shapes[0].volume_liters, 500.0);
+  EXPECT_LE(r_mod.solved_volume.shapes[0].volume_liters,
+            r_free.solved_volume.shapes[0].volume_liters + 50.0);
+}
+
+// 11. Coal scene obstacles strictly carve workspace & zero replay waypoints collide
+TEST_F(WorkspaceTest, SceneObstaclesStrictlyCarveWorkspaceAndBlockCollidingReplayPoses) {
+  MountConfig mount;
+  TaskConstraints t_free;
+  t_free.target_zone.shape = "none";
+  t_free.approach.mode = ApproachMode::Any;
+  t_free.payload_kg = 1.5;
+  t_free.min_reachability_pct = 80.0;
+
+  TaskConstraints t_obs = t_free;
+  t_obs.obstacles = {
+      ObstacleBox{"front-wall", "Front Wall", "wall", Vec3(0.42, 0.0, 0.50), Vec3(0.24, 1.40, 1.10)},
+      ObstacleBox{"table", "Worktable", "table", Vec3(0.0, 0.0, -0.06), Vec3(1.60, 1.60, 0.12)},
+  };
+
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 1000;
+  const auto r_free = service_->analyze("kuka-lbr-med-7", mount, t_free, opts);
+  const auto r_obs = service_->analyze("kuka-lbr-med-7", mount, t_obs, opts);
+
+  EXPECT_GT(r_obs.solved_volume.shapes[0].volume_liters, 400.0);
+  EXPECT_LT(r_obs.solved_volume.shapes[0].volume_liters,
+            r_free.solved_volume.shapes[0].volume_liters * 0.90)
+      << "Large front keep-out wall must measurably carve out feasible workspace";
+
+  const auto kuka = service_->getRobot("kuka-lbr-med-7");
+  for (const auto& tour : r_obs.solved_volume.volume_tours) {
+    for (const auto& q : tour.joint_angles) {
+      const auto fk = kuka->model->computeForwardKinematics(q, mount);
+      const auto col = collision_->checkAllCollisions(fk, t_obs.obstacles);
+      EXPECT_TRUE(col.collision_free)
+          << "Replay pose collided with obstacle: " << col.colliding_object;
+    }
+  }
+}
+
+// 12. Mount presets (Tabletop, Pedestal, Ceiling Inverted, Wall 90°, Tilted 35°) transform workspace & gravity
+TEST_F(WorkspaceTest, MountPresetsTransformWorkspaceAndRotatePinocchioGravity) {
+  TaskConstraints task;
+  task.target_zone.shape = "none";
+  task.approach.mode = ApproachMode::Any;
+  task.payload_kg = 1.5;
+  task.min_reachability_pct = 80.0;
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 900;
+
+  MountConfig m_table;
+  MountConfig m_ped{"pedestal", "Pedestal", Vec3(0.0, 0.0, 0.25), Vec3::Zero(), Vec3(0.0, 0.0, 0.08), Vec3::Zero()};
+  MountConfig m_ceil{"ceiling", "Ceiling", Vec3(0.0, 0.0, 0.95), Vec3(kPi, 0.0, 0.0), Vec3(0.0, 0.0, 0.08), Vec3::Zero()};
+  MountConfig m_wall{"wall", "Wall", Vec3(0.0, 0.0, 0.50), Vec3(0.0, 0.5 * kPi, 0.0), Vec3(0.0, 0.0, 0.08), Vec3::Zero()};
+
+  const auto r_table = service_->analyze("kuka-lbr-med-7", m_table, task, opts);
+  const auto r_ped = service_->analyze("kuka-lbr-med-7", m_ped, task, opts);
+  const auto r_ceil = service_->analyze("kuka-lbr-med-7", m_ceil, task, opts);
+  const auto r_wall = service_->analyze("kuka-lbr-med-7", m_wall, task, opts);
+
+  EXPECT_GT(r_ped.solved_volume.shapes[0].volume_liters, 1200.0);
+  EXPECT_GT(r_ceil.solved_volume.shapes[0].volume_liters, 1200.0);
+  EXPECT_GT(r_wall.solved_volume.shapes[0].volume_liters, 1200.0);
+
+  // Pedestal (+25cm Z) must shift workspace center Z upward by ~0.25m relative to Tabletop
+  EXPECT_NEAR(r_ped.solved_volume.shapes[0].center.z() - r_table.solved_volume.shapes[0].center.z(),
+              0.25, 0.08);
+  // Ceiling Inverted at Z=0.95m hangs downward -> workspace center Z must be below base Z=0.95m
+  EXPECT_LT(r_ceil.solved_volume.shapes[0].center.z(), 0.70);
+  // Wall Mount (+90 deg pitch around Y -> arm points along +X) -> workspace center X must be positive
+  EXPECT_GT(r_wall.solved_volume.shapes[0].center.x(), 0.20);
+}
+
+// 13. Continuous Tool-Z spin respects distal joint limits (UR5e ±360° wrist vs KUKA ±175° wrist)
+TEST_F(WorkspaceTest, ToolZSpinRespectsDistalJointLimitsAndScalesMonotonically) {
+  MountConfig mount;
+  TaskConstraints t;
+  t.target_zone.shape = "none";
+  t.approach.mode = ApproachMode::Any;
+  t.payload_kg = 1.0;
+  t.min_reachability_pct = 80.0;
+  WorkspaceAnalyzeOptions opts;
+  opts.sample_count = 900;
+
+  // UR5e wrist_3 spans [-360°, +360°] (720° total): ±90° and ±180° must both have huge feasible volumes
+  t.required_tool_z_spin_deg = 0.0;
+  const auto ur_0 = service_->analyze("ur5e", mount, t, opts);
+  t.required_tool_z_spin_deg = 90.0;
+  const auto ur_90 = service_->analyze("ur5e", mount, t, opts);
+  t.required_tool_z_spin_deg = 180.0;
+  const auto ur_180 = service_->analyze("ur5e", mount, t, opts);
+
+  EXPECT_GT(ur_90.solved_volume.shapes[0].volume_liters, 1200.0);
+  EXPECT_GT(ur_180.solved_volume.shapes[0].volume_liters, 800.0);
+  EXPECT_GE(ur_0.solved_volume.shapes[0].volume_liters + 150.0,
+            ur_180.solved_volume.shapes[0].volume_liters);
 }
 
 }  // namespace

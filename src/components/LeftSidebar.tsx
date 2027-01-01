@@ -725,11 +725,126 @@ export function LeftSidebar({
             )}
           </div>
 
-          {/* Speed Limits & Single-Branch Continuity */}
+          {/* TCP Speed Limits (Independent of 1-Branch) */}
           <div className="p-3 space-y-2.5">
+            {(() => {
+              const maxJointDegS = activeRobot.activeJoints.reduce(
+                (mx, j) => Math.max(mx, Math.round((j.limit?.velocity ?? 2) * RAD2DEG)),
+                0
+              );
+              const reqLin = task.maxCartesianSpeedMs ?? 0;
+              const reqAng = task.maxAngularSpeedDegS ?? 0;
+              const hasSpeed = reqLin > 0 || reqAng > 0;
+              const angOverLimit = maxJointDegS > 0 && reqAng > maxJointDegS;
+              return (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-[11px] font-semibold text-zinc-200">
+                        TCP Speed Limits
+                      </div>
+                      <div className="font-mono text-[9px] text-zinc-500">
+                        {maxJointDegS > 0 ? `Arm max joint ω: ${maxJointDegS}°/s` : "Isotropic velocity polytope"}
+                      </div>
+                    </div>
+                    {hasSpeed ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onTaskChange({
+                            ...task,
+                            maxCartesianSpeedMs: 0,
+                            maxAngularSpeedDegS: 0,
+                          })
+                        }
+                        className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300 transition hover:bg-amber-500/20"
+                      >
+                        Reset Off
+                      </button>
+                    ) : (
+                      <span className="rounded border border-[#272b34] bg-[#101216] px-2 py-0.5 text-[10px] text-zinc-500">
+                        Off
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <label
+                      className="space-y-1"
+                      title="Guaranteed minimum linear TCP speed v_TCP (m/s) achievable in every 3D direction within URDF joint velocity limits"
+                    >
+                      <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                        <span>Linear v</span>
+                        <span className={`tabular ${reqLin > 0 ? "text-amber-300 font-medium" : "text-zinc-200"}`}>
+                          {reqLin > 0 ? `${reqLin.toFixed(2)} m/s` : "Off"}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={2.0}
+                        step={0.05}
+                        value={reqLin}
+                        onChange={(e) =>
+                          onTaskChange({
+                            ...task,
+                            maxCartesianSpeedMs: Number(e.target.value),
+                          })
+                        }
+                        className="w-full"
+                      />
+                    </label>
+
+                    <label
+                      className="space-y-1"
+                      title="Guaranteed minimum rotational TCP speed ω_TCP (°/s) achievable in every orientation direction within URDF joint velocity limits"
+                    >
+                      <div className="flex justify-between font-mono text-[10px] text-zinc-400">
+                        <span>Angular ω</span>
+                        <span
+                          className={`tabular ${
+                            angOverLimit
+                              ? "font-semibold text-red-400"
+                              : reqAng > 0
+                              ? "text-amber-300 font-medium"
+                              : "text-zinc-200"
+                          }`}
+                        >
+                          {reqAng > 0 ? `${Math.round(reqAng)}°/s` : "Off"}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={360}
+                        step={15}
+                        value={reqAng}
+                        onChange={(e) =>
+                          onTaskChange({
+                            ...task,
+                            maxAngularSpeedDegS: Number(e.target.value),
+                          })
+                        }
+                        className="w-full"
+                      />
+                    </label>
+                  </div>
+
+                  {angOverLimit && (
+                    <div className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-[10px] text-red-300">
+                      Requested {Math.round(reqAng)}°/s exceeds {activeRobot.name} max joint speed ({maxJointDegS}°/s) — workspace will be 0 L.
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+
+          {/* Branch Continuity (Single-Branch BFS) */}
+          <div className="p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-zinc-200">
-                Speed &amp; Branch Continuity
+                Branch Continuity
               </span>
               <button
                 type="button"
@@ -749,64 +864,6 @@ export function LeftSidebar({
               >
                 {task.enforceSingleBranch ? "1-Branch: ON" : "1-Branch: OFF"}
               </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label
-                className="space-y-1"
-                title="Guaranteed minimum linear TCP speed v_TCP (m/s) achievable in every 3D direction within URDF joint velocity limits"
-              >
-                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span>Linear v</span>
-                  <span className="text-zinc-200 tabular">
-                    {(task.maxCartesianSpeedMs ?? 0) > 0
-                      ? `${(task.maxCartesianSpeedMs ?? 0).toFixed(2)} m/s`
-                      : "Off"}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={2.0}
-                  step={0.05}
-                  value={task.maxCartesianSpeedMs ?? 0}
-                  onChange={(e) =>
-                    onTaskChange({
-                      ...task,
-                      maxCartesianSpeedMs: Number(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </label>
-
-              <label
-                className="space-y-1"
-                title="Guaranteed minimum rotational TCP speed ω_TCP (°/s) achievable in every orientation direction within URDF joint velocity limits"
-              >
-                <div className="flex justify-between font-mono text-[10px] text-zinc-400">
-                  <span>Angular ω</span>
-                  <span className="text-zinc-200 tabular">
-                    {(task.maxAngularSpeedDegS ?? 0) > 0
-                      ? `${Math.round(task.maxAngularSpeedDegS ?? 0)}°/s`
-                      : "Off"}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={360}
-                  step={15}
-                  value={task.maxAngularSpeedDegS ?? 0}
-                  onChange={(e) =>
-                    onTaskChange({
-                      ...task,
-                      maxAngularSpeedDegS: Number(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </label>
             </div>
 
             <div className="text-[10px] leading-snug text-zinc-500">

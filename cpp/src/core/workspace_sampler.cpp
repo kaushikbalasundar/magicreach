@@ -953,18 +953,73 @@ WorkspaceAnalysisResult analyzeWorkspace(
         << " rated max payload (" << meta.payload_kg << " kg) — zero feasible workspace.";
     m.bottlenecks.push_back(oss.str());
   }
-  if (fail_reach > 0) m.bottlenecks.push_back(std::to_string((100 * fail_reach) / total_grid) + "% of target zone is outside kinematic reach.");
-  if (fail_app > 0) m.bottlenecks.push_back(std::to_string((100 * fail_app) / total_grid) + "% of target points violate the approach cone.");
-  if (fail_col > 0) m.bottlenecks.push_back(std::to_string((100 * fail_col) / total_grid) + "% of target points fail Coal self/obstacle collision checks.");
-  if (fail_torque > 0 && !payload_over_rated) m.bottlenecks.push_back(std::to_string((100 * fail_torque) / total_grid) + "% of target points exceed Pinocchio static gravity torque limits.");
-  if (fail_vel > 0 || (enforce_single_branch && (blocked_vel > 0 || blocked_flip > 0))) {
-    m.bottlenecks.push_back("Velocity/continuity constraints active (" +
-                            std::to_string(blocked_flip) + " branch flips & " +
-                            std::to_string(blocked_vel) + " velocity spikes blocked).");
+  if (!target_grid.empty()) {
+    if (fail_reach > 0) m.bottlenecks.push_back(std::to_string((100 * fail_reach) / total_grid) + "% of target zone is outside kinematic reach.");
+    if (fail_app > 0) m.bottlenecks.push_back(std::to_string((100 * fail_app) / total_grid) + "% of target points violate the approach cone.");
+    if (fail_col > 0) m.bottlenecks.push_back(std::to_string((100 * fail_col) / total_grid) + "% of target points fail Coal self/obstacle collision checks.");
+    if (fail_torque > 0 && !payload_over_rated) m.bottlenecks.push_back(std::to_string((100 * fail_torque) / total_grid) + "% of target points exceed Pinocchio static gravity torque limits.");
+    if (fail_vel > 0 || (enforce_single_branch && (blocked_vel > 0 || blocked_flip > 0))) {
+      m.bottlenecks.push_back("Velocity/continuity constraints active (" +
+                              std::to_string(blocked_flip) + " branch flips & " +
+                              std::to_string(blocked_vel) + " velocity spikes blocked).");
+    }
+    if (fail_spin > 0 && required_spin > 0.0) m.bottlenecks.push_back(std::to_string((100 * fail_spin) / total_grid) + "% of target points cannot complete continuous Tool-Z spin.");
+    if (fail_dex > 0) m.bottlenecks.push_back(std::to_string((100 * fail_dex) / total_grid) + "% of target points lie near kinematic singularities.");
+  } else if (ns > 0 && !payload_over_rated) {
+    // Sample-level bottleneck diagnostics when Target Grid is OFF
+    double max_joint_vel_deg = 0.0;
+    for (const auto& j : joints) {
+      max_joint_vel_deg = std::max(max_joint_vel_deg, j.velocity * kRad2Deg);
+    }
+    if ((req_lin_speed > 0.0 || req_ang_speed > 0.0) && m.velocity_feasible_pct < 95.0) {
+      std::ostringstream oss;
+      oss << std::fixed;
+      oss.precision(0);
+      oss << "TCP speed limit (";
+      if (req_lin_speed > 0.0) {
+        oss.precision(2);
+        oss << req_lin_speed << " m/s";
+        if (req_ang_speed > 0.0) oss << ", ";
+      }
+      if (req_ang_speed > 0.0) {
+        oss.precision(0);
+        oss << req_ang_speed << "°/s";
+      }
+      oss.precision(0);
+      oss << ") blocked " << std::round(100.0 - m.velocity_feasible_pct) << "% of workspace — "
+          << meta.name << " max joint speed is " << std::round(max_joint_vel_deg)
+          << "°/s (mean isotropic v=" ;
+      oss.precision(2);
+      oss << m.mean_max_linear_speed_ms << " m/s, ω=";
+      oss.precision(0);
+      oss << std::round(m.mean_max_angular_speed_deg_s) << "°/s).";
+      m.bottlenecks.push_back(oss.str());
+    }
+    if (m.torque_feasible_pct < 95.0) {
+      m.bottlenecks.push_back(
+          std::to_string(static_cast<int>(std::round(100.0 - m.torque_feasible_pct))) +
+          "% of workspace exceeded Pinocchio static gravity torque limits.");
+    }
+    if (required_spin > 0.0 && m.roll_pass_pct < 95.0) {
+      m.bottlenecks.push_back(
+          std::to_string(static_cast<int>(std::round(100.0 - m.roll_pass_pct))) +
+          "% of workspace could not complete continuous ±" +
+          std::to_string(static_cast<int>(std::round(required_spin))) + "° Tool-Z spin.");
+    }
+    if (m.collision_free_pct < 95.0) {
+      m.bottlenecks.push_back(
+          std::to_string(static_cast<int>(std::round(100.0 - m.collision_free_pct))) +
+          "% of workspace failed Coal self/obstacle collision checks.");
+    }
+    if (m.approach_pass_pct < 95.0) {
+      m.bottlenecks.push_back(
+          std::to_string(static_cast<int>(std::round(100.0 - m.approach_pass_pct))) +
+          "% of workspace violated the requested approach cone.");
+    }
   }
-  if (fail_spin > 0 && required_spin > 0.0) m.bottlenecks.push_back(std::to_string((100 * fail_spin) / total_grid) + "% of target points cannot complete continuous Tool-Z spin.");
-  if (fail_dex > 0) m.bottlenecks.push_back(std::to_string((100 * fail_dex) / total_grid) + "% of target points lie near kinematic singularities.");
-  if (m.bottlenecks.empty()) m.bottlenecks.push_back("All target points satisfy reach, approach, collision, gravity torque, velocity, and dexterity constraints.");
+  if (m.bottlenecks.empty()) {
+    m.bottlenecks.push_back("Workspace satisfies reach, approach, collision, gravity torque, velocity, and dexterity constraints.");
+  }
 
   WorkspaceAnalysisResult res;
   res.robot_id = meta.id;
