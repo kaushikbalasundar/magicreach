@@ -1,6 +1,7 @@
 #include "magicreach_ros/visualization_builders.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace magicreach_ros {
@@ -155,13 +156,13 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
     return m;
   };
 
-  // 1. Solved Feasible Workspace Envelope (Freeform Surface Nets TRIANGLE_LIST or Inscribed Shape)
+  // 1. Solved Feasible Workspace Envelope (Freeform Surface Nets TRIANGLE_LIST or Consistent Inscribed Shape)
   const auto& sv = analysis.solved_volume;
-  if (include_workspace_envelope && sv.active_shape == magicreach::BubbleShape::Organic &&
-      !sv.iso_surface.triangles.empty()) {
-    auto m = baseMarker("iso_surface", 1, visualization_msgs::msg::Marker::TRIANGLE_LIST);
+  auto emitIsoMesh = [&](const std::string& ns, int32_t id, float alpha) {
+    if (sv.iso_surface.triangles.empty()) return;
+    auto m = baseMarker(ns, id, visualization_msgs::msg::Marker::TRIANGLE_LIST);
     m.scale.x = m.scale.y = m.scale.z = 1.0;
-    m.color = rgba(0.06f, 0.72f, 0.51f, 0.30f);
+    m.color = rgba(0.06f, 0.72f, 0.51f, alpha);
     m.points.reserve(sv.iso_surface.triangles.size() * 3);
     for (const auto& tri : sv.iso_surface.triangles) {
       const auto& v0 = sv.iso_surface.vertices[tri[0]];
@@ -174,40 +175,151 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
       m.points.push_back(toPt(v2));
     }
     if (!m.points.empty()) arr.markers.push_back(std::move(m));
+  };
+
+  if (include_workspace_envelope && sv.active_shape == magicreach::BubbleShape::Organic) {
+    emitIsoMesh("iso_surface", 1, 0.30f);
   } else if (include_workspace_envelope && sv.active.volume_liters > 0.0) {
+    // Subtle translucent ghost of the parent Iso-Surface so you see the largest inscribed shape
+    // sitting snugly inside the feasible workspace!
+    emitIsoMesh("iso_surface", 1, 0.07f);
+
+    // Render the selected inscribed shape with the EXACT SAME double-sided emerald bubble
+    // TRIANGLE_LIST shader as Iso-Surface (plus crisp wireframe edges & dimension label + Slice support!)
     const auto& b = sv.active;
-    if (b.shape == magicreach::BubbleShape::Sphere) {
-      auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::SPHERE);
-      m.pose.position = toPt(b.center);
-      m.scale.x = m.scale.y = m.scale.z = 2.0 * b.radius;
-      m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
-      arr.markers.push_back(std::move(m));
-    } else if (b.shape == magicreach::BubbleShape::Ellipsoid) {
-      auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::SPHERE);
-      m.pose.position = toPt(b.center);
-      magicreach::Mat3 R;
-      R.col(0) = b.axes[0]; R.col(1) = b.axes[1]; R.col(2) = b.axes[2];
-      if (R.determinant() < 0.0) R.col(2) = -R.col(2);
-      const Eigen::Quaterniond q(R);
-      m.pose.orientation.x = q.x(); m.pose.orientation.y = q.y();
-      m.pose.orientation.z = q.z(); m.pose.orientation.w = q.w();
-      m.scale.x = 2.0 * b.radii.x(); m.scale.y = 2.0 * b.radii.y(); m.scale.z = 2.0 * b.radii.z();
-      m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
-      arr.markers.push_back(std::move(m));
+    auto surf = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::TRIANGLE_LIST);
+    surf.scale.x = surf.scale.y = surf.scale.z = 1.0;
+    surf.color = rgba(0.06f, 0.78f, 0.55f, 0.36f);
+
+    auto wire = baseMarker("inscribed_shape", 3, visualization_msgs::msg::Marker::LINE_LIST);
+    wire.scale.x = 0.004;
+    wire.color = rgba(0.25f, 0.96f, 0.72f, 0.88f);
+
+    auto addTri = [&](const magicreach::Vec3& a, const magicreach::Vec3& p_b, const magicreach::Vec3& c) {
+      const magicreach::Vec3 tc = (a + p_b + c) / 3.0;
+      if (!passesSliceHalfspace(tc, slice)) return;
+      surf.points.push_back(toPt(a));
+      surf.points.push_back(toPt(p_b));
+      surf.points.push_back(toPt(c));
+    };
+    auto addEdge = [&](const magicreach::Vec3& a, const magicreach::Vec3& p_b) {
+      const magicreach::Vec3 mc = 0.5 * (a + p_b);
+      if (!passesSliceHalfspace(mc, slice)) return;
+      wire.points.push_back(toPt(a));
+      wire.points.push_back(toPt(p_b));
+    };
+
+    double label_z_top = b.center.z() + 0.15;
+    if (b.shape == magicreach::BubbleShape::Sphere || b.shape == magicreach::BubbleShape::Ellipsoid) {
+      const magicreach::Vec3 rad =
+          (b.shape == magicreach::BubbleShape::Sphere)
+              ? magicreach::Vec3::Constant(b.radius)
+              : b.radii;
+      magicreach::Mat3 R = magicreach::Mat3::Identity();
+      if (b.shape == magicreach::BubbleShape::Ellipsoid) {
+        R.col(0) = b.axes[0]; R.col(1) = b.axes[1]; R.col(2) = b.axes[2];
+        if (R.determinant() < 0.0) R.col(2) = -R.col(2);
+      }
+      auto evalPt = [&](double phi, double theta) -> magicreach::Vec3 {
+        const magicreach::Vec3 loc(
+            rad.x() * std::sin(theta) * std::cos(phi),
+            rad.y() * std::sin(theta) * std::sin(phi),
+            rad.z() * std::cos(theta));
+        return b.center + R * loc;
+      };
+      constexpr int kStacks = 14;
+      constexpr int kSlices = 24;
+      for (int i = 0; i < kStacks; ++i) {
+        const double t0 = magicreach::kPi * i / kStacks;
+        const double t1 = magicreach::kPi * (i + 1) / kStacks;
+        for (int j = 0; j < kSlices; ++j) {
+          const double p0 = 2.0 * magicreach::kPi * j / kSlices;
+          const double p1 = 2.0 * magicreach::kPi * (j + 1) / kSlices;
+          const auto v00 = evalPt(p0, t0);
+          const auto v10 = evalPt(p1, t0);
+          const auto v01 = evalPt(p0, t1);
+          const auto v11 = evalPt(p1, t1);
+          if (i > 0) addTri(v00, v01, v10);
+          if (i < kStacks - 1) addTri(v10, v01, v11);
+        }
+      }
+      // 3 orthogonal principal wireframe rings (XY, XZ, YZ)
+      constexpr int kRing = 36;
+      for (int j = 0; j < kRing; ++j) {
+        const double a0 = 2.0 * magicreach::kPi * j / kRing;
+        const double a1 = 2.0 * magicreach::kPi * (j + 1) / kRing;
+        addEdge(b.center + R * magicreach::Vec3(rad.x() * std::cos(a0), rad.y() * std::sin(a0), 0.0),
+                b.center + R * magicreach::Vec3(rad.x() * std::cos(a1), rad.y() * std::sin(a1), 0.0));
+        addEdge(b.center + R * magicreach::Vec3(rad.x() * std::cos(a0), 0.0, rad.z() * std::sin(a0)),
+                b.center + R * magicreach::Vec3(rad.x() * std::cos(a1), 0.0, rad.z() * std::sin(a1)));
+        addEdge(b.center + R * magicreach::Vec3(0.0, rad.y() * std::cos(a0), rad.z() * std::sin(a0)),
+                b.center + R * magicreach::Vec3(0.0, rad.y() * std::cos(a1), rad.z() * std::sin(a1)));
+      }
+      label_z_top = b.center.z() + std::max({rad.x(), rad.y(), rad.z()}) + 0.07;
     } else if (b.shape == magicreach::BubbleShape::Cylinder) {
-      auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::CYLINDER);
-      m.pose.position = toPt(b.center);
-      m.scale.x = m.scale.y = 2.0 * b.radius;
-      m.scale.z = b.height;
-      m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
-      arr.markers.push_back(std::move(m));
+      constexpr int kSeg = 28;
+      const double r = b.radius;
+      const double hz = 0.5 * b.height;
+      const magicreach::Vec3 c_top = b.center + magicreach::Vec3(0.0, 0.0, hz);
+      const magicreach::Vec3 c_bot = b.center - magicreach::Vec3(0.0, 0.0, hz);
+      for (int i = 0; i < kSeg; ++i) {
+        const double a0 = 2.0 * magicreach::kPi * i / kSeg;
+        const double a1 = 2.0 * magicreach::kPi * (i + 1) / kSeg;
+        const magicreach::Vec3 t0 = c_top + magicreach::Vec3(r * std::cos(a0), r * std::sin(a0), 0.0);
+        const magicreach::Vec3 t1 = c_top + magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), 0.0);
+        const magicreach::Vec3 b0 = c_bot + magicreach::Vec3(r * std::cos(a0), r * std::sin(a0), 0.0);
+        const magicreach::Vec3 b1 = c_bot + magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), 0.0);
+        addTri(b0, b1, t1);
+        addTri(b0, t1, t0);
+        addTri(c_top, t0, t1);
+        addTri(c_bot, b1, b0);
+        addEdge(t0, t1);
+        addEdge(b0, b1);
+        if (i % 7 == 0) addEdge(b0, t0);
+      }
+      label_z_top = c_top.z() + 0.07;
     } else if (b.shape == magicreach::BubbleShape::Cuboid) {
-      auto m = baseMarker("inscribed_shape", 2, visualization_msgs::msg::Marker::CUBE);
-      m.pose.position = toPt(b.center);
-      m.scale.x = b.size.x(); m.scale.y = b.size.y(); m.scale.z = b.size.z();
-      m.color = rgba(0.06f, 0.72f, 0.51f, 0.28f);
-      arr.markers.push_back(std::move(m));
+      const magicreach::Vec3 hs = 0.5 * b.size;
+      const magicreach::Vec3 c[8] = {
+          b.center + magicreach::Vec3(-hs.x(), -hs.y(), -hs.z()),
+          b.center + magicreach::Vec3(+hs.x(), -hs.y(), -hs.z()),
+          b.center + magicreach::Vec3(+hs.x(), +hs.y(), -hs.z()),
+          b.center + magicreach::Vec3(-hs.x(), +hs.y(), -hs.z()),
+          b.center + magicreach::Vec3(-hs.x(), -hs.y(), +hs.z()),
+          b.center + magicreach::Vec3(+hs.x(), -hs.y(), +hs.z()),
+          b.center + magicreach::Vec3(+hs.x(), +hs.y(), +hs.z()),
+          b.center + magicreach::Vec3(-hs.x(), +hs.y(), +hs.z()),
+      };
+      constexpr int kFaces[6][4] = {
+          {0, 3, 2, 1}, {4, 5, 6, 7},
+          {0, 1, 5, 4}, {2, 3, 7, 6},
+          {0, 4, 7, 3}, {1, 2, 6, 5},
+      };
+      for (const auto& f : kFaces) {
+        addTri(c[f[0]], c[f[1]], c[f[2]]);
+        addTri(c[f[0]], c[f[2]], c[f[3]]);
+      }
+      constexpr int kBoxEdges[12][2] = {
+          {0, 1}, {1, 2}, {2, 3}, {3, 0},
+          {4, 5}, {5, 6}, {6, 7}, {7, 4},
+          {0, 4}, {1, 5}, {2, 6}, {3, 7},
+      };
+      for (const auto& e : kBoxEdges) addEdge(c[e[0]], c[e[1]]);
+      label_z_top = b.center.z() + hs.z() + 0.07;
     }
+
+    if (!surf.points.empty()) arr.markers.push_back(std::move(surf));
+    if (!wire.points.empty()) arr.markers.push_back(std::move(wire));
+
+    auto lbl = baseMarker("inscribed_shape", 4, visualization_msgs::msg::Marker::TEXT_VIEW_FACING);
+    lbl.pose.position = toPt(magicreach::Vec3(b.center.x(), b.center.y(), label_z_top));
+    lbl.scale.z = 0.042;
+    lbl.color = rgba(0.45f, 0.98f, 0.78f, 0.98f);
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "%s · %.1f L (%s)",
+                  b.label.c_str(), b.volume_liters, b.dimensions_label.c_str());
+    lbl.text = buf;
+    arr.markers.push_back(std::move(lbl));
   }
 
   // 1b. Kinematic Singularity Zones (crimson spheres where 6-DOF SVD isotropy drops below threshold)

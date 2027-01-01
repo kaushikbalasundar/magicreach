@@ -65,6 +65,23 @@ TEST_F(WorkspaceTest, SolvesMonotonic0To100VolumeAndFreeformSurfaceNetsIsoSurfac
         << "Inscribed shape " << res.solved_volume.shapes[i].label
         << " exceeded freeform Iso-Surface volume!";
   }
+
+  // Strict replay containment invariant: when active_shape == Cuboid (or Sphere), EVERY replayed
+  // waypoint must lie strictly inside that target volume shape!
+  const auto loaded = service_->getRobot("kuka-lbr-med-7");
+  const auto sv_cub = solveUsefulWorkspaceVolume(
+      res.samples, loaded->metadata, mount, 80.0, BubbleShape::Cuboid);
+  if (sv_cub.active.volume_liters > 0.0 && !sv_cub.volume_tours.empty()) {
+    const auto& c = sv_cub.active;
+    for (const auto& tour : sv_cub.volume_tours) {
+      for (const auto& p : tour.positions) {
+        const Vec3 d = (p - c.center).cwiseAbs();
+        EXPECT_LE(d.x(), 0.5 * c.size.x() + 1e-5);
+        EXPECT_LE(d.y(), 0.5 * c.size.y() + 1e-5);
+        EXPECT_LE(d.z(), 0.5 * c.size.z() + 1e-5);
+      }
+    }
+  }
 }
 
 TEST_F(WorkspaceTest, SingleBranchBfsCoversAllCardinalHorizontalDirectionsAndShrinksAtHighSpeed) {

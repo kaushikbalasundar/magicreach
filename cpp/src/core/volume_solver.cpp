@@ -162,6 +162,38 @@ VoxelGridField buildVoxelDensityField(
       }
     }
   }
+
+  // Morphological 1-voxel pinhole closing: if an interior voxel missed the threshold solely due to
+  // sparse Monte Carlo sampling (NOT inside the carved robot base column) and >= 5 of its 6
+  // face-neighbors are feasible, fill that 1-voxel pinhole so inscribed shapes aren't snagged!
+  if (g.inside_voxels > 0) {
+    const int n6[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    std::vector<size_t> to_fill;
+    for (int ix = 1; ix < g.nx - 1; ++ix) {
+      for (int iy = 1; iy < g.ny - 1; ++iy) {
+        for (int iz = 1; iz < g.nz - 1; ++iz) {
+          const size_t k = g.idx(ix, iy, iz);
+          if (g.field[k] >= 0.0f) continue;
+          if (carve_base) {
+            const Vec3 p_base = T_base_world * g.centerOf(ix, iy, iz);
+            const double r_xy = std::hypot(p_base.x(), p_base.y());
+            if (r_xy < base_keepout_r && p_base.z() >= -0.15 && p_base.z() <= base_keepout_h) {
+              continue;
+            }
+          }
+          int nb_in = 0;
+          for (const auto& d : n6) {
+            if (g.field[g.idx(ix + d[0], iy + d[1], iz + d[2])] >= 0.0f) nb_in++;
+          }
+          if (nb_in >= 5) to_fill.push_back(k);
+        }
+      }
+    }
+    for (size_t k : to_fill) {
+      g.field[k] = 0.05f;
+      g.inside_voxels++;
+    }
+  }
   return g;
 }
 
@@ -815,8 +847,52 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
     out.volume_curve.emplace_back(t, vol_l);
   }
 
+  // Filter replay candidates STRICTLY to feasible samples inside the active target volume shape
+  // so every replayed waypoint lies inside the visualized green Iso-Surface / Sphere / Ellipsoid / Cylinder / Cuboid!
+  auto isInsideActiveShape = [&](const Vec3& p) -> bool {
+    if (active_shape == BubbleShape::Organic) {
+      if (g.inside_voxels == 0) return false;
+      const int ix = static_cast<int>(std::round((p.x() - g.origin.x()) / g.h));
+      const int iy = static_cast<int>(std::round((p.y() - g.origin.y()) / g.h));
+      const int iz = static_cast<int>(std::round((p.z() - g.origin.z()) / g.h));
+      return g.isInside(ix, iy, iz);
+    }
+    const auto& b = out.active;
+    if (b.volume_liters <= 0.0) return false;
+    const Vec3 d = p - b.center;
+    if (b.shape == BubbleShape::Sphere) {
+      return b.radius > 1e-5 && d.squaredNorm() <= b.radius * b.radius;
+    }
+    if (b.shape == BubbleShape::Ellipsoid) {
+      if (b.radii.x() <= 1e-5 || b.radii.y() <= 1e-5 || b.radii.z() <= 1e-5) return false;
+      const double u = d.dot(b.axes[0]) / b.radii.x();
+      const double v = d.dot(b.axes[1]) / b.radii.y();
+      const double w = d.dot(b.axes[2]) / b.radii.z();
+      return (u * u + v * v + w * w) <= 1.0 + 1e-6;
+    }
+    if (b.shape == BubbleShape::Cylinder) {
+      return b.radius > 1e-5 && b.height > 1e-5 &&
+             (d.x() * d.x() + d.y() * d.y() <= b.radius * b.radius) &&
+             (std::abs(d.z()) <= 0.5 * b.height);
+    }
+    if (b.shape == BubbleShape::Cuboid) {
+      return std::abs(d.x()) <= 0.5 * b.size.x() &&
+             std::abs(d.y()) <= 0.5 * b.size.y() &&
+             std::abs(d.z()) <= 0.5 * b.size.z();
+    }
+    return false;
+  };
+
+  std::vector<const WorkspaceSample*> in_volume_pts;
+  in_volume_pts.reserve(useful_pts.size());
+  for (const auto* s : useful_pts) {
+    if (isInsideActiveShape(s->position)) {
+      in_volume_pts.push_back(s);
+    }
+  }
+
   out.volume_tours = extractContinuousVolumeTours(
-      useful_pts, robot.max_reach_m, std::max(0.1, organic.volume_liters), false);
+      in_volume_pts, robot.max_reach_m, std::max(0.1, out.active.volume_liters), false);
 
   return out;
 }
