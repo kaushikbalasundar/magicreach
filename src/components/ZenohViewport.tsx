@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { QoS } from "zenoh-ros-web/ros";
 import {
   createViewer,
@@ -9,6 +9,22 @@ import {
 } from "zenoh-ros-web/viz";
 
 import type { Vec3 } from "@/lib/kinematics";
+
+export type CameraPreset = "iso" | "top" | "front" | "side";
+
+export interface SnapshotHudMeta {
+  robotName: string;
+  robotSpec: string;
+  feasibleLabel: string;
+  maxReachLabel: string;
+  constraintsLabel: string;
+  filename: string;
+}
+
+export interface ZenohViewportHandle {
+  setCameraPreset: (preset: CameraPreset) => void;
+  captureSnapshot: (meta: SnapshotHudMeta) => Promise<boolean>;
+}
 
 export type VizMode =
   | "bubbles"
@@ -56,7 +72,7 @@ interface ZenohViewportProps {
  * /magicreach/live_gizmos (approach cone, spin spiral, ellipsoid, obstacles, oriented target zone),
  * /magicreach/workspace_cloud (GPU color-by switching), and /magicreach/obstacles InteractiveMarkers.
  */
-export function ZenohViewport({
+export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>(function ZenohViewport({
   wsUrl,
   vizMode,
   showReachEnvelope,
@@ -68,7 +84,7 @@ export function ZenohViewport({
   pinGroundZ = 0.25,
   onPointClicked,
   onViewerReady,
-}: ZenohViewportProps) {
+}, ref) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<CreatedViewer | null>(null);
   const handlesRef = useRef<{
@@ -85,6 +101,84 @@ export function ZenohViewport({
   }>({});
   const onPointClickedRef = useRef(onPointClicked);
   onPointClickedRef.current = onPointClicked;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setCameraPreset(preset: CameraPreset) {
+        const viewer = viewerRef.current;
+        if (!viewer) return;
+        const presets: Record<
+          CameraPreset,
+          { distance: number; yaw: number; pitch: number; target: { x: number; y: number; z: number } }
+        > = {
+          iso: { distance: 1.75, yaw: 0.78, pitch: 0.52, target: { x: 0.12, y: 0, z: 0.35 } },
+          top: { distance: 2.15, yaw: 0.0, pitch: 1.54, target: { x: 0.05, y: 0, z: 0.30 } },
+          front: { distance: 1.95, yaw: 0.0, pitch: 0.06, target: { x: 0.0, y: 0, z: 0.40 } },
+          side: { distance: 1.95, yaw: Math.PI / 2, pitch: 0.06, target: { x: 0.12, y: 0, z: 0.40 } },
+        };
+        const v = presets[preset];
+        viewer.setView({ mode: "orbit", ...v });
+        viewer.requestRender();
+      },
+      async captureSnapshot(meta: SnapshotHudMeta) {
+        const viewer = viewerRef.current;
+        const canvas = canvasRef.current;
+        if (!viewer || !canvas) return false;
+        try {
+          await viewer.renderNow();
+          const w = canvas.width || canvas.clientWidth || 1280;
+          const h = canvas.height || canvas.clientHeight || 720;
+          const out = document.createElement("canvas");
+          out.width = w;
+          out.height = h;
+          const ctx = out.getContext("2d");
+          if (!ctx) return false;
+          ctx.fillStyle = "#0e1014";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(canvas, 0, 0, w, h);
+
+          // Composite crisp CAD spec watermark card at bottom-left
+          const pad = Math.max(16, Math.round(w * 0.015));
+          const cardW = Math.min(w - pad * 2, Math.max(460, Math.round(w * 0.46)));
+          const cardH = 74;
+          const cardX = pad;
+          const cardY = h - cardH - pad;
+
+          ctx.fillStyle = "rgba(19, 21, 26, 0.88)";
+          ctx.strokeStyle = "rgba(63, 71, 86, 0.85)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(cardX, cardY, cardW, cardH, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = "#f4f4f5";
+          ctx.font = "600 15px ui-sans-serif, system-ui, -apple-system, sans-serif";
+          ctx.fillText(`MagicReach · ${meta.robotName}`, cardX + 14, cardY + 24);
+
+          ctx.fillStyle = "#a1a1aa";
+          ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillText(meta.robotSpec, cardX + 14, cardY + 43);
+
+          ctx.fillStyle = "#34d399";
+          ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const line3 = `${meta.feasibleLabel}  ·  ${meta.maxReachLabel}  ·  ${meta.constraintsLabel}`;
+          ctx.fillText(line3, cardX + 14, cardY + 61, cardW - 28);
+
+          const dataUrl = out.toDataURL("image/png");
+          const a = document.createElement("a");
+          a.href = dataUrl;
+          a.download = meta.filename;
+          a.click();
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    }),
+    []
+  );
 
   // Initialize upstream zenoh-ros-web viewer once per wsUrl
   useEffect(() => {
@@ -339,4 +433,4 @@ export function ZenohViewport({
       <canvas ref={canvasRef} className="block h-full w-full outline-none" />
     </div>
   );
-}
+});

@@ -31,14 +31,22 @@ import {
   uiMountToRos,
   uiTaskToRos,
 } from "@/lib/ros/state-mapper";
+import {
+  buildMarkdownSpec,
+  decodeWorkspaceUrl,
+  encodeWorkspaceUrl,
+  type DecodedWorkspaceParams,
+} from "@/lib/share/url-state";
 import { HeaderBar } from "./HeaderBar";
 import { LeftSidebar, type SidebarStep } from "./LeftSidebar";
 import {
   ZenohViewport,
+  type CameraPreset,
   type InteractionMode,
   type PinnedWaypoint,
   type SliceAxis,
   type VizMode,
+  type ZenohViewportHandle,
   type ZenohVizMode,
 } from "./ZenohViewport";
 import { ViewportOverlay } from "./ViewportOverlay";
@@ -121,7 +129,11 @@ export function StudioApp() {
   const [selectedObstacleId, setSelectedObstacleId] = useState<string | null>(null);
 
   const [reportOpen, setReportOpen] = useState<boolean>(false);
+  const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const viewportRef = useRef<ZenohViewportHandle | null>(null);
+  const pendingUrlStateRef = useRef<DecodedWorkspaceParams | null>(null);
+  const urlParsedOnceRef = useRef<boolean>(false);
 
   // Track whether we should send user changes to the C++20 ROS 2 node
   const readyForCommandsRef = useRef<boolean>(false);
@@ -131,6 +143,14 @@ export function StudioApp() {
   sliceAxisRef.current = sliceAxis;
   const slicePositionRef = useRef<number>(slicePosition);
   slicePositionRef.current = slicePosition;
+  const mountRef = useRef<MountConfig>(mount);
+  mountRef.current = mount;
+  const taskRef = useRef<TaskConstraintSpec>(task);
+  taskRef.current = task;
+  const minReachRef = useRef<number>(minReachabilityPct);
+  minReachRef.current = minReachabilityPct;
+  const bubbleShapeRef = useRef<BubbleShape>(bubbleShape);
+  bubbleShapeRef.current = bubbleShape;
 
   const flashSolvedBanner = useCallback((elapsedMs: number) => {
     setLastSolveMs(elapsedMs);
@@ -139,12 +159,39 @@ export function StudioApp() {
     solvedBannerTimerRef.current = setTimeout(() => setShowSolvedBanner(false), 4500);
   }, []);
 
-  // Parse optional ?router=ws://... query param
+  // Parse optional ?router=ws://... and shareable workspace permalink params once on mount
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || urlParsedOnceRef.current) return;
+    urlParsedOnceRef.current = true;
     const params = new URLSearchParams(window.location.search);
     const routerParam = params.get("router");
     if (routerParam) setWsUrl(routerParam);
+    const decoded = decodeWorkspaceUrl(window.location.search);
+    if (decoded) {
+      pendingUrlStateRef.current = decoded;
+      if (decoded.robotId) setActiveRobotId(decoded.robotId);
+      if (decoded.mountPatch) {
+        setMount((prev) => ({ ...prev, ...decoded.mountPatch }));
+      }
+      if (decoded.taskPatch) {
+        setTask((prev) => ({
+          ...prev,
+          ...decoded.taskPatch,
+          approach: decoded.taskPatch?.approach ?? prev.approach,
+          targetZone: decoded.taskPatch?.targetZone ?? prev.targetZone,
+        }));
+      }
+      if (typeof decoded.minReachabilityPct === "number") {
+        setMinReachabilityPct(decoded.minReachabilityPct);
+      }
+      if (decoded.bubbleShape) {
+        setBubbleShape(decoded.bubbleShape);
+      }
+      if (decoded.autoSolve) {
+        setActiveStep("workspace");
+        activeStepRef.current = "workspace";
+      }
+    }
   }, []);
 
   // Connect to live C++20 ROS 2 Lyrical node over rmw_zenohd WebSocket (native CDR)
@@ -172,7 +219,9 @@ export function StudioApp() {
           setSolvedVolume(mapped.solvedVolume);
           setWorkspaceSolved(Boolean(rosState.workspace_solved));
           setVolumeTours(Array.from(rosState.volume_tours ?? []));
-          setActiveRobotId(rosState.active_robot.id);
+          if (!pendingUrlStateRef.current?.robotId) {
+            setActiveRobotId(rosState.active_robot.id);
+          }
           setLiveCollisionLabel(
             rosState.live_collision_free ? null : rosState.live_colliding_object || "Self-collision"
           );
@@ -249,6 +298,65 @@ export function StudioApp() {
           }
         } catch {
           // Wait for node service readiness on reconnect
+        }
+
+        // Hydrate shareable permalink URL state once connected to ROS 2
+        if (!cancelled && pendingUrlStateRef.current) {
+          const decoded = pendingUrlStateRef.current;
+          pendingUrlStateRef.current = null;
+          readyForCommandsRef.current = true;
+
+          const nextMount: MountConfig = decoded.mountPatch
+            ? { ...mountRef.current, ...decoded.mountPatch }
+            : mountRef.current;
+          const nextTask: TaskConstraintSpec = decoded.taskPatch
+            ? {
+                ...taskRef.current,
+                ...decoded.taskPatch,
+                approach: decoded.taskPatch.approach ?? taskRef.current.approach,
+                targetZone: decoded.taskPatch.targetZone ?? taskRef.current.targetZone,
+              }
+            : taskRef.current;
+          const nextPct = decoded.minReachabilityPct ?? minReachRef.current;
+          const nextShape = decoded.bubbleShape ?? bubbleShapeRef.current;
+
+          try {
+            if (decoded.robotId) {
+              await client.selectRobot(decoded.robotId);
+            }
+            if (decoded.autoSolve) {
+              setActiveStep("workspace");
+              activeStepRef.current = "workspace";
+              const t0 = performance.now();
+              setIsComputing(true);
+              setShowSolvedBanner(false);
+              const sampleCount = (nextTask.requiredEeRollDeg ?? 0) > 0 ? 900 : 1400;
+              const res = await client.analyzeWorkspace(
+                uiMountToRos(nextMount),
+                uiTaskToRos(nextTask, nextPct, nextShape),
+                sampleCount,
+                false
+              );
+              if (!cancelled && res.ok) {
+                const mapped = rosStateToUiAnalysis(res.state);
+                setAnalysis(mapped.analysis);
+                setSolvedVolume(mapped.solvedVolume);
+                setWorkspaceSolved(Boolean(res.state.workspace_solved));
+                setVolumeTours(Array.from(res.state.volume_tours ?? []));
+                flashSolvedBanner(Math.round(performance.now() - t0));
+              }
+              if (!cancelled) setIsComputing(false);
+            } else {
+              await client.analyzeWorkspace(
+                uiMountToRos(nextMount),
+                uiTaskToRos(nextTask, nextPct, nextShape),
+                1400,
+                true
+              );
+            }
+          } catch {
+            if (!cancelled) setIsComputing(false);
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -640,6 +748,185 @@ export function StudioApp() {
     a.click();
   }, [activeRobot.id]);
 
+  const copyTextToClipboard = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // fall through to textarea fallback
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const buildCurrentShareUrl = useCallback(() => {
+    const baseHref = typeof window !== "undefined" ? window.location.href : "http://localhost:3005/";
+    return encodeWorkspaceUrl(baseHref, {
+      robotId: activeRobot.id,
+      mount,
+      task,
+      minReachabilityPct,
+      bubbleShape,
+      autoSolve: true,
+    });
+  }, [activeRobot.id, mount, task, minReachabilityPct, bubbleShape]);
+
+  const handleShareLink = useCallback(async () => {
+    const shareUrl = buildCurrentShareUrl();
+    if (typeof window !== "undefined") {
+      try {
+        window.history.replaceState(null, "", shareUrl);
+      } catch {
+        // ignore history error
+      }
+    }
+    return copyTextToClipboard(shareUrl);
+  }, [buildCurrentShareUrl, copyTextToClipboard]);
+
+  const handleCopyMarkdown = useCallback(async () => {
+    const shareUrl = buildCurrentShareUrl();
+    const md = buildMarkdownSpec(
+      activeRobot,
+      mount,
+      task,
+      analysis,
+      solvedVolume,
+      minReachabilityPct,
+      bubbleShape,
+      shareUrl
+    );
+    return copyTextToClipboard(md);
+  }, [
+    buildCurrentShareUrl,
+    activeRobot,
+    mount,
+    task,
+    analysis,
+    solvedVolume,
+    minReachabilityPct,
+    bubbleShape,
+    copyTextToClipboard,
+  ]);
+
+  const handleCameraPreset = useCallback((preset: CameraPreset) => {
+    viewportRef.current?.setCameraPreset(preset);
+  }, []);
+
+  const handleCaptureSnapshot = useCallback(async () => {
+    if (!viewportRef.current) return false;
+    const activeVol = solvedVolume?.shapes[bubbleShape];
+    const feasibleLabel =
+      workspaceSolved && activeVol
+        ? `Feasible (ρ≥${minReachabilityPct}%): ${activeVol.volumeLiters} L (${activeVol.label})`
+        : "Preview Mode (Unsolved)";
+    const maxReachLabel = analysis?.metrics
+      ? `Max Reach: ${analysis.metrics.totalReachableVolumeLiters} L`
+      : "";
+    const parts: string[] = [];
+    if (task.approach.mode !== "any") {
+      parts.push(`${task.approach.mode} ±${Math.round(task.approach.maxTiltDeg)}°`);
+    }
+    if ((task.requiredEeRollDeg ?? 0) > 0) parts.push(`Rz ±${Math.round(task.requiredEeRollDeg ?? 0)}°`);
+    if (task.payloadKg > 0) parts.push(`${task.payloadKg.toFixed(1)} kg`);
+    if ((task.maxCartesianSpeedMs ?? 0) > 0) parts.push(`v≥${(task.maxCartesianSpeedMs ?? 0).toFixed(2)}m/s`);
+    if ((task.maxAngularSpeedDegS ?? 0) > 0) parts.push(`ω≥${Math.round(task.maxAngularSpeedDegS ?? 0)}°/s`);
+    if (task.enforceSingleBranch) parts.push("1-Branch");
+    const constraintsLabel = parts.length > 0 ? parts.join(" · ") : "Unconstrained nominal reach";
+
+    return viewportRef.current.captureSnapshot({
+      robotName: activeRobot.name,
+      robotSpec: `${activeRobot.dof} DOF · ${(activeRobot.maxReachM * 1000).toFixed(0)} mm · ${activeRobot.payloadKg} kg`,
+      feasibleLabel,
+      maxReachLabel,
+      constraintsLabel,
+      filename: `magicreach-${activeRobot.id}-${bubbleShape}.png`,
+    });
+  }, [
+    activeRobot,
+    analysis,
+    solvedVolume,
+    bubbleShape,
+    workspaceSolved,
+    minReachabilityPct,
+    task,
+  ]);
+
+  // Pro CAD keyboard shortcuts (1/2/3, Space, R/T/F/V, M, S, ?, Esc)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (showShortcuts) setShowShortcuts(false);
+        if (reportOpen) setReportOpen(false);
+        return;
+      }
+      if (e.key === "?") {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+        return;
+      }
+      if (e.key === "1") {
+        handleStepChange("motion");
+      } else if (e.key === "2") {
+        handleStepChange("scene");
+      } else if (e.key === "3") {
+        handleStepChange("workspace");
+      } else if (e.key === " ") {
+        if (activeStepRef.current === "workspace" && workspaceSolved && volumeTours.length > 0) {
+          e.preventDefault();
+          handleToggleReplay();
+        }
+      } else if (e.key === "r" || e.key === "R") {
+        viewportRef.current?.setCameraPreset("iso");
+      } else if (e.key === "t" || e.key === "T") {
+        viewportRef.current?.setCameraPreset("top");
+      } else if (e.key === "f" || e.key === "F") {
+        viewportRef.current?.setCameraPreset("front");
+      } else if (e.key === "v" || e.key === "V") {
+        viewportRef.current?.setCameraPreset("side");
+      } else if (e.key === "m" || e.key === "M") {
+        setShowReachEnvelope((v) => !v);
+      } else if (e.key === "s" || e.key === "S") {
+        void handleCaptureSnapshot();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    showShortcuts,
+    reportOpen,
+    workspaceSolved,
+    volumeTours.length,
+    handleStepChange,
+    handleToggleReplay,
+    handleCaptureSnapshot,
+  ]);
+
   const bestCandidate = candidates[0] ?? null;
   const zenohVizMode: ZenohVizMode =
     vizMode === "voxels" ? "bubbles" : (vizMode as ZenohVizMode);
@@ -659,6 +946,8 @@ export function StudioApp() {
         onOpenReport={() => setReportOpen(true)}
         onOpenEnvision={() => handleStepChange("workspace")}
         onDownloadUrdf={handleDownloadUrdf}
+        onShareLink={handleShareLink}
+        onCopyMarkdown={handleCopyMarkdown}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -721,6 +1010,7 @@ export function StudioApp() {
 
         <main className="relative min-w-0 flex-1 bg-[#0e1014]">
           <ZenohViewport
+            ref={viewportRef}
             wsUrl={wsUrl}
             vizMode={zenohVizMode}
             showReachEnvelope={showReachEnvelope}
@@ -817,6 +1107,10 @@ export function StudioApp() {
             waypointNotice={waypointNotice}
             onGoToSolveStep={() => handleStepChange("workspace")}
             onStopReplay={() => clientRef.current?.controlReplay(false).catch(() => {})}
+            onCameraPreset={handleCameraPreset}
+            onCaptureSnapshot={handleCaptureSnapshot}
+            showShortcuts={showShortcuts}
+            onToggleShortcuts={() => setShowShortcuts((v) => !v)}
           />
         </main>
       </div>

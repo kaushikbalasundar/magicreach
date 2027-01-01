@@ -1,10 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   BarChart3,
+  Check,
+  Copy,
   Download,
-  SlidersHorizontal,
+  Share2,
 } from "lucide-react";
 import type {
   BubbleShape,
@@ -27,6 +29,8 @@ interface HeaderBarProps {
   onOpenReport: () => void;
   onOpenEnvision: () => void;
   onDownloadUrdf: () => void;
+  onShareLink: () => Promise<boolean>;
+  onCopyMarkdown: () => Promise<boolean>;
 }
 
 export function HeaderBar({
@@ -42,7 +46,13 @@ export function HeaderBar({
   onOpenReport,
   onOpenEnvision,
   onDownloadUrdf,
+  onShareLink,
+  onCopyMarkdown,
 }: HeaderBarProps) {
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
+  void onOpenEnvision;
+  void bestCandidate;
   const m = analysis?.metrics;
   const activeSolved = solvedVolume?.shapes[bubbleShape];
   const verdict = m?.verdict;
@@ -157,18 +167,23 @@ export function HeaderBar({
                   <span className="text-zinc-400">
                     Feasible (ρ≥{minReachabilityPct}%)
                   </span>
-                  <span className="font-semibold text-emerald-400">
+                  <span
+                    className={`font-semibold ${
+                      activeSolved.volumeLiters > 0 ? "text-emerald-400" : "text-red-400"
+                    }`}
+                  >
                     {activeSolved.volumeLiters} L
                   </span>
                 </div>
               )}
-              <div className="flex items-center gap-1.5" title="Full kinematic reach envelope">
-                <span className={`h-2 w-2 rounded-full ${statusDot}`} />
+              <div className="flex items-center gap-1.5" title="Continuous outer kinematic reach envelope">
+                <span className="h-2 w-2 rounded-full bg-amber-400" />
                 <span className="text-zinc-400">Reach</span>
                 <span className="text-zinc-200">{m.totalReachableVolumeLiters} L</span>
               </div>
               {analysis?.task.targetZone.shape && analysis.task.targetZone.shape !== "none" && (
                 <div className="flex items-center gap-1.5" title="Target Grid pass percentage">
+                  <span className={`h-2 w-2 rounded-full ${statusDot}`} />
                   <span className="text-zinc-400">Target Grid</span>
                   <span className={verdictText}>{m.targetCoveragePct}%</span>
                 </div>
@@ -180,6 +195,52 @@ export function HeaderBar({
 
       {/* Right: Functional Actions */}
       <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          onClick={async () => {
+            const ok = await onShareLink();
+            if (ok) {
+              setCopiedShare(true);
+              setTimeout(() => setCopiedShare(false), 2000);
+            }
+          }}
+          title="Copy shareable permalink for this exact robot, mount, and constraint setup"
+          className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+            copiedShare
+              ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+              : "border-[#2d323e] bg-[#1a1d24] text-zinc-200 hover:border-zinc-500 hover:bg-[#222630]"
+          }`}
+        >
+          {copiedShare ? (
+            <Check className="h-3.5 w-3.5 text-emerald-400" />
+          ) : (
+            <Share2 className="h-3.5 w-3.5 text-sky-400" />
+          )}
+          <span>{copiedShare ? "Copied Link" : "Share"}</span>
+        </button>
+
+        <button
+          onClick={async () => {
+            const ok = await onCopyMarkdown();
+            if (ok) {
+              setCopiedMd(true);
+              setTimeout(() => setCopiedMd(false), 2000);
+            }
+          }}
+          title="Copy workspace brief as a Markdown table for PRs, Notion, or Slack"
+          className={`hidden items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition md:flex ${
+            copiedMd
+              ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+              : "border-[#2d323e] bg-[#1a1d24] text-zinc-300 hover:border-zinc-500 hover:text-white"
+          }`}
+        >
+          {copiedMd ? (
+            <Check className="h-3.5 w-3.5 text-emerald-400" />
+          ) : (
+            <Copy className="h-3.5 w-3.5 text-zinc-400" />
+          )}
+          <span>{copiedMd ? "Copied MD" : "Copy MD"}</span>
+        </button>
+
         <button
           onClick={onOpenReport}
           className="flex items-center gap-1.5 rounded border border-[#2d323e] bg-[#1a1d24] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-[#222630]"

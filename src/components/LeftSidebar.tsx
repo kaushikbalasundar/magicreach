@@ -23,6 +23,7 @@ import {
   Square,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import type {
   RosReplayStatus,
@@ -250,6 +251,82 @@ export function LeftSidebar({
     onMountChange(presets[type]);
   };
 
+  const applyQuickPreset = (presetId: "full-reach" | "bin-pick" | "dispense" | "inspect") => {
+    const clampPay = (kg: number) =>
+      activeRobot.payloadKg > 0
+        ? Math.round(Math.min(kg, activeRobot.payloadKg) * 10) / 10
+        : kg;
+    if (presetId === "full-reach") {
+      onTaskChange({
+        ...task,
+        approach: { mode: "any", axis: [0, 0, -1], maxTiltDeg: 35 },
+        requiredEeRollDeg: 0,
+        payloadKg: 0,
+        maxCartesianSpeedMs: 0,
+        maxAngularSpeedDegS: 0,
+        enforceSingleBranch: false,
+      });
+    } else if (presetId === "bin-pick") {
+      onTaskChange({
+        ...task,
+        approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 35 },
+        requiredEeRollDeg: 90,
+        payloadKg: clampPay(1.5),
+        maxCartesianSpeedMs: 0,
+        maxAngularSpeedDegS: 0,
+        enforceSingleBranch: true,
+      });
+    } else if (presetId === "dispense") {
+      onTaskChange({
+        ...task,
+        approach: { mode: "top-down", axis: [0, 0, -1], maxTiltDeg: 15 },
+        requiredEeRollDeg: 0,
+        payloadKg: clampPay(1.0),
+        maxCartesianSpeedMs: 0.25,
+        maxAngularSpeedDegS: 0,
+        enforceSingleBranch: true,
+      });
+    } else {
+      onTaskChange({
+        ...task,
+        approach: { mode: "horizontal-x", axis: [1, 0, 0], maxTiltDeg: 45 },
+        requiredEeRollDeg: 180,
+        payloadKg: clampPay(0.5),
+        maxCartesianSpeedMs: 0,
+        maxAngularSpeedDegS: 0,
+        enforceSingleBranch: false,
+      });
+    }
+    onSelectPresetViz?.("bubbles");
+  };
+
+  const activePresetId =
+    task.approach.mode === "any" &&
+    requiredRzDeg === 0 &&
+    task.payloadKg === 0 &&
+    (task.maxCartesianSpeedMs ?? 0) === 0 &&
+    (task.maxAngularSpeedDegS ?? 0) === 0 &&
+    !task.enforceSingleBranch
+      ? "full-reach"
+      : task.approach.mode === "top-down" &&
+        task.approach.maxTiltDeg === 35 &&
+        requiredRzDeg === 90 &&
+        task.enforceSingleBranch &&
+        (task.maxCartesianSpeedMs ?? 0) === 0
+      ? "bin-pick"
+      : task.approach.mode === "top-down" &&
+        task.approach.maxTiltDeg === 15 &&
+        requiredRzDeg === 0 &&
+        Math.abs((task.maxCartesianSpeedMs ?? 0) - 0.25) < 0.02 &&
+        task.enforceSingleBranch
+      ? "dispense"
+      : task.approach.mode === "horizontal-x" &&
+        task.approach.maxTiltDeg === 45 &&
+        requiredRzDeg === 180 &&
+        !task.enforceSingleBranch
+      ? "inspect"
+      : null;
+
   const filteredRobots = robots.filter(
     (r) => categoryFilter === "all" || r.category === categoryFilter
   );
@@ -472,6 +549,40 @@ export function LeftSidebar({
             )}
           </div>
 
+          {/* Canonical 1-Click Quick Task Presets */}
+          <div className="p-3 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                Quick Task Presets
+              </span>
+              <span className="font-mono text-[9px] text-zinc-500">Auto-clamped to arm</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { id: "full-reach", label: "Full Reach", title: "Unconstrained nominal reach (0 kg)" },
+                  { id: "bin-pick", label: "Bin Pick", title: "Top-down -Z ±35° · Rz ±90° · 1-Branch" },
+                  { id: "dispense", label: "Dispense", title: "Vertical -Z ±15° · v ≥ 0.25 m/s · 1-Branch" },
+                  { id: "inspect", label: "Inspect", title: "Horizontal +X ±45° · Rz ±180°" },
+                ] as const
+              ).map((pr) => (
+                <button
+                  key={pr.id}
+                  type="button"
+                  title={pr.title}
+                  onClick={() => applyQuickPreset(pr.id)}
+                  className={`rounded border py-1 text-[10px] font-medium transition ${
+                    activePresetId === pr.id
+                      ? "border-sky-500 bg-sky-500/15 text-sky-200"
+                      : "border-[#272b34] bg-[#101216] text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
+                  }`}
+                >
+                  {pr.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* General SE(3) Tool Orientation Controls (Approach Axis + Continuous Tool-Z Rotation) */}
           <div className="p-3 space-y-2.5">
             <div>
@@ -683,7 +794,7 @@ export function LeftSidebar({
                   type="range"
                   min={0}
                   max={15}
-                  step={0.2}
+                  step={0.1}
                   value={task.payloadKg}
                   onChange={(e) =>
                     onTaskChange({ ...task, payloadKg: Number(e.target.value) })
@@ -1407,6 +1518,117 @@ export function LeftSidebar({
                   {bottleneck}
                 </div>
               )}
+
+            {/* Instant What-If Sensitivity: Removable Active Constraint Chips */}
+            {(() => {
+              const approachShort: Record<ApproachMode, string> = {
+                any: "Any",
+                "top-down": "-Z",
+                "bottom-up": "+Z",
+                "horizontal-x": "+X",
+                "horizontal-neg-x": "-X",
+                "horizontal-y": "+Y",
+                "horizontal-neg-y": "-Y",
+                custom: "Custom",
+              };
+              const chips: Array<{
+                id: string;
+                label: string;
+                danger?: boolean;
+                onRemove: () => void;
+              }> = [];
+              if (task.approach.mode !== "any") {
+                chips.push({
+                  id: "approach",
+                  label: `${approachShort[task.approach.mode]} ±${Math.round(task.approach.maxTiltDeg)}°`,
+                  onRemove: () =>
+                    onTaskChange({
+                      ...task,
+                      approach: { ...task.approach, mode: "any", axis: [0, 0, -1] },
+                    }),
+                });
+              }
+              if (requiredRzDeg > 0) {
+                chips.push({
+                  id: "spin",
+                  label: `Rz ±${Math.round(requiredRzDeg)}°`,
+                  onRemove: () => onTaskChange({ ...task, requiredEeRollDeg: 0 }),
+                });
+              }
+              if (task.payloadKg > 0.01) {
+                chips.push({
+                  id: "payload",
+                  label: `${task.payloadKg.toFixed(1)} kg`,
+                  danger: activeRobot.payloadKg > 0 && task.payloadKg > activeRobot.payloadKg,
+                  onRemove: () => onTaskChange({ ...task, payloadKg: 0 }),
+                });
+              }
+              if ((task.maxCartesianSpeedMs ?? 0) > 0) {
+                chips.push({
+                  id: "lin-speed",
+                  label: `v ≥ ${(task.maxCartesianSpeedMs ?? 0).toFixed(2)} m/s`,
+                  onRemove: () => onTaskChange({ ...task, maxCartesianSpeedMs: 0 }),
+                });
+              }
+              if ((task.maxAngularSpeedDegS ?? 0) > 0) {
+                chips.push({
+                  id: "ang-speed",
+                  label: `ω ≥ ${Math.round(task.maxAngularSpeedDegS ?? 0)}°/s`,
+                  onRemove: () => onTaskChange({ ...task, maxAngularSpeedDegS: 0 }),
+                });
+              }
+              if (task.enforceSingleBranch) {
+                chips.push({
+                  id: "branch",
+                  label: "1-Branch",
+                  onRemove: () => onTaskChange({ ...task, enforceSingleBranch: false }),
+                });
+              }
+              if (task.obstacles.length > 0) {
+                chips.push({
+                  id: "obstacles",
+                  label: `${task.obstacles.length} ${task.obstacles.length === 1 ? "Obstacle" : "Obstacles"}`,
+                  onRemove: () => onTaskChange({ ...task, obstacles: [] }),
+                });
+              }
+              if (task.targetZone.shape !== "none") {
+                chips.push({
+                  id: "target-zone",
+                  label: `Target ${task.targetZone.shape}`,
+                  onRemove: () =>
+                    onTaskChange({
+                      ...task,
+                      targetZone: { ...task.targetZone, shape: "none" },
+                    }),
+                });
+              }
+              return (
+                <div className="flex flex-wrap items-center gap-1">
+                  {chips.length === 0 ? (
+                    <span className="rounded border border-[#252830] bg-[#101216] px-1.5 py-0.5 font-mono text-[9px] text-zinc-500">
+                      Unconstrained nominal reach
+                    </span>
+                  ) : (
+                    chips.map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={ch.onRemove}
+                        title={`Remove ${ch.label} constraint and re-solve`}
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] transition ${
+                          ch.danger
+                            ? "border-red-500/60 bg-red-500/15 text-red-200 hover:bg-red-500/25"
+                            : "border-[#2e3442] bg-[#101216] text-zinc-300 hover:border-amber-500/60 hover:text-white"
+                        }`}
+                      >
+                        <span>{ch.label}</span>
+                        <X className="h-2.5 w-2.5 text-zinc-500" />
+                      </button>
+                    ))
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Live Solve Progress Bar OR Re-Solve Action */}
             {isComputing ? (

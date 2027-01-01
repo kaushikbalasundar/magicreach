@@ -3,10 +3,13 @@
 import React, { useState } from "react";
 import {
   AlertTriangle,
+  Camera,
+  Check,
   CheckCircle2,
   Crosshair,
   Eye,
   EyeOff,
+  Keyboard,
   Layers,
   MapPin,
   Orbit,
@@ -14,6 +17,7 @@ import {
   RotateCcw,
   Sliders,
   Square,
+  X,
 } from "lucide-react";
 import type { RosReplayStatus, RosSolveProgress } from "@/lib/ros/client";
 import type { SidebarStep } from "./LeftSidebar";
@@ -25,7 +29,7 @@ import {
   type SolvedWorkspaceVolume,
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
-import type { InteractionMode, SliceAxis, VizMode } from "./ZenohViewport";
+import type { CameraPreset, InteractionMode, SliceAxis, VizMode } from "./ZenohViewport";
 
 interface ViewportOverlayProps {
   robot: RobotModel;
@@ -66,6 +70,10 @@ interface ViewportOverlayProps {
   waypointNotice?: string | null;
   onGoToSolveStep: () => void;
   onStopReplay: () => void;
+  onCameraPreset: (preset: CameraPreset) => void;
+  onCaptureSnapshot: () => Promise<boolean>;
+  showShortcuts: boolean;
+  onToggleShortcuts: () => void;
 }
 
 const POINT_COLOR_MODES: Array<{ id: VizMode; label: string }> = [
@@ -122,9 +130,14 @@ export function ViewportOverlay({
   waypointNotice,
   onGoToSolveStep,
   onStopReplay,
+  onCameraPreset,
+  onCaptureSnapshot,
+  showShortcuts,
+  onToggleShortcuts,
 }: ViewportOverlayProps) {
   const [showJoints, setShowJoints] = useState(false);
   const [lastPointMode, setLastPointMode] = useState<VizMode>("useful");
+  const [savedSnap, setSavedSnap] = useState(false);
 
   const isPointCloud =
     vizMode === "useful" ||
@@ -242,6 +255,38 @@ export function ViewportOverlay({
           >
             <Sliders className="h-3.5 w-3.5" />
             Joints
+          </button>
+
+          <button
+            onClick={async () => {
+              const ok = await onCaptureSnapshot();
+              if (ok) {
+                setSavedSnap(true);
+                setTimeout(() => setSavedSnap(false), 1800);
+              }
+            }}
+            title="Export CAD Spec-Card PNG snapshot (S)"
+            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+              savedSnap
+                ? "border-emerald-500/70 bg-emerald-500/15 text-emerald-300"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-300 hover:text-white"
+            }`}
+          >
+            {savedSnap ? <Check className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
+            {savedSnap ? "Saved" : "PNG"}
+          </button>
+
+          <button
+            onClick={onToggleShortcuts}
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            className={`flex items-center justify-center rounded border px-2 py-1 font-mono text-[11px] font-semibold transition ${
+              showShortcuts
+                ? "border-blue-500/70 bg-blue-500/15 text-blue-200"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-400 hover:text-white"
+            }`}
+          >
+            ?
           </button>
         </div>
       </div>
@@ -365,6 +410,28 @@ export function ViewportOverlay({
               </span>
             </div>
           )}
+
+          <div className="h-3.5 w-px bg-[#252830]" />
+
+          <div className="flex items-center gap-0.5 rounded bg-[#0e1014] p-0.5">
+            {(
+              [
+                { id: "iso", label: "Iso", key: "R" },
+                { id: "top", label: "Top", key: "T" },
+                { id: "front", label: "Front", key: "F" },
+                { id: "side", label: "Side", key: "V" },
+              ] as const
+            ).map((cam) => (
+              <button
+                key={cam.id}
+                onClick={() => onCameraPreset(cam.id)}
+                title={`${cam.label} view (${cam.key})`}
+                className="rounded-sm px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 transition hover:bg-[#252a35] hover:text-white"
+              >
+                {cam.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="mt-1.5 flex flex-wrap items-center gap-3 border-t border-[#222630] pt-1.5 text-[10px] text-zinc-400">
@@ -563,6 +630,52 @@ export function ViewportOverlay({
           </div>
         )}
       </div>
+
+      {/* Keyboard Shortcuts Cheat-Sheet Modal */}
+      {showShortcuts && (
+        <div
+          onClick={onToggleShortcuts}
+          className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-80 rounded border border-[#2e3442] bg-[#13151a] p-4 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between border-b border-[#222630] pb-2">
+              <span className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+                <Keyboard className="h-3.5 w-3.5 text-sky-400" />
+                CAD Keyboard Shortcuts
+              </span>
+              <button
+                onClick={onToggleShortcuts}
+                className="rounded p-0.5 text-zinc-500 hover:bg-[#222630] hover:text-zinc-200"
+                aria-label="Close shortcuts"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="space-y-1.5 text-[11px]">
+              {[
+                { key: "1 / 2 / 3", desc: "Switch Step 1, 2, or 3 (Solve)" },
+                { key: "Space", desc: "Start / Stop Solution Replay" },
+                { key: "R", desc: "Camera: Isometric view" },
+                { key: "T / F / V", desc: "Camera: Top / Front / Side" },
+                { key: "M", desc: "Toggle Max Reach surface" },
+                { key: "S", desc: "Save PNG Spec-Card snapshot" },
+                { key: "?", desc: "Toggle this shortcuts guide" },
+                { key: "Esc", desc: "Close overlays" },
+              ].map((item) => (
+                <div key={item.key} className="flex items-center justify-between gap-3 py-0.5">
+                  <span className="text-zinc-400">{item.desc}</span>
+                  <kbd className="rounded border border-[#2d323e] bg-[#0e1014] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-200">
+                    {item.key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
