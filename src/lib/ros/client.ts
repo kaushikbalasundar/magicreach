@@ -57,6 +57,7 @@ export interface RosTaskConstraints {
   max_angular_speed_deg_s: number;
   target_center: number[] | Float64Array;
   target_size: number[] | Float64Array;
+  target_rpy: number[] | Float64Array;
   target_shape: string;
   obstacles: RosObstacleBox[];
 }

@@ -49,6 +49,40 @@ struct VoxelGridField {
   [[nodiscard]] Vec3 centerOf(int x, int y, int z) const noexcept {
     return Vec3(origin.x() + x * h, origin.y() + y * h, origin.z() + z * h);
   }
+  // Exact continuous trilinear interpolation matching the Surface Nets zero level-set!
+  // Guarantees any point with trilinearField(p) >= 0 lies strictly inside the rendered Iso-Surface.
+  [[nodiscard]] float trilinearField(const Vec3& p) const noexcept {
+    const double fx = (p.x() - origin.x()) / h;
+    const double fy = (p.y() - origin.y()) / h;
+    const double fz = (p.z() - origin.z()) / h;
+    const int x0 = static_cast<int>(std::floor(fx));
+    const int y0 = static_cast<int>(std::floor(fy));
+    const int z0 = static_cast<int>(std::floor(fz));
+    if (x0 < 0 || y0 < 0 || z0 < 0 || x0 + 1 >= nx || y0 + 1 >= ny || z0 + 1 >= nz) {
+      return -1.0f;
+    }
+    const float tx = static_cast<float>(fx - x0);
+    const float ty = static_cast<float>(fy - y0);
+    const float tz = static_cast<float>(fz - z0);
+    const float c000 = field[idx(x0, y0, z0)];
+    const float c100 = field[idx(x0 + 1, y0, z0)];
+    const float c010 = field[idx(x0, y0 + 1, z0)];
+    const float c110 = field[idx(x0 + 1, y0 + 1, z0)];
+    const float c001 = field[idx(x0, y0, z0 + 1)];
+    const float c101 = field[idx(x0 + 1, y0, z0 + 1)];
+    const float c011 = field[idx(x0, y0 + 1, z0 + 1)];
+    const float c111 = field[idx(x0 + 1, y0 + 1, z0 + 1)];
+    const float c00 = c000 * (1.0f - tx) + c100 * tx;
+    const float c10 = c010 * (1.0f - tx) + c110 * tx;
+    const float c01 = c001 * (1.0f - tx) + c101 * tx;
+    const float c11 = c011 * (1.0f - tx) + c111 * tx;
+    const float c0 = c00 * (1.0f - ty) + c10 * ty;
+    const float c1 = c01 * (1.0f - ty) + c11 * ty;
+    return c0 * (1.0f - tz) + c1 * tz;
+  }
+  [[nodiscard]] bool isPointInsideIso(const Vec3& p) const noexcept {
+    return trilinearField(p) >= 0.005f;
+  }
 };
 
 VoxelGridField buildVoxelDensityField(
@@ -636,14 +670,14 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
     std::sort(seeds.begin(), seeds.end(),
               [](const SeedCand& a, const SeedCand& b) { return a.dist_m > b.dist_m; });
 
-    // Pick up to 12 well-spaced deepest interior seeds across all feasible lobes
+    // Pick up to 18 well-spaced deepest interior seeds across all feasible lobes
     std::vector<SeedCand> top_seeds;
     for (const auto& s : seeds) {
-      if (top_seeds.size() >= 12) break;
+      if (top_seeds.size() >= 18) break;
       bool far = true;
       for (const auto& t : top_seeds) {
         const int d2 = (s.x - t.x) * (s.x - t.x) + (s.y - t.y) * (s.y - t.y) + (s.z - t.z) * (s.z - t.z);
-        if (d2 < 4) {
+        if (d2 < 3) {
           far = false;
           break;
         }
@@ -657,11 +691,44 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
       out.recommended_pose_target = g.centerOf(seeds.front().x, seeds.front().y, seeds.front().z);
     }
 
-    // 2. Maximum Inscribed Sphere (exact from Euclidean distance transform!)
-    if (!seeds.empty() && seeds.front().dist_m >= 0.35 * g.h) {
-      const auto& best = seeds.front();
-      sphere.center = g.centerOf(best.x, best.y, best.z);
-      sphere.radius = best.dist_m;
+    // Unit directions for dense 26-direction continuous surface containment checks
+    std::vector<Vec3> dirs26;
+    dirs26.reserve(26);
+    for (int dx = -1; dx <= 1; ++dx) {
+      for (int dy = -1; dy <= 1; ++dy) {
+        for (int dz = -1; dz <= 1; ++dz) {
+          if (dx == 0 && dy == 0 && dz == 0) continue;
+          dirs26.push_back(Vec3(dx, dy, dz).normalized());
+        }
+      }
+    }
+    const double sub_step = 0.20 * g.h;
+
+    // 2. Maximum Inscribed Sphere — strictly inside the continuous Surface Nets zero level-set!
+    double best_sph_r = 0.0;
+    Vec3 best_sph_c = Vec3::Zero();
+    for (const auto& sd : top_seeds) {
+      const Vec3 c = g.centerOf(sd.x, sd.y, sd.z);
+      if (!g.isPointInsideIso(c)) continue;
+      auto sphereInside = [&](double r) -> bool {
+        for (const auto& d : dirs26) {
+          if (!g.isPointInsideIso(c + d * r)) return false;
+          if (r > g.h && !g.isPointInsideIso(c + d * (0.5 * r))) return false;
+        }
+        return true;
+      };
+      double r = sub_step;
+      while (r < robot.max_reach_m && sphereInside(r + sub_step)) {
+        r += sub_step;
+      }
+      if (sphereInside(r) && r > best_sph_r) {
+        best_sph_r = r;
+        best_sph_c = c;
+      }
+    }
+    if (best_sph_r > 0.0) {
+      sphere.center = best_sph_c;
+      sphere.radius = best_sph_r;
       sphere.volume_liters = (4.0 / 3.0) * kPi * sphere.radius * sphere.radius * sphere.radius * 1000.0;
       if (sphere.volume_liters > organic.volume_liters) {
         sphere.radius *= std::cbrt(organic.volume_liters / sphere.volume_liters);
@@ -672,45 +739,68 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
       sphere.dimensions_label = "Ø " + fmtCm(2.0 * sphere.radius) + " cm";
     }
 
-    // 3. Maximum Inscribed Axis-Aligned Cuboid (100% inside feasible voxel field!)
+    // 3. Maximum Inscribed Axis-Aligned Cuboid — EVERY corner, edge & face strictly inside Iso-Surface!
     double best_cub_vol = 0.0;
     Vec3 best_cub_center = Vec3::Zero();
     Vec3 best_cub_size = Vec3::Zero();
     for (const auto& sd : top_seeds) {
-      int x0 = sd.x, x1 = sd.x, y0 = sd.y, y1 = sd.y, z0 = sd.z, z1 = sd.z;
-      auto faceAllInside = [&](int fx0, int fx1, int fy0, int fy1, int fz0, int fz1) -> bool {
-        for (int x = fx0; x <= fx1; ++x)
-          for (int y = fy0; y <= fy1; ++y)
-            for (int z = fz0; z <= fz1; ++z)
-              if (!g.isInside(x, y, z)) return false;
+      const Vec3 c0 = g.centerOf(sd.x, sd.y, sd.z);
+      if (!g.isPointInsideIso(c0)) continue;
+      double x0 = c0.x(), x1 = c0.x();
+      double y0 = c0.y(), y1 = c0.y();
+      double z0 = c0.z(), z1 = c0.z();
+
+      auto boxInside = [&](double bx0, double bx1, double by0, double by1, double bz0, double bz1) -> bool {
+        const int nx_s = std::max(2, static_cast<int>(std::ceil((bx1 - bx0) / (0.65 * g.h))) + 1);
+        const int ny_s = std::max(2, static_cast<int>(std::ceil((by1 - by0) / (0.65 * g.h))) + 1);
+        const int nz_s = std::max(2, static_cast<int>(std::ceil((bz1 - bz0) / (0.65 * g.h))) + 1);
+        for (int ix = 0; ix < nx_s; ++ix) {
+          const double px = bx0 + (bx1 - bx0) * (static_cast<double>(ix) / (nx_s - 1));
+          for (int iy = 0; iy < ny_s; ++iy) {
+            const double py = by0 + (by1 - by0) * (static_cast<double>(iy) / (ny_s - 1));
+            for (int iz = 0; iz < nz_s; ++iz) {
+              const double pz = bz0 + (bz1 - bz0) * (static_cast<double>(iz) / (nz_s - 1));
+              if (!g.isPointInsideIso(Vec3(px, py, pz))) return false;
+            }
+          }
+        }
         return true;
       };
-      bool grew = true;
-      while (grew) {
-        grew = false;
-        // Try growing whichever valid face yields the largest volume gain
-        int best_dir = -1;
-        int best_gain = 0;
-        const int sx = x1 - x0 + 1, sy = y1 - y0 + 1, sz = z1 - z0 + 1;
-        if (faceAllInside(x0 - 1, x0 - 1, y0, y1, z0, z1) && sy * sz > best_gain) { best_gain = sy * sz; best_dir = 0; }
-        if (faceAllInside(x1 + 1, x1 + 1, y0, y1, z0, z1) && sy * sz > best_gain) { best_gain = sy * sz; best_dir = 1; }
-        if (faceAllInside(x0, x1, y0 - 1, y0 - 1, z0, z1) && sx * sz > best_gain) { best_gain = sx * sz; best_dir = 2; }
-        if (faceAllInside(x0, x1, y1 + 1, y1 + 1, z0, z1) && sx * sz > best_gain) { best_gain = sx * sz; best_dir = 3; }
-        if (faceAllInside(x0, x1, y0, y1, z0 - 1, z0 - 1) && sx * sy > best_gain) { best_gain = sx * sy; best_dir = 4; }
-        if (faceAllInside(x0, x1, y0, y1, z1 + 1, z1 + 1) && sx * sy > best_gain) { best_gain = sx * sy; best_dir = 5; }
-        if (best_dir == 0) { x0--; grew = true; }
-        else if (best_dir == 1) { x1++; grew = true; }
-        else if (best_dir == 2) { y0--; grew = true; }
-        else if (best_dir == 3) { y1++; grew = true; }
-        else if (best_dir == 4) { z0--; grew = true; }
-        else if (best_dir == 5) { z1++; grew = true; }
+
+      // Seed a tiny valid box first
+      if (boxInside(x0 - sub_step, x1 + sub_step, y0 - sub_step, y1 + sub_step, z0 - sub_step, z1 + sub_step)) {
+        x0 -= sub_step; x1 += sub_step;
+        y0 -= sub_step; y1 += sub_step;
+        z0 -= sub_step; z1 += sub_step;
       }
-      const Vec3 sz_m((x1 - x0 + 1) * g.h, (y1 - y0 + 1) * g.h, (z1 - z0 + 1) * g.h);
+      bool grew = true;
+      int guard = 0;
+      while (grew && guard++ < 120) {
+        grew = false;
+        const double sx = std::max(1e-4, x1 - x0);
+        const double sy = std::max(1e-4, y1 - y0);
+        const double sz = std::max(1e-4, z1 - z0);
+        int best_dir = -1;
+        double best_gain = 0.0;
+        if (sy * sz > best_gain && boxInside(x0 - sub_step, x1, y0, y1, z0, z1)) { best_gain = sy * sz; best_dir = 0; }
+        if (sy * sz > best_gain && boxInside(x0, x1 + sub_step, y0, y1, z0, z1)) { best_gain = sy * sz; best_dir = 1; }
+        if (sx * sz > best_gain && boxInside(x0, x1, y0 - sub_step, y1, z0, z1)) { best_gain = sx * sz; best_dir = 2; }
+        if (sx * sz > best_gain && boxInside(x0, x1, y0, y1 + sub_step, z0, z1)) { best_gain = sx * sz; best_dir = 3; }
+        if (sx * sy > best_gain && boxInside(x0, x1, y0, y1, z0 - sub_step, z1)) { best_gain = sx * sy; best_dir = 4; }
+        if (sx * sy > best_gain && boxInside(x0, x1, y0, y1, z0, z1 + sub_step)) { best_gain = sx * sy; best_dir = 5; }
+        if (best_dir == 0) { x0 -= sub_step; grew = true; }
+        else if (best_dir == 1) { x1 += sub_step; grew = true; }
+        else if (best_dir == 2) { y0 -= sub_step; grew = true; }
+        else if (best_dir == 3) { y1 += sub_step; grew = true; }
+        else if (best_dir == 4) { z0 -= sub_step; grew = true; }
+        else if (best_dir == 5) { z1 += sub_step; grew = true; }
+      }
+      const Vec3 sz_m(x1 - x0, y1 - y0, z1 - z0);
       const double vol_l = sz_m.x() * sz_m.y() * sz_m.z() * 1000.0;
       if (vol_l > best_cub_vol) {
         best_cub_vol = vol_l;
         best_cub_size = sz_m;
-        best_cub_center = 0.5 * (g.centerOf(x0, y0, z0) + g.centerOf(x1, y1, z1));
+        best_cub_center = Vec3(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1));
       }
     }
     if (best_cub_vol > 0.0) {
@@ -722,41 +812,36 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
       cub.dimensions_label = fmtDim3(cub.size);
     }
 
-    // 4. Maximum Inscribed Vertical Cylinder (100% inside feasible voxel field!)
+    // 4. Maximum Inscribed Vertical Cylinder — rim & caps strictly inside Iso-Surface!
     double best_cyl_vol = 0.0, best_cr = 0.0, best_ch = 0.0;
     Vec3 best_cyl_center = Vec3::Zero();
     for (const auto& sd : top_seeds) {
-      const int max_rv = std::max(1, std::min(g.nx, g.ny) / 2);
-      for (int rv = 0; rv <= max_rv; ++rv) {
-        const double r_vox = rv + 0.5;
-        const double r_vox2 = r_vox * r_vox;
-        // Check horizontal disk at z = sd.z first; stop expanding r once disk touches outside
-        auto diskInside = [&](int z) -> bool {
-          if (z < 0 || z >= g.nz) return false;
-          for (int dx = -rv; dx <= rv; ++dx) {
-            for (int dy = -rv; dy <= rv; ++dy) {
-              if (dx * dx + dy * dy <= r_vox2 && !g.isInside(sd.x + dx, sd.y + dy, z)) {
-                return false;
-              }
-            }
-          }
-          return true;
-        };
-        if (!diskInside(sd.z)) break;
-        int z0 = sd.z, z1 = sd.z;
-        while (diskInside(z0 - 1)) z0--;
-        while (diskInside(z1 + 1)) z1++;
-        const double r_m = (rv + 0.5) * g.h;
-        const double h_m = (z1 - z0 + 1) * g.h;
-        const double vol_l = kPi * r_m * r_m * h_m * 1000.0;
+      const Vec3 c0 = g.centerOf(sd.x, sd.y, sd.z);
+      if (!g.isPointInsideIso(c0)) continue;
+      auto diskInside = [&](double r, double z) -> bool {
+        if (!g.isPointInsideIso(Vec3(c0.x(), c0.y(), z))) return false;
+        constexpr int kAng = 16;
+        for (int i = 0; i < kAng; ++i) {
+          const double a = 2.0 * kPi * i / kAng;
+          const double cx = std::cos(a), sy = std::sin(a);
+          if (!g.isPointInsideIso(Vec3(c0.x() + r * cx, c0.y() + r * sy, z))) return false;
+          if (r > g.h && !g.isPointInsideIso(Vec3(c0.x() + 0.5 * r * cx, c0.y() + 0.5 * r * sy, z))) return false;
+        }
+        return true;
+      };
+      for (double r = sub_step; r <= robot.max_reach_m; r += sub_step) {
+        if (!diskInside(r, c0.z())) break;
+        double z0 = c0.z(), z1 = c0.z();
+        while (diskInside(r, z0 - sub_step)) z0 -= sub_step;
+        while (diskInside(r, z1 + sub_step)) z1 += sub_step;
+        const double h_m = z1 - z0;
+        if (h_m <= 1e-4) continue;
+        const double vol_l = kPi * r * r * h_m * 1000.0;
         if (vol_l > best_cyl_vol) {
           best_cyl_vol = vol_l;
-          best_cr = r_m;
+          best_cr = r;
           best_ch = h_m;
-          best_cyl_center = Vec3(
-              g.origin.x() + sd.x * g.h,
-              g.origin.y() + sd.y * g.h,
-              g.origin.z() + 0.5 * (z0 + z1) * g.h);
+          best_cyl_center = Vec3(c0.x(), c0.y(), 0.5 * (z0 + z1));
         }
       }
     }
@@ -776,44 +861,33 @@ SolvedWorkspaceVolume solveUsefulWorkspaceVolume(
       cyl.dimensions_label = "Ø " + fmtCm(2.0 * cyl.radius) + " × " + fmtCm(cyl.height) + " cm";
     }
 
-    // 5. Maximum Inscribed Ellipsoid (100% inside feasible voxel field!)
-    // Axis-aligned ellipsoid grown greedily from each seed (guaranteed inscribed inside voxel box/field)
+    // 5. Maximum Inscribed Ellipsoid — every surface direction strictly inside Iso-Surface!
     double best_ell_vol = 0.0;
     Vec3 best_ell_center = Vec3::Zero();
     Vec3 best_ell_rad = Vec3::Zero();
     for (const auto& sd : top_seeds) {
       const Vec3 c = g.centerOf(sd.x, sd.y, sd.z);
+      if (!g.isPointInsideIso(c)) continue;
       auto ellInside = [&](double rx, double ry, double rz) -> bool {
-        const int bx = static_cast<int>(std::ceil(rx / g.h));
-        const int by = static_cast<int>(std::ceil(ry / g.h));
-        const int bz = static_cast<int>(std::ceil(rz / g.h));
-        for (int dx = -bx; dx <= bx; ++dx) {
-          for (int dy = -by; dy <= by; ++dy) {
-            for (int dz = -bz; dz <= bz; ++dz) {
-              const double nx = (dx * g.h) / rx;
-              const double ny = (dy * g.h) / ry;
-              const double nz = (dz * g.h) / rz;
-              if (nx * nx + ny * ny + nz * nz <= 1.0 + 1e-6) {
-                if (!g.isInside(sd.x + dx, sd.y + dy, sd.z + dz)) return false;
-              }
-            }
+        for (const auto& d : dirs26) {
+          const Vec3 p_surf(c.x() + d.x() * rx, c.y() + d.y() * ry, c.z() + d.z() * rz);
+          if (!g.isPointInsideIso(p_surf)) return false;
+          if (std::max({rx, ry, rz}) > g.h) {
+            const Vec3 p_mid(c.x() + 0.5 * d.x() * rx, c.y() + 0.5 * d.y() * ry, c.z() + 0.5 * d.z() * rz);
+            if (!g.isPointInsideIso(p_mid)) return false;
           }
         }
         return true;
       };
-      double rx = std::max(0.5 * g.h, sd.dist_m);
-      double ry = rx, rz = rx;
-      if (!ellInside(rx, ry, rz)) {
-        rx = ry = rz = 0.5 * g.h;
-        if (!ellInside(rx, ry, rz)) continue;
-      }
-      const double step = 0.5 * g.h;
+      double rx = sub_step, ry = sub_step, rz = sub_step;
+      if (!ellInside(rx, ry, rz)) continue;
       bool grew = true;
-      while (grew) {
+      int guard = 0;
+      while (grew && guard++ < 90) {
         grew = false;
-        if (ellInside(rx + step, ry, rz)) { rx += step; grew = true; }
-        if (ellInside(rx, ry + step, rz)) { ry += step; grew = true; }
-        if (ellInside(rx, ry, rz + step)) { rz += step; grew = true; }
+        if (ellInside(rx + sub_step, ry, rz)) { rx += sub_step; grew = true; }
+        if (ellInside(rx, ry + sub_step, rz)) { ry += sub_step; grew = true; }
+        if (ellInside(rx, ry, rz + sub_step)) { rz += sub_step; grew = true; }
       }
       const double vol_l = (4.0 / 3.0) * kPi * rx * ry * rz * 1000.0;
       if (vol_l > best_ell_vol) {

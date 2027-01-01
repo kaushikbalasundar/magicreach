@@ -148,7 +148,7 @@ export function HeaderBar({
             <span className="hidden h-4 w-px bg-[#272b34] lg:inline-block" />
             <div className="hidden items-center gap-4 font-mono text-[11px] tabular lg:flex">
               {activeSolved && solvedVolume && (
-                <div className="flex items-center gap-1.5" title="Feasible task-space volume where SE(3) reachability density ρ(p) ≥ threshold">
+                <div className="flex items-center gap-1.5" title="Feasible volume for selected shape at current reliability threshold">
                   <span
                     className={`h-2 w-2 rounded-full ${
                       activeSolved.volumeLiters > 0 ? "bg-emerald-500" : "bg-red-500"
@@ -162,69 +162,14 @@ export function HeaderBar({
                   </span>
                 </div>
               )}
-              <div className="flex items-center gap-1.5" title="Total reachable kinematic workspace volume">
+              <div className="flex items-center gap-1.5" title="Full kinematic reach envelope">
                 <span className={`h-2 w-2 rounded-full ${statusDot}`} />
-                <span className="text-zinc-400">Reach Env</span>
+                <span className="text-zinc-400">Reach</span>
                 <span className="text-zinc-200">{m.totalReachableVolumeLiters} L</span>
               </div>
-              {(analysis?.task.requiredEeRollDeg ?? 0) > 0 && (
-                <div
-                  className="flex items-center gap-1.5"
-                  title="Fraction of poses supporting continuous axial rotation Rz(θz) about tool0 +Z axis"
-                >
-                  <span className="text-zinc-400">
-                    Rz ±{analysis.task.requiredEeRollDeg}°
-                  </span>
-                  <span
-                    className={
-                      m.rollPassPct >= 40
-                        ? "text-emerald-400"
-                        : m.rollPassPct > 0
-                        ? "text-amber-400"
-                        : "text-red-400"
-                    }
-                  >
-                    {m.rollPassPct}%
-                  </span>
-                </div>
-              )}
-              {(m.singleBranchContinuous ||
-                (analysis?.task.maxCartesianSpeedMs ?? 0) > 0 ||
-                (analysis?.task.maxAngularSpeedDegS ?? 0) > 0) && (
-                <div
-                  className="flex items-center gap-1.5"
-                  title="Single-branch continuity & guaranteed isotropic linear/angular TCP velocity within URDF joint speed limits"
-                >
-                  {m.singleBranchContinuous && (
-                    <span className="rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold text-emerald-300">
-                      1-BRANCH
-                    </span>
-                  )}
-                  <span className="text-zinc-400">v/ω</span>
-                  <span className="text-zinc-200">
-                    {m.meanMaxLinearSpeedMs.toFixed(2)}m/s · {m.meanMaxAngularSpeedDegS}°/s
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center gap-1.5" title="Mean normalized Yoshikawa manipulability w / w_max">
-                <span className="text-zinc-400">w/w_max</span>
-                <span className="text-zinc-200">
-                  {(m.meanManipulabilityNorm * 100).toFixed(0)}%
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5" title="Peak static gravity torque utilization ‖τ_g / τ_max‖∞">
-                <span className="text-zinc-400">τ/τ_max</span>
-                <span
-                  className={
-                    m.maxTorqueUtilizationPct > 100
-                      ? "font-semibold text-red-400"
-                      : m.maxTorqueUtilizationPct > 75
-                      ? "text-amber-400"
-                      : "text-zinc-200"
-                  }
-                >
-                  {m.maxTorqueUtilizationPct}%
-                </span>
+              <div className="flex items-center gap-1.5" title="Target Grid pass percentage">
+                <span className="text-zinc-400">Target Grid</span>
+                <span className={verdictText}>{m.targetCoveragePct}%</span>
               </div>
             </div>
           </>
@@ -233,19 +178,6 @@ export function HeaderBar({
 
       {/* Right: Functional Actions */}
       <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          onClick={onOpenEnvision}
-          className="flex items-center gap-1.5 rounded border border-[#2d323e] bg-[#1a1d24] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-[#222630]"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-400" />
-          <span>Optimize</span>
-          {bestCandidate && bestCandidate.deltaCoveragePct > 2 && (
-            <span className="font-mono text-[10px] font-semibold text-emerald-400">
-              +{bestCandidate.deltaCoveragePct.toFixed(0)}%
-            </span>
-          )}
-        </button>
-
         <button
           onClick={onOpenReport}
           className="flex items-center gap-1.5 rounded border border-[#2d323e] bg-[#1a1d24] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-[#222630]"

@@ -129,6 +129,8 @@ export interface TargetZone {
   center: Vec3;
   /** Full extents [dx, dy, dz] in meters (for cylinder: dx=diameter, dy=diameter, dz=height). */
   size: Vec3;
+  /** Orientation [roll, pitch, yaw] in radians. */
+  rpy?: Vec3;
 }
 
 export interface ObstacleBox {

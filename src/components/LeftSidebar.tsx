@@ -192,6 +192,7 @@ export function LeftSidebar({
   const [showZipHelp, setShowZipHelp] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [showMathDetails, setShowMathDetails] = useState(false);
+  const [showOptimizer, setShowOptimizer] = useState(false);
   const [envisionFilter, setEnvisionFilter] = useState<"all" | "current-arm" | "other-arms">("all");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -805,16 +806,154 @@ export function LeftSidebar({
               onClick={() => onStepChange("scene")}
               className="flex w-full items-center justify-center gap-1.5 rounded bg-blue-600 py-2 text-[11px] font-medium text-white transition hover:bg-blue-500"
             >
-              <span>Next: Place Scene &amp; Waypoints</span>
+              <span>Next: Target Grid &amp; Scene</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
       )}
 
-      {/* ==================== STEP 2: SCENE (OBSTACLES, MOUNT & 3D WAYPOINTS) ==================== */}
+      {/* ==================== STEP 2: SCENE (TARGET GRID, MOUNT & OBSTACLES) ==================== */}
       {activeStep === "scene" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto divide-y divide-[#222630]">
+          {/* Target Grid (Work Zone) — Position, Size, Shape & Roll/Pitch/Yaw Orientation */}
+          <div className="p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-semibold text-zinc-200">
+                  Target Grid (Work Zone)
+                </div>
+                <div className="text-[10px] text-zinc-500">
+                  Position, size &amp; rotate the 3D probe grid live
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onTaskChange({
+                    ...task,
+                    targetZone: {
+                      ...task.targetZone,
+                      center: [0.46, 0, 0.22],
+                      size: [0.42, 0.34, 0.16],
+                      rpy: [0, 0, 0],
+                    },
+                  })
+                }
+                className="text-[10px] text-zinc-500 hover:text-sky-300"
+              >
+                Reset
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  { id: "box", label: "3D Box" },
+                  { id: "surface", label: "2D Surface" },
+                  { id: "cylinder", label: "Cylinder" },
+                ] as const
+              ).map((sh) => (
+                <button
+                  key={sh.id}
+                  type="button"
+                  onClick={() =>
+                    onTaskChange({
+                      ...task,
+                      targetZone: { ...task.targetZone, shape: sh.id },
+                    })
+                  }
+                  className={`rounded border py-1 text-[10px] font-medium transition ${
+                    task.targetZone.shape === sh.id
+                      ? "border-sky-500 bg-sky-500/15 text-sky-200"
+                      : "border-[#272b34] bg-[#101216] text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {sh.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Center Position X, Y, Z */}
+            <div className="grid grid-cols-3 gap-2">
+              {(["X", "Y", "Z"] as const).map((axis, idx) => (
+                <label key={axis} className="space-y-0.5">
+                  <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                    <span>Pos {axis}</span>
+                    <span className="text-zinc-200 tabular">{task.targetZone.center[idx].toFixed(2)}m</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={idx === 2 ? -0.2 : -0.9}
+                    max={idx === 2 ? 1.1 : 0.9}
+                    step={0.02}
+                    value={task.targetZone.center[idx]}
+                    onChange={(e) => {
+                      const next: Vec3 = [...task.targetZone.center];
+                      next[idx] = Number(e.target.value);
+                      onTaskChange({ ...task, targetZone: { ...task.targetZone, center: next } });
+                    }}
+                    className="w-full"
+                  />
+                </label>
+              ))}
+            </div>
+
+            {/* Extents W, D, H */}
+            <div className="grid grid-cols-3 gap-2">
+              {(["W", "D", "H"] as const).map((dim, idx) => (
+                <label key={dim} className="space-y-0.5">
+                  <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                    <span>Size {dim}</span>
+                    <span className="text-zinc-200 tabular">{(task.targetZone.size[idx] * 100).toFixed(0)}cm</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.06}
+                    max={1.0}
+                    step={0.02}
+                    value={task.targetZone.size[idx]}
+                    onChange={(e) => {
+                      const next: Vec3 = [...task.targetZone.size];
+                      next[idx] = Number(e.target.value);
+                      onTaskChange({ ...task, targetZone: { ...task.targetZone, size: next } });
+                    }}
+                    className="w-full"
+                  />
+                </label>
+              ))}
+            </div>
+
+            {/* Orientation Roll, Pitch, Yaw */}
+            <div className="grid grid-cols-3 gap-2">
+              {(["Roll", "Pitch", "Yaw"] as const).map((ang, idx) => {
+                const rpy = task.targetZone.rpy ?? [0, 0, 0];
+                const deg = Math.round(rpy[idx] * RAD2DEG);
+                return (
+                  <label key={ang} className="space-y-0.5">
+                    <div className="flex justify-between font-mono text-[9px] text-zinc-400">
+                      <span>{ang}</span>
+                      <span className="text-sky-300 tabular">{deg}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-180}
+                      max={180}
+                      step={5}
+                      value={deg}
+                      onChange={(e) => {
+                        const next: Vec3 = [...rpy];
+                        next[idx] = Number(e.target.value) * DEG2RAD;
+                        onTaskChange({ ...task, targetZone: { ...task.targetZone, rpy: next } });
+                      }}
+                      className="w-full"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Draggable 3D Obstacles */}
           <div className="p-3 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -823,7 +962,7 @@ export function LeftSidebar({
                   Scene Obstacles ({task.obstacles.length})
                 </div>
                 <div className="text-[10px] text-zinc-500">
-                  Click any obstacle in 3D or below to drag it
+                  Add keep-out zones and drag them in 3D
                 </div>
               </div>
               {task.obstacles.length > 0 && (
@@ -940,136 +1079,8 @@ export function LeftSidebar({
                     </div>
                   );
                 })}
-                {selectedObstacleId && (
-                  <div className="text-[10px] text-blue-300">
-                    Drag the RGB arrows in 3D to move the selected obstacle.
-                  </div>
-                )}
               </div>
             )}
-          </div>
-
-          {/* Must-Reach 3D Waypoints */}
-          <div className="p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-semibold text-zinc-200">
-                  Must-Reach 3D Waypoints ({waypoints.length})
-                </div>
-                <div className="text-[10px] text-zinc-500">
-                  Magenta markers + X/Y/Z legs measured from datum
-                </div>
-              </div>
-              {waypoints.length > 0 && (
-                <button
-                  onClick={onClearWaypoints}
-                  className="text-[10px] text-zinc-500 hover:text-red-400"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between rounded border border-[#252830] bg-[#101216] px-2 py-1 text-[10px]">
-              <span className="text-zinc-400">Measure Datum</span>
-              <div className="flex gap-1">
-                {(
-                  [
-                    { id: "base", label: "Robot Base" },
-                    { id: "world", label: "World (0,0,0)" },
-                  ] as const
-                ).map((d) => (
-                  <button
-                    key={d.id}
-                    onClick={() => onWaypointDatumChange(d.id)}
-                    className={`rounded-sm px-1.5 py-0.5 font-mono text-[10px] transition ${
-                      waypointDatum === d.id
-                        ? "bg-cyan-500/20 font-semibold text-cyan-300"
-                        : "text-zinc-500 hover:text-zinc-200"
-                    }`}
-                  >
-                    {d.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              onClick={() =>
-                onInteractionModeChange(interactionMode === "waypoint" ? "ik" : "waypoint")
-              }
-              className={`flex w-full items-center justify-center gap-1.5 rounded border py-1.5 text-[11px] font-medium transition ${
-                interactionMode === "waypoint"
-                  ? "border-fuchsia-500 bg-fuchsia-500/20 text-fuchsia-200"
-                  : "border-[#2d323e] bg-[#181b22] text-zinc-200 hover:border-zinc-500"
-              }`}
-            >
-              <MapPin className="h-3.5 w-3.5" />
-              {interactionMode === "waypoint"
-                ? "Click anywhere in 3D to pin a waypoint (Active)"
-                : "Pin Waypoints in 3D"}
-            </button>
-
-            {waypoints.length > 0 && (() => {
-              const datum: Vec3 = waypointDatum === "base" ? mount.basePosition : [0, 0, 0];
-              const fmtS = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
-              return (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between font-mono text-[10px] text-zinc-400">
-                    <span>
-                      Feasible: <span className="text-fuchsia-300">{feasibleWpCount}/{waypoints.length}</span>
-                    </span>
-                    <span className="text-cyan-400/90">
-                      from {waypointDatum === "base" ? "Base" : "Origin"}
-                    </span>
-                  </div>
-                  {waypoints.map((wp) => {
-                    const dx = wp.position[0] - datum[0];
-                    const dy = wp.position[1] - datum[1];
-                    const dz = wp.position[2] - datum[2];
-                    const dist = Math.hypot(dx, dy, dz);
-                    return (
-                      <div
-                        key={wp.id}
-                        onClick={() => onPoseToWaypoint(wp)}
-                        className="flex cursor-pointer items-center justify-between rounded border border-[#252830] bg-[#101216] px-2.5 py-1.5 hover:border-fuchsia-500/50"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                                wp.feasible ? "bg-fuchsia-400" : wp.reachable ? "bg-amber-400" : "bg-red-500"
-                              }`}
-                            />
-                            <span className="font-medium text-zinc-100">{wp.label}</span>
-                            <span className="font-mono text-[10px] text-cyan-300 tabular">
-                              ‖Δ‖ {dist.toFixed(2)} m
-                            </span>
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap gap-2 pl-4 font-mono text-[9px] tabular">
-                            <span className="text-red-400">ΔX {fmtS(dx)}m</span>
-                            <span className="text-emerald-400">ΔY {fmtS(dy)}m</span>
-                            <span className="text-blue-400">ΔZ {fmtS(dz)}m</span>
-                          </div>
-                          {wp.reason && (
-                            <div className="mt-0.5 pl-4 text-[9px] text-amber-300/90">{wp.reason}</div>
-                          )}
-                        </div>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteWaypoint(wp.id);
-                          }}
-                          className="text-zinc-500 hover:text-red-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })()}
           </div>
 
           {/* Robot Base Mount */}
@@ -1450,117 +1461,103 @@ export function LeftSidebar({
             )}
           </div>
 
-          {/* Inline Mount & Arm Optimizer */}
-          <div className="p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-semibold text-zinc-200">
-                  Better Mounts &amp; Arms
-                </div>
-                <div className="text-[10px] text-zinc-500">
-                  Hover or click Preview to compare in 3D
-                </div>
-              </div>
-              <button
-                onClick={onRunEnvision}
-                disabled={isEnvisioning}
-                className="flex items-center gap-1 rounded border border-[#2d323e] bg-[#1a1d24] px-2 py-1 text-[10px] text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3 w-3 ${isEnvisioning ? "animate-spin" : ""}`} />
-                Re-run
-              </button>
-            </div>
+          {/* Collapsible Mount & Arm Optimizer */}
+          <div className="p-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowOptimizer((v) => !v)}
+              className="flex w-full items-center justify-between text-left text-[11px] font-medium text-zinc-300 hover:text-white"
+            >
+              <span className="flex items-center gap-1.5">
+                <RefreshCw className={`h-3.5 w-3.5 text-zinc-500 ${isEnvisioning ? "animate-spin" : ""}`} />
+                Better Mounts &amp; Arms
+              </span>
+              {showOptimizer ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </button>
 
-            <div className="grid grid-cols-3 gap-1 rounded bg-[#101216] p-0.5">
-              {(
-                [
-                  { id: "all", label: "All" },
-                  { id: "current-arm", label: "This Arm" },
-                  { id: "other-arms", label: "Other Arms" },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => setEnvisionFilter(f.id)}
-                  className={`rounded-sm py-1 text-[10px] font-medium transition ${
-                    envisionFilter === f.id
-                      ? "bg-[#252a35] text-white"
-                      : "text-zinc-500 hover:text-zinc-300"
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="divide-y divide-[#222630] rounded border border-[#252830] bg-[#101216]">
-              {filteredCandidates.length === 0 ? (
-                <div className="p-3 text-center space-y-2">
-                  <div className="text-[10px] text-zinc-400">
-                    {isEnvisioning
-                      ? "Evaluating mounts & alternative arms..."
-                      : "Compare mount poses & alternative robot arms on demand"}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isEnvisioning}
-                    onClick={onRunEnvision}
-                    className="inline-flex items-center gap-1.5 rounded bg-[#222630] px-2.5 py-1 text-[10px] font-medium text-zinc-100 hover:bg-blue-600 disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${isEnvisioning ? "animate-spin" : ""}`} />
-                    {isEnvisioning ? "Optimizing..." : "Find Better Mounts & Arms"}
-                  </button>
-                </div>
-              ) : (
-                filteredCandidates.slice(0, 6).map((c, idx) => {
-                const isGhosting = ghostCandidateId === c.id;
-                return (
-                  <div
-                    key={c.id}
-                    onMouseEnter={() => onHoverGhost(c)}
-                    onMouseLeave={() => {
-                      if (!isGhosting) onHoverGhost(null);
-                    }}
-                    className={`p-2 transition ${isGhosting ? "bg-blue-500/10" : "hover:bg-[#171a21]"}`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="truncate text-[11px] font-medium text-zinc-100">
-                          <span className="mr-1 font-mono text-[10px] text-zinc-500">#{idx + 1}</span>
-                          {c.title}
-                        </div>
-                        <div className="truncate text-[9px] text-zinc-500">{c.subtitle}</div>
-                      </div>
-                      <div className="shrink-0 font-mono text-[11px] font-semibold text-emerald-400 tabular">
-                        {c.targetCoveragePct}%
-                      </div>
-                    </div>
-
-                    <div className="mt-1.5 flex items-center justify-end gap-1">
+            {showOptimizer && (
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="grid flex-1 grid-cols-3 gap-1 rounded bg-[#101216] p-0.5">
+                    {(
+                      [
+                        { id: "all", label: "All" },
+                        { id: "current-arm", label: "This Arm" },
+                        { id: "other-arms", label: "Other" },
+                      ] as const
+                    ).map((f) => (
                       <button
-                        onClick={() => onHoverGhost(isGhosting ? null : c)}
-                        className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] ${
-                          isGhosting
-                            ? "border-blue-500 bg-blue-600 text-white"
-                            : "border-[#2d323e] bg-[#181b22] text-zinc-300 hover:border-zinc-500"
+                        key={f.id}
+                        onClick={() => setEnvisionFilter(f.id)}
+                        className={`rounded-sm py-1 text-[10px] font-medium transition ${
+                          envisionFilter === f.id
+                            ? "bg-[#252a35] text-white"
+                            : "text-zinc-500 hover:text-zinc-300"
                         }`}
                       >
-                        <Eye className="h-3 w-3" />
-                        {isGhosting ? "Pinned" : "Preview"}
+                        {f.label}
                       </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={onRunEnvision}
+                    disabled={isEnvisioning}
+                    className="rounded border border-[#2d323e] bg-[#1a1d24] px-2 py-1 text-[10px] text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+                  >
+                    {isEnvisioning ? "..." : "Run"}
+                  </button>
+                </div>
+
+                <div className="divide-y divide-[#222630] rounded border border-[#252830] bg-[#101216]">
+                  {filteredCandidates.length === 0 ? (
+                    <div className="p-3 text-center">
                       <button
-                        onClick={() => onApplyCandidate(c)}
-                        className="flex items-center gap-1 rounded bg-[#252a35] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-blue-600"
+                        type="button"
+                        disabled={isEnvisioning}
+                        onClick={onRunEnvision}
+                        className="inline-flex items-center gap-1.5 rounded bg-[#222630] px-2.5 py-1 text-[10px] font-medium text-zinc-100 hover:bg-blue-600 disabled:opacity-50"
                       >
-                        <Check className="h-3 w-3" />
-                        Apply
+                        <RefreshCw className={`h-3 w-3 ${isEnvisioning ? "animate-spin" : ""}`} />
+                        {isEnvisioning ? "Evaluating..." : "Find Better Mounts & Arms"}
                       </button>
                     </div>
-                  </div>
-                );
-              })
-              )}
-            </div>
+                  ) : (
+                    filteredCandidates.slice(0, 6).map((c, idx) => {
+                      const isGhosting = ghostCandidateId === c.id;
+                      return (
+                        <div
+                          key={c.id}
+                          className={`p-2 transition ${isGhosting ? "bg-blue-500/10" : "hover:bg-[#171a21]"}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-[11px] font-medium text-zinc-100">
+                                <span className="mr-1 font-mono text-[10px] text-zinc-500">#{idx + 1}</span>
+                                {c.title}
+                              </div>
+                              <div className="truncate text-[9px] text-zinc-500">{c.subtitle}</div>
+                            </div>
+                            <div className="shrink-0 font-mono text-[11px] font-semibold text-emerald-400 tabular">
+                              {c.targetCoveragePct}%
+                            </div>
+                          </div>
+
+                          <div className="mt-1.5 flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => onApplyCandidate(c)}
+                              className="flex items-center gap-1 rounded bg-[#252a35] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-blue-600"
+                            >
+                              <Check className="h-3 w-3" />
+                              Apply
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

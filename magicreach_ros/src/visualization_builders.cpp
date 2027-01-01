@@ -483,6 +483,78 @@ visualization_msgs::msg::MarkerArray buildLiveGizmosMsg(
     arr.markers.push_back(std::move(om));
   }
 
+  // 5. Live Oriented Target Grid / Work Zone wireframe (sky blue LINE_LIST + local orientation axes)
+  {
+    const auto& tz = task.target_zone;
+    const magicreach::Mat3 Rz =
+        (Eigen::AngleAxisd(tz.rpy.z(), magicreach::Vec3::UnitZ()) *
+         Eigen::AngleAxisd(tz.rpy.y(), magicreach::Vec3::UnitY()) *
+         Eigen::AngleAxisd(tz.rpy.x(), magicreach::Vec3::UnitX()))
+            .toRotationMatrix();
+    auto wire = baseMarker("target_zone_box", 50, visualization_msgs::msg::Marker::LINE_LIST);
+    wire.scale.x = 0.004;
+    wire.color = rgba(0.22f, 0.74f, 0.97f, 0.85f);
+
+    if (tz.shape == "cylinder") {
+      constexpr int kSeg = 24;
+      const double r = 0.5 * tz.size.x();
+      const double hz = 0.5 * tz.size.z();
+      for (int i = 0; i < kSeg; ++i) {
+        const double a0 = 2.0 * magicreach::kPi * i / kSeg;
+        const double a1 = 2.0 * magicreach::kPi * (i + 1) / kSeg;
+        const magicreach::Vec3 t0 = tz.center + Rz * magicreach::Vec3(r * std::cos(a0), r * std::sin(a0), hz);
+        const magicreach::Vec3 t1 = tz.center + Rz * magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), hz);
+        const magicreach::Vec3 b0 = tz.center + Rz * magicreach::Vec3(r * std::cos(a0), r * std::sin(a0), -hz);
+        const magicreach::Vec3 b1 = tz.center + Rz * magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), -hz);
+        wire.points.push_back(toPt(t0)); wire.points.push_back(toPt(t1));
+        wire.points.push_back(toPt(b0)); wire.points.push_back(toPt(b1));
+        if (i % 6 == 0) {
+          wire.points.push_back(toPt(b0)); wire.points.push_back(toPt(t0));
+        }
+      }
+    } else {
+      const double hx = 0.5 * tz.size.x();
+      const double hy = 0.5 * tz.size.y();
+      const double hz = (tz.shape == "surface") ? 0.002 : 0.5 * tz.size.z();
+      const magicreach::Vec3 c[8] = {
+          tz.center + Rz * magicreach::Vec3(-hx, -hy, -hz),
+          tz.center + Rz * magicreach::Vec3(+hx, -hy, -hz),
+          tz.center + Rz * magicreach::Vec3(+hx, +hy, -hz),
+          tz.center + Rz * magicreach::Vec3(-hx, +hy, -hz),
+          tz.center + Rz * magicreach::Vec3(-hx, -hy, +hz),
+          tz.center + Rz * magicreach::Vec3(+hx, -hy, +hz),
+          tz.center + Rz * magicreach::Vec3(+hx, +hy, +hz),
+          tz.center + Rz * magicreach::Vec3(-hx, +hy, +hz),
+      };
+      constexpr int kE[12][2] = {
+          {0, 1}, {1, 2}, {2, 3}, {3, 0},
+          {4, 5}, {5, 6}, {6, 7}, {7, 4},
+          {0, 4}, {1, 5}, {2, 6}, {3, 7},
+      };
+      for (const auto& e : kE) {
+        wire.points.push_back(toPt(c[e[0]]));
+        wire.points.push_back(toPt(c[e[1]]));
+      }
+    }
+    arr.markers.push_back(std::move(wire));
+
+    // RGB local orientation triad at Target Zone center so Roll/Pitch/Yaw orientation is unmistakable
+    auto axes = baseMarker("target_zone_box", 51, visualization_msgs::msg::Marker::LINE_LIST);
+    axes.scale.x = 0.006;
+    axes.color = rgba(1.0f, 1.0f, 1.0f, 0.95f);
+    const double al = std::clamp(std::min(tz.size.x(), tz.size.y()) * 0.45, 0.06, 0.16);
+    const magicreach::Vec3 ax_x = tz.center + Rz * magicreach::Vec3(al, 0, 0);
+    const magicreach::Vec3 ax_y = tz.center + Rz * magicreach::Vec3(0, al, 0);
+    const magicreach::Vec3 ax_z = tz.center + Rz * magicreach::Vec3(0, 0, al);
+    axes.points = {toPt(tz.center), toPt(ax_x), toPt(tz.center), toPt(ax_y), toPt(tz.center), toPt(ax_z)};
+    axes.colors = {
+        rgba(0.95f, 0.25f, 0.25f, 0.95f), rgba(0.95f, 0.25f, 0.25f, 0.95f),
+        rgba(0.15f, 0.85f, 0.40f, 0.95f), rgba(0.15f, 0.85f, 0.40f, 0.95f),
+        rgba(0.25f, 0.55f, 0.98f, 0.95f), rgba(0.25f, 0.55f, 0.98f, 0.95f),
+    };
+    arr.markers.push_back(std::move(axes));
+  }
+
   return arr;
 }
 

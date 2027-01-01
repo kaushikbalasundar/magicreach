@@ -178,45 +178,17 @@ export function ViewportOverlay({
           <button
             onClick={() => {
               onInteractionModeChange("ik");
-              if (interactionMode === "ik") onToggleClickToIk();
+              onToggleClickToIk();
             }}
-            title="Click anywhere in 3D to pose the arm via live IK and inspect tool-Z spin Δθz"
+            title="Click anywhere in 3D to pose the arm via live IK and measure Δ(X, Y, Z) from Robot Base"
             className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
-              interactionMode === "ik" && clickToIkEnabled
+              clickToIkEnabled
                 ? "border-blue-500/70 bg-blue-500/15 text-blue-200"
                 : "border-[#272b34] bg-[#13151a]/95 text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Crosshair className="h-3.5 w-3.5" />
             IK Probe
-          </button>
-
-          <button
-            onClick={() =>
-              onInteractionModeChange(interactionMode === "waypoint" ? "ik" : "waypoint")
-            }
-            title="Click in 3D to pin must-reach task waypoints"
-            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
-              interactionMode === "waypoint"
-                ? "border-emerald-500/80 bg-emerald-500/20 text-emerald-200"
-                : "border-[#272b34] bg-[#13151a]/95 text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            <MapPin className="h-3.5 w-3.5" />
-            Pin Waypoint
-          </button>
-
-          <button
-            onClick={onToggleEllipsoid}
-            title="Toggle 3D manipulability ellipsoid at TCP"
-            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
-              showEllipsoid
-                ? "border-[#3c4352] bg-[#222630] text-zinc-100"
-                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            <Orbit className="h-3.5 w-3.5" />
-            Ellipsoid
           </button>
 
           <button
@@ -230,19 +202,6 @@ export function ViewportOverlay({
           >
             <AlertTriangle className="h-3.5 w-3.5" />
             Singularities
-          </button>
-
-          <button
-            onClick={onToggleObstacles}
-            title="Toggle scene obstacles"
-            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
-              showObstacles
-                ? "border-[#3c4352] bg-[#222630] text-zinc-100"
-                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            {showObstacles ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            Obstacles
           </button>
 
           <button
@@ -383,25 +342,15 @@ export function ViewportOverlay({
         <div className="mt-1.5 flex flex-wrap items-center gap-3 border-t border-[#222630] pt-1.5 text-[10px] text-zinc-400">
           {vizMode === "bubbles" && (
             <>
-              <div className="flex items-center gap-0.5 rounded bg-[#0e1014] p-0.5">
-                {BUBBLE_SHAPES.map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => onBubbleShapeChange(s.id)}
-                    className={`rounded-sm px-1.5 py-0.5 text-[10px] transition ${
-                      bubbleShape === s.id
-                        ? "bg-emerald-600/25 font-semibold text-emerald-300"
-                        : "text-zinc-500 hover:text-zinc-200"
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-              {solvedVolume && (
-                <span className="font-mono text-zinc-200 tabular">
-                  Feasible: <strong className="text-emerald-400">{solvedVolume.shapes[bubbleShape].volumeLiters} L</strong>
-                  {" · "}ρ(p) ≥ {solvedVolume.thresholdPct}% · {solvedVolume.shapes[bubbleShape].dimensionsLabel}
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                {solvedVolume && workspaceSolved
+                  ? `${solvedVolume.shapes[bubbleShape].label}: ${solvedVolume.shapes[bubbleShape].volumeLiters} L`
+                  : "Feasible envelope"}
+              </span>
+              {showSingularities && (
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" /> Singularities
                 </span>
               )}
             </>

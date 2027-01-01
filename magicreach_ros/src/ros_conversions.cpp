@@ -75,6 +75,7 @@ magicreach_interfaces::msg::TaskConstraints toMsg(const magicreach::TaskConstrai
   msg.max_angular_speed_deg_s = t.max_angular_speed_deg_s;
   msg.target_center = toArr(t.target_zone.center);
   msg.target_size = toArr(t.target_zone.size);
+  msg.target_rpy = toArr(t.target_zone.rpy);
   msg.target_shape = t.target_zone.shape;
   for (const auto& o : t.obstacles) {
     magicreach_interfaces::msg::ObstacleBox ob;
@@ -260,6 +261,7 @@ magicreach::TaskConstraints fromMsg(const magicreach_interfaces::msg::TaskConstr
   if (t.target_size[0] > 0.01 && t.target_size[1] > 0.01 && t.target_size[2] > 0.01) {
     out.target_zone.center = fromArr(t.target_center);
     out.target_zone.size = fromArr(t.target_size);
+    out.target_zone.rpy = fromArr(t.target_rpy);
     out.target_zone.shape = t.target_shape.empty() ? "box" : t.target_shape;
   }
   for (const auto& ob : t.obstacles) {

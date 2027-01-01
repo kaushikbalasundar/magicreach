@@ -63,6 +63,10 @@ bool samplingTaskEqual(const magicreach::TaskConstraints& a,
   if (a.enforce_single_branch != b.enforce_single_branch) return false;
   if (std::abs(a.max_linear_speed_ms - b.max_linear_speed_ms) > 1e-4) return false;
   if (std::abs(a.max_angular_speed_deg_s - b.max_angular_speed_deg_s) > 1e-3) return false;
+  if (a.target_zone.shape != b.target_zone.shape) return false;
+  if ((a.target_zone.center - b.target_zone.center).norm() > 1e-4) return false;
+  if ((a.target_zone.size - b.target_zone.size).norm() > 1e-4) return false;
+  if ((a.target_zone.rpy - b.target_zone.rpy).norm() > 1e-4) return false;
   if (a.obstacles.size() != b.obstacles.size()) return false;
   for (size_t i = 0; i < a.obstacles.size(); ++i) {
     if (a.obstacles[i].id != b.obstacles[i].id ||

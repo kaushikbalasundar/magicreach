@@ -41,6 +41,7 @@ interface ZenohViewportProps {
   showEllipsoid: boolean;
   showSingularities: boolean;
   showObstacles: boolean;
+  showTargetZoneBox: boolean;
   publishPointActive: boolean;
   pinGroundZ?: number;
   onPointClicked?: (pt: [number, number, number]) => void;
@@ -49,8 +50,9 @@ interface ZenohViewportProps {
 
 /**
  * Pure upstream zenoh-ros-web/viz 3D ROS 2 viewport.
- * Renders /robot_description (official STL/DAE CAD meshes), /tf, /joint_states (effort),
- * /magicreach/workspace_markers (Surface Nets iso-surface, singularities, approach cone, spin spiral, ellipsoid),
+ * Renders /robot_description (official STL/DAE CAD meshes), /tf, /joint_states,
+ * /magicreach/workspace_markers (Surface Nets / inscribed shapes, singularities, target grid),
+ * /magicreach/live_gizmos (approach cone, spin spiral, ellipsoid, obstacles, oriented target zone),
  * /magicreach/workspace_cloud (GPU color-by switching), and /magicreach/obstacles InteractiveMarkers.
  */
 export function ZenohViewport({
@@ -59,6 +61,7 @@ export function ZenohViewport({
   showEllipsoid,
   showSingularities,
   showObstacles,
+  showTargetZoneBox,
   publishPointActive,
   pinGroundZ = 0.25,
   onPointClicked,
@@ -145,7 +148,7 @@ export function ZenohViewport({
         const gizmos = created.addDisplay("marker-array", {
           topic: "/magicreach/live_gizmos",
           qos: QoS.transientLocal,
-          namespaces: ["approach_cone", "spin_spiral", "obstacles"],
+          namespaces: ["approach_cone", "spin_spiral", "obstacles", "target_zone_box"],
         });
         const ellipsoid = created.addDisplay("marker-array", {
           topic: "/magicreach/live_gizmos",
@@ -216,11 +219,10 @@ export function ZenohViewport({
     singularities?.setOptions({ alpha: showSingularities ? 1.0 : 0.0 });
     grid?.setOptions({ alpha: vizMode === "target-grid" ? 1.0 : 0.0 });
     ellipsoid?.setOptions({ alpha: showEllipsoid ? 1.0 : 0.0 });
-    gizmos?.setOptions({
-      namespaces: showObstacles
-        ? ["approach_cone", "spin_spiral", "obstacles"]
-        : ["approach_cone", "spin_spiral"],
-    });
+    const gizmoNs = ["approach_cone", "spin_spiral"];
+    if (showObstacles) gizmoNs.push("obstacles");
+    if (showTargetZoneBox || vizMode === "target-grid") gizmoNs.push("target_zone_box");
+    gizmos?.setOptions({ namespaces: gizmoNs });
 
     const isCloud =
       vizMode === "useful" ||
@@ -278,7 +280,7 @@ export function ZenohViewport({
     if (obstacles) {
       obstacles.setOptions({ showDescriptions: showObstacles });
     }
-  }, [vizMode, showEllipsoid, showSingularities, showObstacles]);
+  }, [vizMode, showEllipsoid, showSingularities, showObstacles, showTargetZoneBox]);
 
   // Toggle native zenoh-ros-web Publish Point tool for Click-to-IK & Pin Waypoint
   useEffect(() => {

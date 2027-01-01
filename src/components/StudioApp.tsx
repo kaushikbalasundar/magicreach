@@ -455,28 +455,23 @@ export function StudioApp() {
         setLiveCollisionLabel(
           resp.collision_free ? null : resp.colliding_object || "Collision"
         );
-        if (interactionMode === "waypoint") {
-          const wpNum = wpCounterRef.current++;
-          const id = `wp-${Date.now().toString(36)}-${wpNum}`;
-          const label = `WP ${wpNum}`;
-          setWaypoints((prev) => [
-            ...prev,
-            {
-              id,
-              label,
-              position: pt,
-              reachable: resp.success,
-              feasible: resp.success && resp.collision_free,
-              reason: !resp.success
-                ? "Out of reach / approach cone"
-                : !resp.collision_free
-                ? `Collision: ${resp.colliding_object}`
-                : undefined,
-              achievableRzDeg: resp.achievable_spin_deg,
-              jointAngles: uiIk.jointAngles,
-            },
-          ]);
-        }
+        // IK Probe click poses the arm AND drops a single clean measurement marker from Robot Base
+        setWaypoints([
+          {
+            id: "ik-probe",
+            label: "Probe",
+            position: pt,
+            reachable: resp.success,
+            feasible: resp.success && resp.collision_free,
+            reason: !resp.success
+              ? "Out of reach / approach cone"
+              : !resp.collision_free
+              ? `Collision: ${resp.colliding_object}`
+              : undefined,
+            achievableRzDeg: resp.achievable_spin_deg,
+            jointAngles: uiIk.jointAngles,
+          },
+        ]);
       } catch {
         // ignore transient timeout
       }
@@ -696,7 +691,8 @@ export function StudioApp() {
             showEllipsoid={showEllipsoid}
             showSingularities={showSingularities}
             showObstacles={showObstacles}
-            publishPointActive={clickToIkEnabled || interactionMode === "waypoint"}
+            showTargetZoneBox={activeStep === "scene" || vizMode === "target-grid"}
+            publishPointActive={clickToIkEnabled}
             pinGroundZ={mount.basePosition[2] + 0.25}
             onPointClicked={handlePointClicked}
           />
@@ -721,6 +717,13 @@ export function StudioApp() {
                     {latest.label} from {waypointDatum === "base" ? "Robot Base" : "World"}
                   </span>
                   <span className="text-cyan-300">‖Δ‖ {dist.toFixed(3)} m</span>
+                  <button
+                    onClick={() => setWaypoints([])}
+                    className="ml-1 text-[10px] text-zinc-500 hover:text-zinc-200"
+                    title="Clear probe marker"
+                  >
+                    ×
+                  </button>
                 </div>
                 <div className="mt-1 flex gap-3 text-[10px]">
                   <span className="text-red-400">ΔX {fmtS(dx)} m</span>

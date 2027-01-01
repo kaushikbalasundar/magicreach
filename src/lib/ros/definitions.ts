@@ -58,6 +58,7 @@ float64 max_linear_speed_ms
 float64 max_angular_speed_deg_s
 float64[3] target_center
 float64[3] target_size
+float64[3] target_rpy
 string target_shape
 magicreach_interfaces/ObstacleBox[] obstacles
 `,

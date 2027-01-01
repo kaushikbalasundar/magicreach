@@ -97,6 +97,7 @@ struct TargetZone {
   std::string shape{"box"};  // box | surface | cylinder
   Vec3 center{0.46, 0.0, 0.22};
   Vec3 size{0.42, 0.34, 0.16};
+  Vec3 rpy{0.0, 0.0, 0.0};  // [roll, pitch, yaw] in radians
 };
 
 struct TaskConstraints {

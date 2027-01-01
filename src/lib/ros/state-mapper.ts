@@ -111,6 +111,7 @@ export function uiTaskToRos(
     max_angular_speed_deg_s: t.maxAngularSpeedDegS ?? 0,
     target_center: [...t.targetZone.center],
     target_size: [...t.targetZone.size],
+    target_rpy: [...(t.targetZone.rpy ?? [0, 0, 0])],
     target_shape: t.targetZone.shape,
     obstacles: t.obstacles.map((o) => ({
       id: o.id,
@@ -153,6 +154,7 @@ export function rosStateToUiAnalysis(st: RosWorkspaceState): {
       shape: (st.task.target_shape as "box" | "surface" | "cylinder") || "box",
       center: toVec3(st.task.target_center, [0.46, 0, 0.22]),
       size: toVec3(st.task.target_size, [0.42, 0.34, 0.16]),
+      rpy: toVec3(st.task.target_rpy, [0, 0, 0]),
     },
     approach: {
       mode: (st.task.approach_mode as ApproachMode) || "any",

@@ -20,11 +20,20 @@ namespace magicreach {
 
 namespace {
 
+Mat3 targetZoneRotation(const Vec3& rpy) {
+  return (Eigen::AngleAxisd(rpy.z(), Vec3::UnitZ()) *
+          Eigen::AngleAxisd(rpy.y(), Vec3::UnitY()) *
+          Eigen::AngleAxisd(rpy.x(), Vec3::UnitX()))
+      .toRotationMatrix();
+}
+
 bool isPointInTargetZone(const Vec3& p, const TargetZone& z) {
   constexpr double eps = 1e-6;
-  const double dx = std::abs(p.x() - z.center.x());
-  const double dy = std::abs(p.y() - z.center.y());
-  const double dz = std::abs(p.z() - z.center.z());
+  const Mat3 R = targetZoneRotation(z.rpy);
+  const Vec3 loc = R.transpose() * (p - z.center);
+  const double dx = std::abs(loc.x());
+  const double dy = std::abs(loc.y());
+  const double dz = std::abs(loc.z());
   if (z.shape == "cylinder") {
     const double r = z.size.x() * 0.5 + eps;
     return dx * dx + dy * dy <= r * r && dz <= z.size.z() * 0.5 + eps;
@@ -39,6 +48,7 @@ std::vector<Vec3> generateTargetGridPoints(const TargetZone& z,
   const int nx = std::max(1, dims[0]);
   const int ny = std::max(1, dims[1]);
   const int nz = (z.shape == "surface") ? 1 : std::max(1, dims[2]);
+  const Mat3 R = targetZoneRotation(z.rpy);
   std::vector<Vec3> pts;
   pts.reserve(static_cast<size_t>(nx * ny * nz));
 
@@ -48,15 +58,11 @@ std::vector<Vec3> generateTargetGridPoints(const TargetZone& z,
       const double ty = (ny == 1) ? 0.0 : static_cast<double>(iy) / (ny - 1) - 0.5;
       for (int iz = 0; iz < nz; ++iz) {
         const double tz = (nz == 1) ? 0.0 : static_cast<double>(iz) / (nz - 1) - 0.5;
-        Vec3 p(z.center.x() + tx * z.size.x(),
-               z.center.y() + ty * z.size.y(),
-               z.center.z() + tz * z.size.z());
+        const Vec3 loc(tx * z.size.x(), ty * z.size.y(), tz * z.size.z());
         if (z.shape == "cylinder") {
-          const double rx = p.x() - z.center.x();
-          const double ry = p.y() - z.center.y();
-          if (std::hypot(rx, ry) > z.size.x() * 0.5 + 1e-6) continue;
+          if (std::hypot(loc.x(), loc.y()) > z.size.x() * 0.5 + 1e-6) continue;
         }
-        pts.push_back(p);
+        pts.push_back(z.center + R * loc);
       }
     }
   }
@@ -362,10 +368,12 @@ WorkspaceAnalysisResult analyzeWorkspace(
     std::uniform_real_distribution<double> uni(0.0, 1.0);
     Eigen::VectorXd q(n);
 
-    // For unconstrained / non-spin Monte Carlo FK, oversample in C++20 (Pinocchio FK is ~0.03 ms/sample)
-    // so the 3D voxel density field has dense coverage across the full nominal workspace without holes.
+    // For unconstrained or coaxial-flange analytical Tool-Z spin (where spin <= last_joint_half_deg
+    // and Pinocchio FK+spin is ~0.04 ms/sample), oversample to 4200 poses so approach-constrained
+    // cones get dense, smooth 3D coverage with zero sparse holes.
+    const bool fast_analytical_spin = (required_spin <= 0.0) || (required_spin <= last_joint_half_deg);
     const int effective_samples =
-        (required_spin <= 0.0 && sample_count >= 600)
+        (fast_analytical_spin && sample_count >= 600)
             ? std::max(sample_count, 4200)
             : sample_count;
     raw_samples.reserve(static_cast<size_t>(effective_samples));
