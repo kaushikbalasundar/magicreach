@@ -78,7 +78,7 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
     }
   }
   const size_t total_n = filtered.size();
-  constexpr uint32_t kFixedCloudWidth = 2400;
+  constexpr uint32_t kFixedCloudWidth = 6000;
   const size_t stride = total_n > kFixedCloudWidth ? ((total_n + kFixedCloudWidth - 1) / kFixedCloudWidth) : 1;
   std::vector<size_t> indices;
   indices.reserve(std::min<size_t>(total_n, kFixedCloudWidth));

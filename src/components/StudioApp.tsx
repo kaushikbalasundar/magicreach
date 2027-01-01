@@ -85,6 +85,7 @@ export function StudioApp() {
   }));
   const [minReachabilityPct, setMinReachabilityPct] = useState<number>(80);
   const [bubbleShape, setBubbleShape] = useState<BubbleShape>("organic");
+  const [sampleCount, setSampleCount] = useState<number>(1400);
 
   const [jointAngles, setJointAngles] = useState<number[]>(() => {
     const initial = initialCatalog.find((r) => r.id === "kuka-lbr-med-7") || initialCatalog[0];
@@ -151,6 +152,8 @@ export function StudioApp() {
   minReachRef.current = minReachabilityPct;
   const bubbleShapeRef = useRef<BubbleShape>(bubbleShape);
   bubbleShapeRef.current = bubbleShape;
+  const sampleCountRef = useRef<number>(sampleCount);
+  sampleCountRef.current = sampleCount;
 
   const flashSolvedBanner = useCallback((elapsedMs: number) => {
     setLastSolveMs(elapsedMs);
@@ -186,6 +189,10 @@ export function StudioApp() {
       }
       if (decoded.bubbleShape) {
         setBubbleShape(decoded.bubbleShape);
+      }
+      if (typeof decoded.sampleCount === "number") {
+        setSampleCount(decoded.sampleCount);
+        sampleCountRef.current = decoded.sampleCount;
       }
       if (decoded.autoSolve) {
         setActiveStep("workspace");
@@ -319,6 +326,7 @@ export function StudioApp() {
             : taskRef.current;
           const nextPct = decoded.minReachabilityPct ?? minReachRef.current;
           const nextShape = decoded.bubbleShape ?? bubbleShapeRef.current;
+          const nextSamples = decoded.sampleCount ?? sampleCountRef.current;
 
           try {
             if (decoded.robotId) {
@@ -330,11 +338,10 @@ export function StudioApp() {
               const t0 = performance.now();
               setIsComputing(true);
               setShowSolvedBanner(false);
-              const sampleCount = (nextTask.requiredEeRollDeg ?? 0) > 0 ? 900 : 1400;
               const res = await client.analyzeWorkspace(
                 uiMountToRos(nextMount),
                 uiTaskToRos(nextTask, nextPct, nextShape),
-                sampleCount,
+                nextSamples,
                 false
               );
               if (!cancelled && res.ok) {
@@ -404,9 +411,16 @@ export function StudioApp() {
 
   // Full Stage 3 workspace solve with real-time progress bar
   const sendSolveWorkspace = useCallback(
-    (m: MountConfig, t: TaskConstraintSpec, pct: number, shape: BubbleShape) => {
+    (
+      m: MountConfig,
+      t: TaskConstraintSpec,
+      pct: number,
+      shape: BubbleShape,
+      samplesOverride?: number
+    ) => {
       const client = clientRef.current;
       if (!client || !readyForCommandsRef.current) return;
+      const targetSamples = samplesOverride ?? sampleCountRef.current;
       const t0 = performance.now();
       setIsComputing(true);
       setShowSolvedBanner(false);
@@ -416,15 +430,14 @@ export function StudioApp() {
         progress_pct: 4,
         phase: "Dispatching workspace solve to C++20 ROS 2 node...",
         samples_done: 0,
-        samples_total: (t.requiredEeRollDeg ?? 0) > 0 ? 900 : 1400,
+        samples_total: targetSamples,
         elapsed_ms: 0,
         feasible_volume_liters: 0,
       });
-      const sampleCount = (t.requiredEeRollDeg ?? 0) > 0 ? 900 : 1400;
       // Ensure ROS 2 node slice state matches UI's active Slice pill (prevents stale slice plane after page reload)
       client.setSlice(sliceAxisRef.current, slicePositionRef.current).catch(() => {});
       client
-        .analyzeWorkspace(uiMountToRos(m), uiTaskToRos(t, pct, shape), sampleCount, false)
+        .analyzeWorkspace(uiMountToRos(m), uiTaskToRos(t, pct, shape), targetSamples, false)
         .then((res) => {
           if (res.ok) {
             const mapped = rosStateToUiAnalysis(res.state);
@@ -507,7 +520,26 @@ export function StudioApp() {
     [mount, task, minReachabilityPct, workspaceSolved, scheduleStage3Solve]
   );
 
+  const handleSampleCountChange = useCallback(
+    (nextCount: number) => {
+      setSampleCount(nextCount);
+      sampleCountRef.current = nextCount;
+      if (activeStepRef.current === "workspace" || workspaceSolved) {
+        sendSolveWorkspace(mount, task, minReachabilityPct, bubbleShape, nextCount);
+      }
+    },
+    [mount, task, minReachabilityPct, bubbleShape, workspaceSolved, sendSolveWorkspace]
+  );
+
   const handleSelectRobot = useCallback(async (r: RobotModel) => {
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    if (solveTimerRef.current) {
+      clearTimeout(solveTimerRef.current);
+      solveTimerRef.current = null;
+    }
     setActiveRobotId(r.id);
     setMount(DEFAULT_MOUNT);
     setLastIk(null);
@@ -518,7 +550,20 @@ export function StudioApp() {
     setCandidates([]);
     const client = clientRef.current;
     if (!client) return;
-    await client.selectRobot(r.id);
+    try {
+      const res = await client.selectRobot(r.id);
+      if (!res.ok) {
+        setWaypointNotice(res.message || `Failed to load ${r.name}`);
+        if (wpNoticeTimerRef.current) clearTimeout(wpNoticeTimerRef.current);
+        wpNoticeTimerRef.current = setTimeout(() => setWaypointNotice(null), 4000);
+      }
+    } catch (err) {
+      setWaypointNotice(
+        `Failed to switch to ${r.name}: ${err instanceof Error ? err.message : "ROS 2 service error"}`
+      );
+      if (wpNoticeTimerRef.current) clearTimeout(wpNoticeTimerRef.current);
+      wpNoticeTimerRef.current = setTimeout(() => setWaypointNotice(null), 4000);
+    }
   }, []);
 
   const handleUploadFile = useCallback(async (file: File) => {
@@ -781,9 +826,10 @@ export function StudioApp() {
       task,
       minReachabilityPct,
       bubbleShape,
+      sampleCount,
       autoSolve: true,
     });
-  }, [activeRobot.id, mount, task, minReachabilityPct, bubbleShape]);
+  }, [activeRobot.id, mount, task, minReachabilityPct, bubbleShape, sampleCount]);
 
   const handleShareLink = useCallback(async () => {
     const shareUrl = buildCurrentShareUrl();
@@ -968,6 +1014,13 @@ export function StudioApp() {
           onMinReachabilityChange={handleMinReachabilityChange}
           bubbleShape={bubbleShape}
           onBubbleShapeChange={handleBubbleShapeChange}
+          sampleCount={sampleCount}
+          solvedSampleCount={
+            solveProgress && solveProgress.done && solveProgress.samples_total > 0
+              ? solveProgress.samples_total
+              : (solvedVolume?.shapes.organic.sampleCount ?? 0)
+          }
+          onSampleCountChange={handleSampleCountChange}
           onSelectPresetViz={(v) => setVizMode(v)}
           interactionMode={interactionMode}
           onInteractionModeChange={(m) => {

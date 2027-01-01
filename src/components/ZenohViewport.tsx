@@ -4,6 +4,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef } from "react
 import { QoS } from "zenoh-ros-web/ros";
 import {
   createViewer,
+  MeshLoader,
   type CreatedViewer,
   type DisplayHandle,
 } from "zenoh-ros-web/viz";
@@ -220,10 +221,12 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
           cellSize: 0.25,
           color: 0x262b36,
         });
-        // Retry-resilient mesh fetcher so brief server restarts never permanently cache a failed STL/DAE fetch
+        // Retry-resilient mesh fetcher + self-healing MeshLoader cache so transient failures
+        // (e.g. during server restarts) never permanently poison a robot's STL/DAE meshes.
         const resilientMeshFetch = async (url: string): Promise<Response> => {
+          const backoffs = [250, 500, 1000, 1500];
           let lastErr: unknown;
-          for (let attempt = 0; attempt < 3; attempt++) {
+          for (let attempt = 0; attempt <= backoffs.length; attempt++) {
             try {
               const res = await fetch(url);
               if (res.ok || res.status === 404) return res;
@@ -231,9 +234,21 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
             } catch (err) {
               lastErr = err;
             }
-            await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+            if (attempt < backoffs.length) {
+              await new Promise((r) => setTimeout(r, backoffs[attempt]));
+            }
           }
           throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+        };
+        const meshLoader = new MeshLoader(resilientMeshFetch);
+        const rawLoad = meshLoader.load.bind(meshLoader);
+        meshLoader.load = (url: string, nameForFormat?: string) => {
+          const promise = rawLoad(url, nameForFormat);
+          promise.catch(() => {
+            const templates = (meshLoader as unknown as { templates?: Map<string, Promise<unknown>> }).templates;
+            templates?.delete(url);
+          });
+          return promise;
         };
         created.addDisplay("robot-model", {
           topic: "/robot_description",
@@ -241,7 +256,7 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
           packageUrls: {
             magicreach_meshes: `${origin}/meshes`,
           },
-          fetch: resilientMeshFetch,
+          meshLoader,
           effort: false,
         });
 

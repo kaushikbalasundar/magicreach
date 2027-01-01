@@ -176,11 +176,18 @@ WorkspaceAnalysisResult analyzeWorkspace(
   };
 
   if (!options.fast_target_only && enforce_single_branch) {
-    // 6-Connected Single-Branch Continuous BFS Flood-Fill using TRAC-IK Distance mode
-    const double step = std::clamp(meta.max_reach_m * 0.115, 0.075, 0.115);
-    const int max_nodes = std::clamp(static_cast<int>(sample_count * 0.5), 350, 950);
+    // 6-Connected Single-Branch Continuous BFS Flood-Fill using TRAC-IK Distance mode.
+    // Step size and node budget scale smoothly with requested sampling granularity.
+    const double step_ratio =
+        sample_count >= 4000 ? 0.072 : (sample_count >= 2400 ? 0.090 : (sample_count <= 700 ? 0.145 : 0.115));
+    const double step_min =
+        sample_count >= 4000 ? 0.044 : (sample_count >= 2400 ? 0.056 : (sample_count <= 700 ? 0.095 : 0.075));
+    const double step_max =
+        sample_count >= 4000 ? 0.074 : (sample_count >= 2400 ? 0.092 : (sample_count <= 700 ? 0.145 : 0.115));
+    const double step = std::clamp(meta.max_reach_m * step_ratio, step_min, step_max);
+    const int max_nodes = std::clamp(static_cast<int>(sample_count * 0.65), 280, 3200);
     const double max_jump_rad = 45.0 * kDeg2Rad;
-    const double pos_tol_bfs = std::max(0.016, meta.max_reach_m * 0.02);
+    const double pos_tol_bfs = std::max(0.014, std::min(step * 0.28, meta.max_reach_m * 0.02));
 
     const double R = meta.max_reach_m;
     const Vec3 bp = mount.base_position;
@@ -378,7 +385,8 @@ WorkspaceAnalysisResult analyzeWorkspace(
     // against the exact Approach Cone, Tool-Z Spin, Coal Collisions, Pinocchio
     // Gravity Torques, Velocity Polytope, and 6-DOF SVD Singularities.
     // =========================================================================
-    emit_progress(5.0, "Discovering kinematic reach envelope (Pinocchio FK)", 0, 1200);
+    const int kFkDiscovery = std::clamp(sample_count, 1200, 3200);
+    emit_progress(5.0, "Discovering kinematic reach envelope (Pinocchio FK)", 0, kFkDiscovery);
 
     std::mt19937 rng(options.seed);
     std::uniform_real_distribution<double> uni(0.0, 1.0);
@@ -387,14 +395,13 @@ WorkspaceAnalysisResult analyzeWorkspace(
     Vec3 fk_min = Vec3::Constant(1e9);
     Vec3 fk_max = Vec3::Constant(-1e9);
     Vec3 fk_centroid = Vec3::Zero();
-    constexpr int kFkDiscovery = 1200;
 
     struct FkSeed {
       Vec3 pos;
       Eigen::VectorXd q;
     };
     std::vector<FkSeed> fk_seeds;
-    fk_seeds.reserve(kFkDiscovery);
+    fk_seeds.reserve(static_cast<size_t>(kFkDiscovery));
 
     for (int s = 0; s < kFkDiscovery; ++s) {
       for (int i = 0; i < n; ++i) {
@@ -415,14 +422,24 @@ WorkspaceAnalysisResult analyzeWorkspace(
     }
     fk_centroid /= static_cast<double>(kFkDiscovery);
 
-    // Build structured 3D Cartesian grid over the robot's physical bounding box
+    // Build structured 3D Cartesian grid over the robot's physical bounding box.
+    // Resolution scales smoothly with requested sample_count (Coarse -> Standard -> Fine -> Ultra).
     const Vec3 span = fk_max - fk_min;
     const double max_span = std::max({span.x(), span.y(), span.z(), 0.25});
-    const int target_res = (sample_count >= 1200) ? 15 : (sample_count >= 800 ? 13 : 10);
-    const double h_grid = std::max(0.050, max_span / static_cast<double>(target_res - 1));
-    const int nx = std::clamp(static_cast<int>(std::ceil(span.x() / h_grid)) + 1, 5, 18);
-    const int ny = std::clamp(static_cast<int>(std::ceil(span.y() / h_grid)) + 1, 5, 18);
-    const int nz = std::clamp(static_cast<int>(std::ceil(span.z() / h_grid)) + 1, 5, 17);
+    const int target_res = sample_count >= 4000 ? 24
+                         : sample_count >= 2400 ? 20
+                         : sample_count >= 1200 ? 15
+                         : sample_count >= 700  ? 13
+                                                : 10;
+    const double min_h_grid = sample_count >= 4000 ? 0.026
+                            : sample_count >= 2400 ? 0.036
+                            : sample_count >= 1200 ? 0.050
+                                                   : 0.068;
+    const int max_axis_dim = std::max(18, std::min(28, target_res + 4));
+    const double h_grid = std::max(min_h_grid, max_span / static_cast<double>(target_res - 1));
+    const int nx = std::clamp(static_cast<int>(std::ceil(span.x() / h_grid)) + 1, 5, max_axis_dim);
+    const int ny = std::clamp(static_cast<int>(std::ceil(span.y() / h_grid)) + 1, 5, max_axis_dim);
+    const int nz = std::clamp(static_cast<int>(std::ceil(span.z() / h_grid)) + 1, 5, max_axis_dim);
     const Vec3 grid_origin = 0.5 * (fk_min + fk_max) -
                              0.5 * Vec3((nx - 1) * h_grid, (ny - 1) * h_grid, (nz - 1) * h_grid);
 

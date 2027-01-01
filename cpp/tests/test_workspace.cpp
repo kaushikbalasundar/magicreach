@@ -542,5 +542,45 @@ TEST_F(WorkspaceTest, ToolZSpinRespectsDistalJointLimitsAndScalesMonotonically) 
             kuka_90.solved_volume.shapes[0].volume_liters * 0.50);
 }
 
+// 14. Sampling granularity scales point density monotonically while preserving volume consistency
+TEST_F(WorkspaceTest, SamplingGranularityScalesPointDensityAndPreservesVolume) {
+  MountConfig mount;
+  TaskConstraints t;
+  t.target_zone.shape = "none";
+  t.approach.mode = ApproachMode::Any;
+  t.payload_kg = 0.0;
+  t.min_reachability_pct = 80.0;
+
+  WorkspaceAnalyzeOptions coarse_opts;
+  coarse_opts.sample_count = 500;
+  WorkspaceAnalyzeOptions std_opts;
+  std_opts.sample_count = 1400;
+  WorkspaceAnalyzeOptions fine_opts;
+  fine_opts.sample_count = 3000;
+
+  const auto r_coarse = service_->analyze("ur5e", mount, t, coarse_opts);
+  const auto r_std = service_->analyze("ur5e", mount, t, std_opts);
+  const auto r_fine = service_->analyze("ur5e", mount, t, fine_opts);
+
+  EXPECT_LT(r_coarse.samples.size(), r_std.samples.size());
+  EXPECT_LT(r_std.samples.size(), r_fine.samples.size());
+  EXPECT_GT(r_fine.samples.size(), 2000u);
+
+  const double v_coarse = r_coarse.solved_volume.shapes[0].volume_liters;
+  const double v_std = r_std.solved_volume.shapes[0].volume_liters;
+  const double v_fine = r_fine.solved_volume.shapes[0].volume_liters;
+  EXPECT_GT(v_coarse, 1500.0);
+  EXPECT_GT(v_std, 2000.0);
+  EXPECT_GT(v_fine, 2000.0);
+  EXPECT_NEAR(v_fine, v_std, v_std * 0.25);
+
+  // Every inscribed shape must remain <= Iso-Surface at Fine granularity too
+  for (const auto& sh : r_fine.solved_volume.shapes) {
+    if (sh.shape != BubbleShape::Organic) {
+      EXPECT_LE(sh.volume_liters, v_fine + 0.2);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace magicreach

@@ -110,13 +110,19 @@ VoxelGridField buildVoxelDensityField(
 
   const Vec3 span = bmax - bmin;
   const double max_span = std::max({span.x(), span.y(), span.z(), 0.25});
-  const int res = 26;
-  g.h = std::max(0.025, max_span / (res - 4));
+  const int res = samples.size() > 3800 ? 32
+                : samples.size() > 2000 ? 30
+                                        : 26;
+  const double min_h = samples.size() > 3800 ? 0.018
+                     : samples.size() > 2000 ? 0.020
+                                             : 0.025;
+  const int max_dim = res + 6;
+  g.h = std::max(min_h, max_span / (res - 4));
   g.origin = bmin - Vec3::Constant(2.0 * g.h);
 
-  g.nx = std::clamp(static_cast<int>(std::ceil(span.x() / g.h)) + 5, 10, 32);
-  g.ny = std::clamp(static_cast<int>(std::ceil(span.y() / g.h)) + 5, 10, 32);
-  g.nz = std::clamp(static_cast<int>(std::ceil(span.z() / g.h)) + 5, 10, 32);
+  g.nx = std::clamp(static_cast<int>(std::ceil(span.x() / g.h)) + 5, 10, max_dim);
+  g.ny = std::clamp(static_cast<int>(std::ceil(span.y() / g.h)) + 5, 10, max_dim);
+  g.nz = std::clamp(static_cast<int>(std::ceil(span.z() / g.h)) + 5, 10, max_dim);
 
   const size_t total = static_cast<size_t>(g.nx * g.ny * g.nz);
   std::vector<float> tot_w(total, 0.0f);

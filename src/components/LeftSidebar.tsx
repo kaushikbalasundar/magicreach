@@ -64,6 +64,9 @@ interface LeftSidebarProps {
   onMinReachabilityChange: (pct: number) => void;
   bubbleShape: BubbleShape;
   onBubbleShapeChange: (s: BubbleShape) => void;
+  sampleCount: number;
+  solvedSampleCount: number;
+  onSampleCountChange: (count: number) => void;
   onSelectPresetViz?: (viz: "bubbles" | "useful" | "roll") => void;
   interactionMode: InteractionMode;
   onInteractionModeChange: (m: InteractionMode) => void;
@@ -161,6 +164,9 @@ export function LeftSidebar({
   onMinReachabilityChange,
   bubbleShape,
   onBubbleShapeChange,
+  sampleCount,
+  solvedSampleCount,
+  onSampleCountChange,
   onSelectPresetViz,
   interactionMode,
   onInteractionModeChange,
@@ -1519,6 +1525,48 @@ export function LeftSidebar({
                 </div>
               );
             })()}
+
+            {/* Sampling Granularity Selector (Coarse / Standard / Fine / Ultra) */}
+            <div className="space-y-1.5 rounded border border-[#272b34] bg-[#101216] p-2">
+              <div className="flex items-center justify-between text-[10px]">
+                <span
+                  className="text-zinc-300"
+                  title="Controls 3D Task-Space IK grid spacing, 1-Branch BFS step size, and Surface Nets voxel resolution"
+                >
+                  Sampling Granularity
+                </span>
+                <span className="font-mono text-[10px] text-zinc-400 tabular">
+                  {workspaceSolved && solvedSampleCount > 0
+                    ? `${solvedSampleCount.toLocaleString()} pts`
+                    : `~${sampleCount.toLocaleString()} target`}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { count: 500, label: "Coarse", hint: "Fast preview (~400-550 pts, ~0.2s)" },
+                    { count: 1400, label: "Standard", hint: "Balanced default (~1.2k-1.5k pts, ~0.6s)" },
+                    { count: 3000, label: "Fine", hint: "High detail (~2.5k-3.2k pts, ~1.4s)" },
+                    { count: 5000, label: "Ultra", hint: "Dense CAD surface (~4.5k-5.5k pts, ~2.5s)" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.count}
+                    type="button"
+                    disabled={isComputing}
+                    title={opt.hint}
+                    onClick={() => onSampleCountChange(opt.count)}
+                    className={`rounded border py-1 text-[10px] font-medium transition disabled:opacity-50 ${
+                      sampleCount === opt.count
+                        ? "border-sky-500 bg-sky-500/15 text-sky-200"
+                        : "border-[#272b34] bg-[#151820] text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             {/* Live Solve Progress Bar OR Re-Solve Action */}
             {isComputing ? (

@@ -151,6 +151,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             mount_ = magicreach::MountConfig{};
             slice_ = SliceSpec{};
             current_q_ = active_robot_->model->homeAngles();
+            last_published_robot_id_.clear();
             publishPreviewLocked();
             logSessionEventLocked("select_robot", {{"robot_id", active_robot_->metadata.id}, {"custom", !req->urdf_xml.empty()}}, 0.0);
             res->ok = true;
@@ -586,7 +587,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             }
             if (fb->event_type == visualization_msgs::msg::InteractiveMarkerFeedback::MOUSE_UP) {
               if (workspace_solved_) {
-                recomputeAndPublishLocked(1400);
+                recomputeAndPublishLocked(last_sample_count_ > 100 ? last_sample_count_ : 1400);
               } else {
                 publishPreviewLocked();
               }
@@ -626,14 +627,22 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     return col;
   }
 
+  void publishRobotDescriptionIfChangedLocked(bool force = false) {
+    if (!force && last_published_robot_id_ == active_robot_->metadata.id) {
+      return;
+    }
+    std_msgs::msg::String urdf_msg;
+    urdf_msg.data = active_robot_->metadata.urdf_xml;
+    pub_robot_desc_->publish(urdf_msg);
+    last_published_robot_id_ = active_robot_->metadata.id;
+  }
+
   // Instant (< 2 ms) Stage 1 & Stage 2 preview: updates robot, mount, gizmos, obstacles WITHOUT solving workspace
   void publishPreviewLocked() {
     const auto stamp = this->now();
     workspace_solved_ = false;
 
-    std_msgs::msg::String urdf_msg;
-    urdf_msg.data = active_robot_->metadata.urdf_xml;
-    pub_robot_desc_->publish(urdf_msg);
+    publishRobotDescriptionIfChangedLocked(false);
 
     last_analysis_ = magicreach::WorkspaceAnalysisResult{};
     last_analysis_.robot_id = active_robot_->metadata.id;
@@ -708,9 +717,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     const auto stamp_start = this->now();
     last_sample_count_ = sample_count;
 
-    std_msgs::msg::String urdf_msg;
-    urdf_msg.data = active_robot_->metadata.urdf_xml;
-    pub_robot_desc_->publish(urdf_msg);
+    publishRobotDescriptionIfChangedLocked(false);
 
     publishProgressLocked(true, false, 1.0f, "Starting Pinocchio + TRAC-IK + Coal workspace solve",
                           0, sample_count, 0.0f, 0.0f);
@@ -811,6 +818,7 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_gizmos_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_replay_markers_;
   std::string session_log_path_;
+  std::string last_published_robot_id_;
   rclcpp::Publisher<magicreach_interfaces::msg::WorkspaceState>::SharedPtr pub_state_;
   rclcpp::Publisher<magicreach_interfaces::msg::SolveProgress>::SharedPtr pub_progress_;
   rclcpp::Publisher<magicreach_interfaces::msg::ReplayStatus>::SharedPtr pub_replay_status_;

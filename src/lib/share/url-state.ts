@@ -15,6 +15,7 @@ export interface ShareableWorkspaceState {
   task: TaskConstraintSpec;
   minReachabilityPct: number;
   bubbleShape: BubbleShape;
+  sampleCount?: number;
   autoSolve?: boolean;
 }
 
@@ -113,6 +114,7 @@ export function encodeWorkspaceUrl(
   if (state.task.enforceSingleBranch) p.set("branch", "1");
   if (state.minReachabilityPct !== 80) p.set("thr", String(state.minReachabilityPct));
   if (state.bubbleShape !== "organic") p.set("shape", state.bubbleShape);
+  if (state.sampleCount && state.sampleCount !== 1400) p.set("pts", String(state.sampleCount));
   if (state.task.targetZone.shape !== "none") {
     p.set("tz", state.task.targetZone.shape);
     p.set("tzc", state.task.targetZone.center.map((v) => v.toFixed(2)).join(","));
@@ -138,6 +140,7 @@ export interface DecodedWorkspaceParams {
   };
   minReachabilityPct?: number;
   bubbleShape?: BubbleShape;
+  sampleCount?: number;
   autoSolve?: boolean;
 }
 
@@ -215,6 +218,8 @@ export function decodeWorkspaceUrl(search: string): DecodedWorkspaceParams | nul
   if (thr !== null) out.minReachabilityPct = Math.max(0, Math.min(100, Math.round(thr / 5) * 5));
   const shape = p.get("shape") as BubbleShape | null;
   if (shape && VALID_SHAPES.has(shape)) out.bubbleShape = shape;
+  const pts = numParam(p, "pts");
+  if (pts !== null) out.sampleCount = Math.max(400, Math.min(5000, Math.round(pts)));
   if (p.get("solve") === "1") out.autoSolve = true;
 
   return out;
