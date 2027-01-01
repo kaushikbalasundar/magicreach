@@ -1071,6 +1071,14 @@ WorkspaceAnalysisResult analyzeWorkspace(
   }
   if (payload_over_rated || (!res.samples.empty() && res.solved_volume.active.volume_liters <= 0.0)) {
     res.metrics.verdict = "infeasible";
+  } else if (res.target_grid.empty() && !res.samples.empty()) {
+    const double frac =
+        res.metrics.total_reachable_volume_liters > 1e-6
+            ? res.solved_volume.active.volume_liters / res.metrics.total_reachable_volume_liters
+            : 0.0;
+    if (frac >= 0.45) res.metrics.verdict = "optimal";
+    else if (frac >= 0.15) res.metrics.verdict = "viable";
+    else res.metrics.verdict = "marginal";
   }
   res.max_raw_manipulability = max_raw_manip;
   emit_progress(96.0, "Generating decision brief & replay trajectories",

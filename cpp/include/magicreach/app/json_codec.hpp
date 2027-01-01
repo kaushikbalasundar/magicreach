@@ -8,6 +8,7 @@ namespace magicreach {
 nlohmann::json toJson(const RobotMetadata& r);
 nlohmann::json toJson(const MountConfig& m);
 nlohmann::json toJson(const TaskConstraints& t);
+nlohmann::json toJson(const SolvedBubble& b);
 nlohmann::json toJson(const IkSolution& sol);
 nlohmann::json toJson(const WorkspaceAnalysisResult& res);
 nlohmann::json toJson(const ConfigCandidate& c);

@@ -179,12 +179,15 @@ TEST_F(WorkspaceTest, EnforcesReachBoundsSupersetAndStrictReplayContainmentAcros
         if (sh == BubbleShape::Sphere) {
           EXPECT_LE(d.norm(), sv.active.radius + 1e-4);
         } else if (sh == BubbleShape::Cuboid) {
-          EXPECT_LE(std::abs(d.x()), 0.5 * sv.active.size.x() + 1e-4);
-          EXPECT_LE(std::abs(d.y()), 0.5 * sv.active.size.y() + 1e-4);
-          EXPECT_LE(std::abs(d.z()), 0.5 * sv.active.size.z() + 1e-4);
+          EXPECT_LE(std::abs(d.dot(sv.active.axes[0])), 0.5 * sv.active.size.x() + 1e-4);
+          EXPECT_LE(std::abs(d.dot(sv.active.axes[1])), 0.5 * sv.active.size.y() + 1e-4);
+          EXPECT_LE(std::abs(d.dot(sv.active.axes[2])), 0.5 * sv.active.size.z() + 1e-4);
         } else if (sh == BubbleShape::Cylinder) {
-          EXPECT_LE(std::hypot(d.x(), d.y()), sv.active.radius + 1e-4);
-          EXPECT_LE(std::abs(d.z()), 0.5 * sv.active.height + 1e-4);
+          const double u = d.dot(sv.active.axes[0]);
+          const double v = d.dot(sv.active.axes[1]);
+          const double w = d.dot(sv.active.axes[2]);
+          EXPECT_LE(std::hypot(u, v), sv.active.radius + 1e-4);
+          EXPECT_LE(std::abs(w), 0.5 * sv.active.height + 1e-4);
         }
       }
     }
@@ -578,6 +581,89 @@ TEST_F(WorkspaceTest, SamplingGranularityScalesPointDensityAndPreservesVolume) {
   for (const auto& sh : r_fine.solved_volume.shapes) {
     if (sh.shape != BubbleShape::Organic) {
       EXPECT_LE(sh.volume_liters, v_fine + 0.2);
+    }
+  }
+}
+
+// 19. Full SO(3) oriented Cuboid, Cylinder, and Ellipsoid outperform axis-aligned on a 45°-tilted lobe
+TEST_F(WorkspaceTest, OrientedSO3InscribedShapesOutperformAxisAlignedOnTiltedLobe) {
+  const double a45 = kPi * 0.25;
+  const Mat3 R_lobe = Eigen::AngleAxisd(a45, Vec3::UnitY()).toRotationMatrix();
+  const Vec3 center(0.55, 0.0, 0.55);
+  const Vec3 half_ext(0.50, 0.16, 0.16);  // 1.00 m long × 0.32 m × 0.32 m corridor tilted 45° in XZ
+
+  std::vector<WorkspaceSample> samples;
+  const double step = 0.04;
+  for (double lx = -0.60; lx <= 0.60 + 1e-6; lx += step) {
+    for (double ly = -0.24; ly <= 0.24 + 1e-6; ly += step) {
+      for (double lz = -0.24; lz <= 0.24 + 1e-6; lz += step) {
+        const bool inside =
+            std::abs(lx) <= half_ext.x() &&
+            std::abs(ly) <= half_ext.y() &&
+            std::abs(lz) <= half_ext.z();
+        WorkspaceSample s;
+        s.position = center + R_lobe * Vec3(lx, ly, lz);
+        s.useful = inside;
+        s.collision_free = true;
+        s.torque_feasible = true;
+        s.dexterous = true;
+        s.meets_approach = true;
+        s.meets_spin = true;
+        s.velocity_feasible = true;
+        s.task_reliability = inside ? 1.0 : 0.0;
+        samples.push_back(s);
+      }
+    }
+  }
+
+  RobotMetadata meta;
+  meta.id = "synthetic-tilted";
+  meta.max_reach_m = 1.4;
+  MountConfig mount;
+  mount.base_position = Vec3(-0.3, 0.0, 0.0);  // keep base cavity clear of tilted corridor
+
+  const auto sv = solveUsefulWorkspaceVolume(samples, meta, mount, 50.0, BubbleShape::Cuboid);
+  const auto& iso = sv.shapes[static_cast<size_t>(BubbleShape::Organic)];
+  const auto& ell = sv.shapes[static_cast<size_t>(BubbleShape::Ellipsoid)];
+  const auto& cyl = sv.shapes[static_cast<size_t>(BubbleShape::Cylinder)];
+  const auto& cub = sv.shapes[static_cast<size_t>(BubbleShape::Cuboid)];
+
+  // Any world axis-aligned box inside a 45° rotated 1.0 × 0.32 × 0.32 corridor has side <= 0.32 * sqrt(2) = 0.45 m
+  // and volume <= ~32.8 L; the oriented SO(3) cuboid should align cleanly with R_lobe.col(0) and beat that!
+  EXPECT_GT(iso.volume_liters, 50.0);
+  EXPECT_LE(cub.volume_liters, iso.volume_liters + 0.2);
+  EXPECT_LE(cyl.volume_liters, iso.volume_liters + 0.2);
+  EXPECT_LE(ell.volume_liters, iso.volume_liters + 0.2);
+
+  EXPECT_GT(cub.volume_liters, 42.0) << "SO(3) cuboid should align with the tilted corridor";
+  EXPECT_GT(cyl.volume_liters, 32.0) << "SO(3) cylinder should align along the tilted corridor";
+  EXPECT_GT(ell.volume_liters, 26.0) << "SO(3) ellipsoid should align along the tilted corridor";
+
+  // Verify dominant axes actually rotated off world axes (~45° tilt)
+  const Vec3 lobe_dir = R_lobe.col(0);
+  double cub_align = std::max({std::abs(cub.axes[0].dot(lobe_dir)),
+                               std::abs(cub.axes[1].dot(lobe_dir)),
+                               std::abs(cub.axes[2].dot(lobe_dir))});
+  EXPECT_GT(cub_align, 0.90);
+  EXPECT_GT(std::abs(cyl.axes[2].dot(lobe_dir)), 0.90);
+  double ell_align = std::max({std::abs(ell.axes[0].dot(lobe_dir)),
+                               std::abs(ell.axes[1].dot(lobe_dir)),
+                               std::abs(ell.axes[2].dot(lobe_dir))});
+  EXPECT_GT(ell_align, 0.90);
+
+  // Every corner of the returned SO(3) cuboid and rim of the cylinder must stay inside the corridor (+1 voxel margin for smooth level set)
+  Mat3 R_cub;
+  R_cub.col(0) = cub.axes[0]; R_cub.col(1) = cub.axes[1]; R_cub.col(2) = cub.axes[2];
+  const Vec3 hs = 0.5 * cub.size;
+  for (double sx : {-1.0, 1.0}) {
+    for (double sy : {-1.0, 1.0}) {
+      for (double sz : {-1.0, 1.0}) {
+        const Vec3 corner = cub.center + R_cub * Vec3(sx * hs.x(), sy * hs.y(), sz * hs.z());
+        const Vec3 loc = R_lobe.transpose() * (corner - center);
+        EXPECT_LE(std::abs(loc.x()), half_ext.x() + 0.055);
+        EXPECT_LE(std::abs(loc.y()), half_ext.y() + 0.055);
+        EXPECT_LE(std::abs(loc.z()), half_ext.z() + 0.055);
+      }
     }
   }
 }

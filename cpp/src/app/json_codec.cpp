@@ -54,6 +54,29 @@ nlohmann::json toJson(const TaskConstraints& t) {
       {"maxAngularSpeedDegS", t.max_angular_speed_deg_s},
       {"minReachabilityPct", t.min_reachability_pct},
       {"bubbleShape", toString(t.bubble_shape)},
+      {"targetZone", {
+          {"shape", t.target_zone.shape},
+          {"center", vec3Json(t.target_zone.center)},
+          {"size", vec3Json(t.target_zone.size)},
+          {"rpy", vec3Json(t.target_zone.rpy)},
+      }},
+  };
+}
+
+nlohmann::json toJson(const SolvedBubble& b) {
+  return {
+      {"shape", toString(b.shape)},
+      {"label", b.label},
+      {"center", vec3Json(b.center)},
+      {"volumeLiters", b.volume_liters},
+      {"achievedReachabilityPct", b.achieved_reachability_pct},
+      {"sampleCount", b.sample_count},
+      {"dimensionsLabel", b.dimensions_label},
+      {"radius", b.radius},
+      {"height", b.height},
+      {"radii", vec3Json(b.radii)},
+      {"size", vec3Json(b.size)},
+      {"axes", nlohmann::json::array({vec3Json(b.axes[0]), vec3Json(b.axes[1]), vec3Json(b.axes[2])})},
   };
 }
 
@@ -81,10 +104,29 @@ nlohmann::json toJson(const IkSolution& sol) {
 
 nlohmann::json toJson(const WorkspaceAnalysisResult& res) {
   const auto& m = res.metrics;
+  nlohmann::json shapes_obj = nlohmann::json::object();
+  for (const auto& b : res.solved_volume.shapes) {
+    shapes_obj[toString(b.shape)] = toJson(b);
+  }
+  nlohmann::json curve_arr = nlohmann::json::array();
+  for (const auto& [thr, vol] : res.solved_volume.volume_curve) {
+    curve_arr.push_back({{"thresholdPct", thr}, {"volumeLiters", vol}});
+  }
   return {
       {"robotId", res.robot_id},
       {"robotName", res.robot_name},
       {"computeTimeMs", res.compute_time_ms},
+      {"mount", toJson(res.mount)},
+      {"task", toJson(res.task)},
+      {"sampleCount", res.samples.size()},
+      {"solvedVolume", {
+          {"thresholdPct", res.solved_volume.threshold_pct},
+          {"activeShape", toString(res.solved_volume.active_shape)},
+          {"active", toJson(res.solved_volume.active)},
+          {"shapes", shapes_obj},
+          {"volumeCurve", curve_arr},
+          {"continuousVolumeTours", res.solved_volume.volume_tours.size()},
+      }},
       {"brief", {
           {"decision", res.brief.decision},
           {"headline", res.brief.headline},

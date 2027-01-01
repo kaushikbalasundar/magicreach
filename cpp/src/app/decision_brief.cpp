@@ -18,7 +18,22 @@ DecisionBrief buildDecisionBrief(
 
   std::ostringstream hl;
   hl << std::fixed << std::setprecision(1);
-  if (b.decision == "GO") {
+  if (analysis.target_grid.empty()) {
+    const double pct =
+        m.total_reachable_volume_liters > 1e-6
+            ? std::min(100.0, (m.useful_volume_liters / m.total_reachable_volume_liters) * 100.0)
+            : 0.0;
+    if (b.decision == "GO") {
+      hl << "Ready to deploy: " << robot.name << " yields " << m.useful_volume_liters
+         << " L feasible workspace (" << pct << "% of max reach).";
+    } else if (b.decision == "CONDITIONAL") {
+      hl << "Partially viable: " << robot.name << " yields " << m.useful_volume_liters
+         << " L feasible workspace (" << pct << "% of max reach).";
+    } else {
+      hl << "Blocked: " << robot.name << " has " << m.useful_volume_liters
+         << " L feasible workspace under current constraints.";
+    }
+  } else if (b.decision == "GO") {
     hl << "Ready to deploy: " << robot.name << " covers " << m.target_coverage_pct << "% of the task cleanly.";
   } else if (b.decision == "CONDITIONAL") {
     hl << "Partially viable: " << robot.name << " covers " << m.target_coverage_pct << "% — a mount adjustment can optimize it.";

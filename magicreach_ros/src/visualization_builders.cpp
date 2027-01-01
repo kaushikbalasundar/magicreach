@@ -240,17 +240,27 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
       wire.points.push_back(toPt(p_b));
     };
 
+    auto frameFromAxes = [](const std::array<magicreach::Vec3, 3>& axes) -> magicreach::Mat3 {
+      magicreach::Mat3 R = magicreach::Mat3::Identity();
+      if (axes[0].norm() > 1e-5 && axes[1].norm() > 1e-5 && axes[2].norm() > 1e-5) {
+        R.col(0) = axes[0].normalized();
+        R.col(1) = axes[1].normalized();
+        R.col(2) = axes[2].normalized();
+        if (R.determinant() < 0.0) R.col(2) = -R.col(2);
+      }
+      return R;
+    };
+
     double label_z_top = b.center.z() + 0.15;
     if (b.shape == magicreach::BubbleShape::Sphere || b.shape == magicreach::BubbleShape::Ellipsoid) {
       const magicreach::Vec3 rad =
           (b.shape == magicreach::BubbleShape::Sphere)
               ? magicreach::Vec3::Constant(b.radius)
               : b.radii;
-      magicreach::Mat3 R = magicreach::Mat3::Identity();
-      if (b.shape == magicreach::BubbleShape::Ellipsoid) {
-        R.col(0) = b.axes[0]; R.col(1) = b.axes[1]; R.col(2) = b.axes[2];
-        if (R.determinant() < 0.0) R.col(2) = -R.col(2);
-      }
+      const magicreach::Mat3 R =
+          (b.shape == magicreach::BubbleShape::Ellipsoid)
+              ? frameFromAxes(b.axes)
+              : magicreach::Mat3::Identity();
       auto evalPt = [&](double phi, double theta) -> magicreach::Vec3 {
         const magicreach::Vec3 loc(
             rad.x() * std::sin(theta) * std::cos(phi),
@@ -286,20 +296,28 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
         addEdge(b.center + R * magicreach::Vec3(0.0, rad.y() * std::cos(a0), rad.z() * std::sin(a0)),
                 b.center + R * magicreach::Vec3(0.0, rad.y() * std::cos(a1), rad.z() * std::sin(a1)));
       }
-      label_z_top = b.center.z() + std::max({rad.x(), rad.y(), rad.z()}) + 0.07;
+      const double z_ext = std::sqrt(
+          (R(2, 0) * rad.x()) * (R(2, 0) * rad.x()) +
+          (R(2, 1) * rad.y()) * (R(2, 1) * rad.y()) +
+          (R(2, 2) * rad.z()) * (R(2, 2) * rad.z()));
+      label_z_top = b.center.z() + z_ext + 0.07;
     } else if (b.shape == magicreach::BubbleShape::Cylinder) {
       constexpr int kSeg = 28;
       const double r = b.radius;
       const double hz = 0.5 * b.height;
-      const magicreach::Vec3 c_top = b.center + magicreach::Vec3(0.0, 0.0, hz);
-      const magicreach::Vec3 c_bot = b.center - magicreach::Vec3(0.0, 0.0, hz);
+      const magicreach::Mat3 R = frameFromAxes(b.axes);
+      const magicreach::Vec3 axis_u = R.col(2);
+      const magicreach::Vec3 c_top = b.center + axis_u * hz;
+      const magicreach::Vec3 c_bot = b.center - axis_u * hz;
       for (int i = 0; i < kSeg; ++i) {
         const double a0 = 2.0 * magicreach::kPi * i / kSeg;
         const double a1 = 2.0 * magicreach::kPi * (i + 1) / kSeg;
-        const magicreach::Vec3 t0 = c_top + magicreach::Vec3(r * std::cos(a0), r * std::sin(a0), 0.0);
-        const magicreach::Vec3 t1 = c_top + magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), 0.0);
-        const magicreach::Vec3 b0 = c_bot + magicreach::Vec3(r * std::cos(a0), r * std::sin(a0), 0.0);
-        const magicreach::Vec3 b1 = c_bot + magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), 0.0);
+        const magicreach::Vec3 off0 = R * magicreach::Vec3(r * std::cos(a0), r * std::sin(a0), 0.0);
+        const magicreach::Vec3 off1 = R * magicreach::Vec3(r * std::cos(a1), r * std::sin(a1), 0.0);
+        const magicreach::Vec3 t0 = c_top + off0;
+        const magicreach::Vec3 t1 = c_top + off1;
+        const magicreach::Vec3 b0 = c_bot + off0;
+        const magicreach::Vec3 b1 = c_bot + off1;
         addTri(b0, b1, t1);
         addTri(b0, t1, t0);
         addTri(c_top, t0, t1);
@@ -308,18 +326,19 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
         addEdge(b0, b1);
         if (i % 7 == 0) addEdge(b0, t0);
       }
-      label_z_top = c_top.z() + 0.07;
+      label_z_top = b.center.z() + std::abs(R(2, 2)) * hz + std::hypot(R(2, 0), R(2, 1)) * r + 0.07;
     } else if (b.shape == magicreach::BubbleShape::Cuboid) {
       const magicreach::Vec3 hs = 0.5 * b.size;
+      const magicreach::Mat3 R = frameFromAxes(b.axes);
       const magicreach::Vec3 c[8] = {
-          b.center + magicreach::Vec3(-hs.x(), -hs.y(), -hs.z()),
-          b.center + magicreach::Vec3(+hs.x(), -hs.y(), -hs.z()),
-          b.center + magicreach::Vec3(+hs.x(), +hs.y(), -hs.z()),
-          b.center + magicreach::Vec3(-hs.x(), +hs.y(), -hs.z()),
-          b.center + magicreach::Vec3(-hs.x(), -hs.y(), +hs.z()),
-          b.center + magicreach::Vec3(+hs.x(), -hs.y(), +hs.z()),
-          b.center + magicreach::Vec3(+hs.x(), +hs.y(), +hs.z()),
-          b.center + magicreach::Vec3(-hs.x(), +hs.y(), +hs.z()),
+          b.center + R * magicreach::Vec3(-hs.x(), -hs.y(), -hs.z()),
+          b.center + R * magicreach::Vec3(+hs.x(), -hs.y(), -hs.z()),
+          b.center + R * magicreach::Vec3(+hs.x(), +hs.y(), -hs.z()),
+          b.center + R * magicreach::Vec3(-hs.x(), +hs.y(), -hs.z()),
+          b.center + R * magicreach::Vec3(-hs.x(), -hs.y(), +hs.z()),
+          b.center + R * magicreach::Vec3(+hs.x(), -hs.y(), +hs.z()),
+          b.center + R * magicreach::Vec3(+hs.x(), +hs.y(), +hs.z()),
+          b.center + R * magicreach::Vec3(-hs.x(), +hs.y(), +hs.z()),
       };
       constexpr int kFaces[6][4] = {
           {0, 3, 2, 1}, {4, 5, 6, 7},
@@ -336,7 +355,9 @@ visualization_msgs::msg::MarkerArray buildWorkspaceMarkersMsg(
           {0, 4}, {1, 5}, {2, 6}, {3, 7},
       };
       for (const auto& e : kBoxEdges) addEdge(c[e[0]], c[e[1]]);
-      label_z_top = b.center.z() + hs.z() + 0.07;
+      double max_z = b.center.z();
+      for (const auto& pt : c) max_z = std::max(max_z, pt.z());
+      label_z_top = max_z + 0.07;
     }
 
     if (!surf.points.empty()) arr.markers.push_back(std::move(surf));
