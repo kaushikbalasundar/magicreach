@@ -2,10 +2,14 @@
 
 #include <coal/collision.h>
 #include <coal/collision_data.h>
+#include <coal/distance.h>
 #include <coal/shape/geometric_shapes.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <limits>
+#include <string>
 #include <vector>
 
 namespace magicreach {
@@ -36,12 +40,21 @@ LinkCapsule makeCapsule(const Vec3& a, const Vec3& b, double radius) {
   };
 }
 
+std::string formatClearanceViolation(double actual_m, double required_m, const std::string& label) {
+  char buf[128];
+  std::snprintf(buf, sizeof(buf), "Clearance < %d mm (%.0f mm to %s)",
+                static_cast<int>(std::round(required_m * 1000.0)),
+                std::max(0.0, actual_m * 1000.0),
+                label.c_str());
+  return std::string(buf);
+}
+
 }  // namespace
 
 CollisionResult CoalCollisionChecker::checkSelfCollision(
     const ForwardKinematicsState& fk) const {
   const auto& pts = fk.chain_positions;
-  if (pts.size() < 3) return {};
+  if (pts.size() < 3) return {true, "", 1.0};
 
   // Collapse co-located / near-zero joint hops (< 18 mm) into distinct physical segments
   std::vector<Vec3> nodes;
@@ -60,7 +73,7 @@ CollisionResult CoalCollisionChecker::checkSelfCollision(
   }
 
   const size_t seg_count = nodes.size() > 1 ? nodes.size() - 1 : 0;
-  if (seg_count < 3) return {};
+  if (seg_count < 3) return {true, "", 1.0};
 
   std::vector<double> cum_arc(seg_count + 1, 0.0);
   for (size_t i = 0; i < seg_count; ++i) {
@@ -91,7 +104,7 @@ CollisionResult CoalCollisionChecker::checkSelfCollision(
       coal::CollisionResult res;
       if (coal::collide(&capsules[i].shape, capsules[i].tf,
                         &capsules[j].shape, capsules[j].tf, req, res) > 0) {
-        return {false, i == 0 ? "Self-collision (base/shoulder)" : "Self-collision (link-link)"};
+        return {false, i == 0 ? "Self-collision (base/shoulder)" : "Self-collision (link-link)", 0.0};
       }
     }
   }
@@ -104,25 +117,29 @@ CollisionResult CoalCollisionChecker::checkSelfCollision(
     coal::CollisionResult res;
     if (coal::collide(&base_sphere, base_tf,
                       &capsules[j].shape, capsules[j].tf, req, res) > 0) {
-      return {false, "Self-collision (base housing)"};
+      return {false, "Self-collision (base housing)", 0.0};
     }
   }
 
-  return {};
+  return {true, "", 1.0};
 }
 
 CollisionResult CoalCollisionChecker::checkAllCollisions(
     const ForwardKinematicsState& fk,
     std::span<const ObstacleBox> obstacles,
-    double link_radius) const {
+    double link_radius,
+    double required_clearance_m) const {
   const auto& pts = fk.chain_positions;
+  double min_d = 1.0;
 
-  // 1. Check robot link capsules against Coal Boxes for scene obstacles first
+  // 1. Check robot link capsules against Coal Boxes for scene obstacles using signed coal::distance
   if (!obstacles.empty() && pts.size() >= 2) {
-    coal::CollisionRequest req;
-    req.num_max_contacts = 1;
+    min_d = std::numeric_limits<double>::infinity();
+    coal::DistanceRequest dreq;
+    dreq.enable_nearest_points = false;
+    dreq.enable_signed_distance = true;
+    const double req_clr = std::max(0.0, required_clearance_m);
 
-    // Build link capsules along chain_positions
     struct SegCap {
       size_t orig_idx;
       LinkCapsule cap;
@@ -134,35 +151,50 @@ CollisionResult CoalCollisionChecker::checkAllCollisions(
       segs.push_back({s, makeCapsule(pts[s], pts[s + 1], link_radius)});
     }
 
+    std::string closest_obs;
     for (const auto& obs : obstacles) {
       const coal::Box box(obs.size.x(), obs.size.y(), obs.size.z());
       const coal::Transform3s box_tf(Mat3::Identity(), obs.center);
       const bool is_table = (obs.kind == "table");
+      const std::string obs_label = obs.label.empty() ? obs.id : obs.label;
 
       for (const auto& seg : segs) {
         if (is_table && seg.orig_idx == 0) continue;
-        // For the first segment attached to the base above a table, lift its proximal end slightly
+        coal::DistanceResult dres;
+        double d = 0.0;
         if (is_table && seg.orig_idx == 1) {
           const Vec3 p0 = pts[seg.orig_idx];
           const Vec3 p1 = pts[seg.orig_idx + 1];
           const Vec3 p0_trim = p0 + 0.15 * (p1 - p0);
           const auto trimmed = makeCapsule(p0_trim, p1, link_radius);
-          coal::CollisionResult res;
-          if (coal::collide(&trimmed.shape, trimmed.tf, &box, box_tf, req, res) > 0) {
-            return {false, obs.label.empty() ? obs.id : obs.label};
-          }
-          continue;
+          d = coal::distance(&trimmed.shape, trimmed.tf, &box, box_tf, dreq, dres);
+        } else {
+          d = coal::distance(&seg.cap.shape, seg.cap.tf, &box, box_tf, dreq, dres);
         }
-        coal::CollisionResult res;
-        if (coal::collide(&seg.cap.shape, seg.cap.tf, &box, box_tf, req, res) > 0) {
-          return {false, obs.label.empty() ? obs.id : obs.label};
+        if (d < min_d) {
+          min_d = d;
+          closest_obs = obs_label;
+        }
+        if (d <= 0.0) {
+          return {false, obs_label, d};
         }
       }
+    }
+
+    if (!std::isfinite(min_d)) min_d = 1.0;
+    if (req_clr > 0.0 && min_d < req_clr) {
+      return {false, formatClearanceViolation(min_d, req_clr, closest_obs), min_d};
     }
   }
 
   // 2. Always enforce self-collision safety
-  return checkSelfCollision(fk);
+  auto self_res = checkSelfCollision(fk);
+  if (!self_res.collision_free) {
+    self_res.min_clearance_m = 0.0;
+    return self_res;
+  }
+  self_res.min_clearance_m = std::clamp(min_d, 0.0, 2.0);
+  return self_res;
 }
 
 }  // namespace magicreach

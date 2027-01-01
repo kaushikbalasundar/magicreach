@@ -107,6 +107,7 @@ struct RawSample {
   bool torque_feasible{true};
   bool branch_connected{true};
   double task_reliability{0.0};
+  double min_clearance_m{1.0};
 };
 
 }  // namespace
@@ -211,7 +212,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
 
     auto eval_seed = [&](const Eigen::VectorXd& q_try) {
       const auto fk = model.computeForwardKinematics(q_try, mount);
-      const auto col = collision_checker.checkAllCollisions(fk, task.obstacles);
+      const auto col = collision_checker.checkAllCollisions(fk, task.obstacles, 0.025, task.min_clearance_m);
       const bool meets_app =
           (task.approach.mode == ApproachMode::Any) ||
           (task.approach.errorDeg(fk.tool_axis) <= task.approach.max_tilt_deg + 2.0);
@@ -235,6 +236,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
       req.mount = mount;
       req.obstacles = task.obstacles;
       req.payload_kg = task.payload_kg;
+      req.min_clearance_m = task.min_clearance_m;
       req.position_tolerance_m = pos_tol_bfs;
       req.multi_start = true;
       req.strategy = IkSolveStrategy::Speed;
@@ -258,13 +260,17 @@ WorkspaceAnalysisResult analyzeWorkspace(
       const auto [taus, max_tau] = model.computeStaticTorques(q_cur, fk, mount, task.payload_kg);
       const auto vel = computeVelocityCapabilities(model, fk, req_lin_speed, req_ang_speed);
 
-      bool col_free = collision_checker.checkAllCollisions(fk, task.obstacles).collision_free;
+      const auto col_cur = collision_checker.checkAllCollisions(fk, task.obstacles, 0.025, task.min_clearance_m);
+      bool col_free = col_cur.collision_free;
+      double min_clr = col_cur.min_clearance_m;
       if (col_free && q_parent != nullptr) {
         const Eigen::VectorXd q_mid = 0.5 * (q_cur + *q_parent);
         const auto fk_mid = model.computeForwardKinematics(q_mid, mount);
-        if (!collision_checker.checkAllCollisions(fk_mid, task.obstacles).collision_free) {
+        const auto col_mid = collision_checker.checkAllCollisions(fk_mid, task.obstacles, 0.025, task.min_clearance_m);
+        if (!col_mid.collision_free) {
           col_free = false;
         }
+        min_clr = std::min(min_clr, col_mid.min_clearance_m);
       }
 
       const bool meets_app =
@@ -332,6 +338,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
           torque_ok,
           can_expand,
           can_expand ? 1.0 : 0.0,
+          min_clr,
       });
 
       if (can_expand || q_parent == nullptr) {
@@ -548,6 +555,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
           req.seed = seed_q;
           req.obstacles = task.obstacles;
           req.payload_kg = task.payload_kg;
+          req.min_clearance_m = task.min_clearance_m;
           req.position_tolerance_m = pos_tol_map;
           req.timeout_sec = 0.0012;
           req.multi_start = false;
@@ -657,6 +665,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
               torque_ok,
               true,
               reliability,
+              sol.collision.min_clearance_m,
           });
 
           const int d = done_voxels.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -718,6 +727,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
     req.seed = prev_q;
     req.obstacles = task.obstacles;
     req.payload_kg = task.payload_kg;
+    req.min_clearance_m = task.min_clearance_m;
     req.position_tolerance_m = std::max(0.012, meta.max_reach_m * 0.015);
     req.multi_start = !(enforce_single_branch && prev_q.has_value());
     req.strategy = (enforce_single_branch && prev_q.has_value())
@@ -798,6 +808,24 @@ WorkspaceAnalysisResult analyzeWorkspace(
       }
     }
 
+    const double g_char_len = std::max(0.20, meta.characteristic_length_m);
+    const double g_scaled_manip = ik.ellipsoid.yoshikawa / g_char_len;
+    const double g_jpen = std::clamp(jmargin / 0.15, 0.0, 1.0);
+    const double g_clr_score =
+        task.obstacles.empty()
+            ? 1.0
+            : std::clamp(ik.collision.min_clearance_m / std::max(0.08, task.min_clearance_m * 2.0 + 0.06), 0.0, 1.0);
+    const double g_tau_score = std::clamp(1.0 - ik.max_torque_ratio * 0.7, 0.1, 1.0);
+    const double g_reach_score =
+        useful ? std::clamp(std::pow(std::max(1e-4, manip_norm) *
+                                         std::max(0.1, ik.ellipsoid.isotropy) *
+                                         std::max(0.05, g_jpen) *
+                                         std::max(0.05, g_clr_score) *
+                                         g_tau_score,
+                                     0.25),
+                            0.0, 1.0)
+               : 0.0;
+
     target_grid.push_back(TargetGridPoint{
         pt,
         reachable,
@@ -817,6 +845,10 @@ WorkspaceAnalysisResult analyzeWorkspace(
         vel.max_angular_speed_deg_s,
         reachable ? ik.joint_angles : Eigen::VectorXd(),
         reason,
+        ik.collision.min_clearance_m,
+        g_scaled_manip,
+        g_jpen,
+        g_reach_score,
     });
   }
 
@@ -826,6 +858,9 @@ WorkspaceAnalysisResult analyzeWorkspace(
   int useful_cnt = 0, torque_pass = 0, vel_pass = 0, col_pass = 0, app_pass = 0, spin_pass = 0;
   double sum_manip = 0.0, sum_manip_norm = 0.0, sum_iso = 0.0, sum_spin = 0.0;
   double sum_lin = 0.0, sum_ang = 0.0, max_sample_spin = 0.0, max_torque_overall = 0.0;
+  double sum_clr = 0.0, min_clr_overall = 1.0, sum_scaled_manip = 0.0, sum_reach_score = 0.0;
+  int eval_cnt = 0;
+  const double char_len = std::max(0.20, meta.characteristic_length_m);
 
   const double iso_thresh = task.min_manipulability * 0.60;
   for (const auto& s : raw_samples) {
@@ -837,11 +872,33 @@ WorkspaceAnalysisResult analyzeWorkspace(
     const bool useful = s.branch_connected && s.meets_approach && s.collision_free &&
                         s.torque_feasible && s.velocity_feasible && dex && s.meets_spin;
 
+    const double scaled_manip = s.manip / char_len;
+    const double jpen = std::clamp(s.joint_margin / 0.15, 0.0, 1.0);
+    const double clr_score =
+        task.obstacles.empty()
+            ? 1.0
+            : std::clamp(s.min_clearance_m / std::max(0.08, task.min_clearance_m * 2.0 + 0.06), 0.0, 1.0);
+    const double tau_score = std::clamp(1.0 - s.torque_ratio * 0.7, 0.1, 1.0);
+    const double reach_score =
+        useful ? std::clamp(std::pow(std::max(1e-4, manip_norm) *
+                                         std::max(0.1, s.isotropy) *
+                                         std::max(0.05, jpen) *
+                                         std::max(0.05, clr_score) *
+                                         tau_score,
+                                     0.25),
+                            0.0, 1.0)
+               : 0.0;
+
     if (useful) {
       useful_cnt++;
       useful_voxels.insert({static_cast<int>(std::floor(s.pos.x() / voxel_size)),
                             static_cast<int>(std::floor(s.pos.y() / voxel_size)),
                             static_cast<int>(std::floor(s.pos.z() / voxel_size))});
+      sum_clr += s.min_clearance_m;
+      min_clr_overall = std::min(min_clr_overall, s.min_clearance_m);
+      sum_scaled_manip += scaled_manip;
+      sum_reach_score += reach_score;
+      eval_cnt++;
     }
     if (s.torque_feasible) torque_pass++;
     if (s.velocity_feasible) vel_pass++;
@@ -878,6 +935,10 @@ WorkspaceAnalysisResult analyzeWorkspace(
         dex,
         useful,
         useful ? (s.task_reliability > 0.0 ? s.task_reliability : 1.0) : 0.0,
+        s.min_clearance_m,
+        scaled_manip,
+        jpen,
+        reach_score,
     });
   }
 
@@ -933,6 +994,30 @@ WorkspaceAnalysisResult analyzeWorkspace(
   m.single_branch_continuous = enforce_single_branch;
   m.blocked_by_velocity_count = blocked_vel;
   m.blocked_by_branch_flip_count = blocked_flip;
+  if (eval_cnt > 0) {
+    m.mean_clearance_m = sum_clr / eval_cnt;
+    m.min_clearance_m = min_clr_overall;
+    m.mean_scaled_manipulability = sum_scaled_manip / eval_cnt;
+    m.mean_reach_score = sum_reach_score / eval_cnt;
+  } else if (grid_useful > 0) {
+    double gc = 0.0, gm = 1.0, gs = 0.0, gr = 0.0;
+    for (const auto& g : target_grid) {
+      if (!g.useful) continue;
+      gc += g.min_clearance_m;
+      gm = std::min(gm, g.min_clearance_m);
+      gs += g.scaled_manipulability;
+      gr += g.reach_score;
+    }
+    m.mean_clearance_m = gc / grid_useful;
+    m.min_clearance_m = gm;
+    m.mean_scaled_manipulability = gs / grid_useful;
+    m.mean_reach_score = gr / grid_useful;
+  } else {
+    m.mean_clearance_m = 0.0;
+    m.min_clearance_m = 0.0;
+    m.mean_scaled_manipulability = 0.0;
+    m.mean_reach_score = 0.0;
+  }
 
   if (target_cov >= 88.0) m.verdict = "optimal";
   else if (target_cov >= 65.0) m.verdict = "viable";

@@ -32,6 +32,28 @@ WorkspaceAnalysisResult WorkspaceService::analyze(
   return analyzeWorkspace(*loaded->model, *loaded->ik_solver, *collision_, mount, task, options);
 }
 
+WorkpieceReachResult WorkspaceService::analyzeWorkpiece(
+    const std::string& robot_id,
+    const MountConfig& mount,
+    const TaskConstraints& task,
+    const WorkpieceReachSpec& spec) const {
+  const auto loaded = catalog_->getRobot(robot_id);
+  return analyzeWorkpieceReach(*loaded->model, *loaded->ik_solver, *collision_, mount, task, spec);
+}
+
+BasePlacementResult WorkspaceService::computeBasePlacement(
+    const std::string& robot_id,
+    const MountConfig& current_mount,
+    const TaskConstraints& task,
+    double grid_extent_m,
+    double cell_size_m,
+    const WorkpieceReachResult* active_workpiece) const {
+  const auto loaded = catalog_->getRobot(robot_id);
+  return computeBasePlacementMap(
+      *loaded->model, *loaded->ik_solver, *collision_,
+      current_mount, task, grid_extent_m, cell_size_m, active_workpiece);
+}
+
 IkSolution WorkspaceService::probePose(
     const std::string& robot_id,
     const Vec3& target,
@@ -46,6 +68,7 @@ IkSolution WorkspaceService::probePose(
   req.seed = seed;
   req.obstacles = task.obstacles;
   req.payload_kg = task.payload_kg;
+  req.min_clearance_m = task.min_clearance_m;
   req.multi_start = true;
   req.strategy = IkSolveStrategy::Speed;
 

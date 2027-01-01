@@ -51,7 +51,8 @@ class ICollisionChecker {
   [[nodiscard]] virtual CollisionResult checkAllCollisions(
       const ForwardKinematicsState& fk,
       std::span<const ObstacleBox> obstacles,
-      double link_radius = 0.025) const = 0;
+      double link_radius = 0.025,
+      double required_clearance_m = 0.0) const = 0;
 };
 
 /**

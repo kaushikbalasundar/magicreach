@@ -43,11 +43,23 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
   EXPECT_EQ(cloud.width, 6000u);
   EXPECT_EQ(cloud_sliced.width, cloud.width);
   EXPECT_EQ(cloud_empty.width, cloud.width);
-  EXPECT_EQ(cloud.data.size(), 6000u * 36u);
+  EXPECT_EQ(cloud.data.size(), 6000u * 44u);
   EXPECT_EQ(cloud_sliced.data.size(), cloud.data.size());
   EXPECT_EQ(cloud_empty.data.size(), cloud.data.size());
-  EXPECT_EQ(cloud.fields.size(), 9u);
-  EXPECT_EQ(cloud.point_step, 36u);
+  EXPECT_EQ(cloud.fields.size(), 11u);
+  EXPECT_EQ(cloud.point_step, 44u);
+
+  // Workpiece surface reach heatmap & base placement markers
+  magicreach::WorkpieceReachSpec wp_spec;
+  wp_spec.preset_id = "curved-panel";
+  wp_spec.target_count = 36;
+  const auto wp = svc.analyzeWorkpiece("ur5e", mount, task, wp_spec);
+  const auto wp_markers = buildWorkpieceHeatmapMarkers(wp, "world", stamp);
+  EXPECT_GE(wp_markers.markers.size(), 3u);
+
+  const auto bp = svc.computeBasePlacement("ur5e", mount, task, 0.0, 0.0, &wp);
+  const auto bp_markers = buildBasePlacementMarkers(bp, "world", stamp);
+  EXPECT_GE(bp_markers.markers.size(), 3u);
 
   // Static workspace markers + dynamic live gizmos cleanly separated
   const auto markers = buildWorkspaceMarkersMsg(res, fk, ell, "world", stamp, true);

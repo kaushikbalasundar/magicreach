@@ -78,6 +78,8 @@ interface ViewportOverlayProps {
 
 const POINT_COLOR_MODES: Array<{ id: VizMode; label: string }> = [
   { id: "useful", label: "Feasible" },
+  { id: "reach_score", label: "Reach Score" },
+  { id: "clearance", label: "Clearance" },
   { id: "manipulability", label: "Dexterity" },
   { id: "torque", label: "Torque" },
   { id: "velocity", label: "Speed" },
@@ -144,7 +146,9 @@ export function ViewportOverlay({
     vizMode === "manipulability" ||
     vizMode === "torque" ||
     vizMode === "velocity" ||
-    vizMode === "roll";
+    vizMode === "roll" ||
+    vizMode === "clearance" ||
+    vizMode === "reach_score";
   const hasSpinConstraint = (analysis?.task.requiredEeRollDeg ?? 0) > 0;
   const activePointColorModes = hasSpinConstraint
     ? [...POINT_COLOR_MODES, { id: "roll" as VizMode, label: "Spin Δθz" }]
@@ -515,6 +519,20 @@ export function ViewportOverlay({
               <span>Singular (w→0)</span>
               <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-blue-500 via-emerald-400 to-yellow-300" />
               <span>Isotropic (w→w_max)</span>
+            </div>
+          )}
+          {vizMode === "reach_score" && (
+            <div className="flex items-center gap-2">
+              <span>Low (0.0)</span>
+              <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-red-500 via-amber-400 to-emerald-400" />
+              <span>Optimal (1.0)</span>
+            </div>
+          )}
+          {vizMode === "clearance" && (
+            <div className="flex items-center gap-2">
+              <span>0 mm</span>
+              <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-blue-600 via-emerald-400 to-yellow-300" />
+              <span>≥250 mm</span>
             </div>
           )}
           {vizMode === "torque" && (

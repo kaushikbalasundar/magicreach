@@ -1,6 +1,8 @@
 #pragma once
 
 #include "magicreach/app/robot_catalog.hpp"
+#include "magicreach/core/base_placement.hpp"
+#include "magicreach/core/workpiece_reach.hpp"
 #include "magicreach/core/workspace_sampler.hpp"
 
 namespace magicreach {
@@ -23,6 +25,20 @@ class WorkspaceService {
       const MountConfig& mount,
       const TaskConstraints& task,
       const WorkspaceAnalyzeOptions& options = {}) const;
+
+  [[nodiscard]] WorkpieceReachResult analyzeWorkpiece(
+      const std::string& robot_id,
+      const MountConfig& mount,
+      const TaskConstraints& task,
+      const WorkpieceReachSpec& spec) const;
+
+  [[nodiscard]] BasePlacementResult computeBasePlacement(
+      const std::string& robot_id,
+      const MountConfig& current_mount,
+      const TaskConstraints& task,
+      double grid_extent_m = 0.0,
+      double cell_size_m = 0.0,
+      const WorkpieceReachResult* active_workpiece = nullptr) const;
 
   [[nodiscard]] IkSolution probePose(
       const std::string& robot_id,

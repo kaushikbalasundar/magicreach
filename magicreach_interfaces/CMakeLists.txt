@@ -27,6 +27,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/SetJointState.srv"
   "srv/ControlReplay.srv"
   "srv/SetSlice.srv"
+  "srv/AnalyzeWorkpiece.srv"
+  "srv/ComputeBasePlacement.srv"
+  "srv/ExportMap.srv"
   DEPENDENCIES std_msgs geometry_msgs
 )
 

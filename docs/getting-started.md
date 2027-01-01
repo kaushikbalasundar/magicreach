@@ -52,10 +52,13 @@ Select any of the **12 built-in robot arms** (or drop a custom `.urdf` / `.zip` 
 
 Configure the physical workcell before solving:
 - **Target Grid (Optional):** Leave `OFF` to discover the full feasible workspace, or toggle `ON` to evaluate a `3D Box`, `2D Surface`, or `Cylinder` with custom position and Roll/Pitch/Yaw.
-- **Scene Obstacles:** Add `Workbench`, `Rear Wall`, `Side Guard`, or `Overhead Hood` boxes and drag them directly in 3D via ROS 2 `InteractiveMarkers`.
+- **Workpiece Reach Study (STL / OBJ):** Score curved CAD surfaces (`Curved Panel`, `L-Bracket`, `Scan Dome`, or custom `.stl`/`.obj` uploads) along outward surface normals, render a per-vertex reachability heatmap in 3D, and export colored `.ply`.
+- **Scene Obstacles & Clearance Margin:** Add `Workbench`, `Rear Wall`, `Side Guard`, or `Overhead Hood` boxes, drag them directly in 3D via ROS 2 `InteractiveMarkers`, and enforce a signed **`coal::distance` Clearance Margin** (`0–150 mm`).
 - **Robot Base Mount:** Switch between `Table`, `Pedestal`, `Ceiling`, `Wall`, and `Tilted` (35°), or fine-tune `Base X / Y / Z`.
 
 ![MagicReach Step 2 showing draggable Workbench Surface InteractiveMarker and Robot Base Mount presets](./assets/02-scene-and-obstacles.png)
+
+![Workpiece Reach Study on Universal Robots UR5e showing Curved Panel vertex heatmap and surface normal ticks](./assets/07-workpiece-reach-study.png)
 
 ### Step 3 — Solve Workspace, Inscribed `SO(3)` Shapes & Replay
 
@@ -63,9 +66,16 @@ Click **3 Workspace** to run the multi-threaded C++20 3D Task-Space IK Capabilit
 - **Sampling Granularity:** Choose `Coarse` (~500 pts), `Standard` (~1,400 pts), `Fine` (~3,000 pts), or `Ultra` (~5,000 pts).
 - **Removable Active Constraint Chips (`×`):** Click `×` on any active chip (`-Z ±35°`, `Rz ±90°`, `2.0 kg`, `1-Branch`, obstacles) to relax it and watch the workspace expand live without switching tabs.
 - **Reliability Threshold (`ρ(p)`):** Slide from `0%` (outer rim) to `100%` (guaranteed interior core); the sparkline shows volume vs. reliability.
-- **Max Reach vs. Feasible Envelope:** Toggle the amber-gold **Max Reach** outer surface independently, or enable **`Samples`** to view the raw colored `PointCloud2`.
+- **Max Reach vs. Feasible Envelope:** Toggle the amber-gold **Max Reach** outer surface independently, or enable **`Samples`** to view the raw colored `PointCloud2` (`Feasible`, **`Reach Score`**, **`Clearance`**, `Dexterity`, `Torque`, `Speed`).
+- **Base Placement Map (IRM):** Click **`Compute Base Heatmap`** to run an RM4D-inspired symmetry-reduced Inverse Reachability Map on the floor plane, highlighting the optimal base pose and 1-click **`Move Base Here`**.
+- **Open-Standard Map Exports:** Open **`Report`** to inspect `Mean Reach Score`, `Scaled Manipulability`, and `Min Obstacle Clearance`, and download **`.PCD`** (PCL v0.7 / Open3D), **`.CSV`**, **HTML**, **MD**, or **JSON**.
 
 ![MagicReach Step 3 showing solved Feasible Iso-Surface, amber-gold Max Reach surface, Sampling Granularity, and removable chips](./assets/03-solved-iso-and-max-reach.png)
+
+| Base Placement Map (IRM) Floor Heatmap | Signed Clearance (`60 mm`) + `Reach Score` Cloud |
+| :---: | :---: |
+| ![IRM Base Placement floor heatmap with Optimal Base 100% ring](./assets/08-base-placement-irm.png) | ![KUKA Rear Wall with 60 mm Clearance Margin and Reach Score point cloud](./assets/09-clearance-and-reach-score.png) |
+| *RM4D symmetry lookup + exact top-6 verification finds `Best (0.54, 0.61) m`.* | *Signed `coal::distance` carves out the wall + `60 mm` safety buffer.* |
 
 #### Arbitrary `SO(3)` Inscribed Shapes & Live Solution Replay
 

@@ -47,7 +47,7 @@ Activation environment variables set automatically by Pixi:
 
 ## 3. ROS 2 Services & Topics (`magicreach_interfaces` + `magicreach_ros`)
 
-### Services (8)
+### Services (11)
 
 | Service | Type | Purpose |
 | --- | --- | --- |
@@ -59,8 +59,11 @@ Activation environment variables set automatically by Pixi:
 | `/magicreach/optimize_config` | `magicreach_interfaces/srv/OptimizeConfig` | Ranks mount archetypes and optional cross-arm alternatives |
 | `/magicreach/control_replay` | `magicreach_interfaces/srv/ControlReplay` | Starts/stops 30 Hz Solution Replay inside active continuous volume(s) |
 | `/magicreach/set_slice` | `magicreach_interfaces/srv/SetSlice` | Updates `none`, `xy`, `xz`, or `yz` cross-section cutaway plane |
+| `/magicreach/analyze_workpiece` | `magicreach_interfaces/srv/AnalyzeWorkpiece` | Runs STL/OBJ/preset surface normal reach study and publishes vertex heatmap |
+| `/magicreach/compute_base_placement` | `magicreach_interfaces/srv/ComputeBasePlacement` | Computes RM4D-inspired Inverse Reachability Map (IRM) floor heatmap |
+| `/magicreach/export_map` | `magicreach_interfaces/srv/ExportMap` | Returns serialized `.pcd`, `.csv`, `.ply`, or colored `workpiece_ply` content |
 
-### Published Topics (10)
+### Published Topics (12)
 
 | Topic | Message Type | QoS | Description |
 | --- | --- | --- | --- |
@@ -72,8 +75,10 @@ Activation environment variables set automatically by Pixi:
 | `/magicreach/replay_status` | `magicreach_interfaces/msg/ReplayStatus` | `TRANSIENT_LOCAL` | Live Solution Replay playback state |
 | `/magicreach/workspace_markers` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | `iso_surface`, `inscribed_shape` (rotated `SO(3)`), `reach_envelope`, `singularities`, `slice_plane`, `target_grid` |
 | `/magicreach/live_gizmos` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | `approach_cone`, `spin_spiral`, `ellipsoid`, `obstacles`, `target_zone_box` |
-| `/magicreach/workspace_cloud` | `sensor_msgs/msg/PointCloud2` | `TRANSIENT_LOCAL` | Fixed `6,000`-point cloud with `feasible`, `manipulability`, `torque`, `speed`, `spin` fields |
+| `/magicreach/workspace_cloud` | `sensor_msgs/msg/PointCloud2` | `TRANSIENT_LOCAL` | Fixed `6,000`-point cloud (`44`-byte step) with `feasible`, `manipulability`, `torque`, `speed`, `spin`, `clearance_m`, `reach_score` |
 | `/magicreach/replay_markers` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | Active replay target dots & path lines |
+| `/magicreach/workpiece_heatmap` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | Per-vertex colored workpiece `TRIANGLE_LIST` + normal `LINE_LIST` ticks |
+| `/magicreach/base_placement_map` | `visualization_msgs/msg/MarkerArray` | `TRANSIENT_LOCAL` | Floor `CUBE_LIST` IRM heatmap tiles + cyan `Optimal Base` ring/label |
 
 ---
 
@@ -82,7 +87,7 @@ Activation environment variables set automatically by Pixi:
 | Task | Description |
 | --- | --- |
 | `pixi run build-cpp` | Configure & build C++20 `libmagicreach_core`, `magicreach_cli`, and GoogleTests |
-| `pixi run test-cpp` | Run all **19 C++20 GoogleTests** |
+| `pixi run test-cpp` | Run all **24 C++20 GoogleTests** |
 | `pixi run cli <cmd>` | Run native C++20 headless CLI (`schema`, `analyze`, `compare-arms`, etc.) |
 | `pixi run build-ros` | Compile `magicreach_interfaces` and `magicreach_ros` with `colcon` |
 | `pixi run test-ros` | Run all **3 ROS 2 Lyrical tests** |

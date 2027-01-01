@@ -1,4 +1,5 @@
 #include "magicreach/app/json_codec.hpp"
+#include "magicreach/app/map_exporter.hpp"
 #include "magicreach/app/robot_catalog.hpp"
 #include "magicreach/app/workspace_service.hpp"
 #include "magicreach/backends/coal_collision.hpp"
@@ -107,6 +108,8 @@ nlohmann::json buildAgentSchema() {
           {"check-pose --target x,y,z [options]", "Solve single-pose TRAC-IK + Coal collision + Pinocchio torque + velocity + Tool-Z spin"},
           {"optimize-config [options]", "Rank mount presets and alternative arms for a task"},
           {"compare-arms [--category all|industrial|medical|hobbyist] [options]", "Benchmark catalog arms against a task"},
+          {"reach-study [--preset curved-panel|l-bracket|dome | --mesh <stl|obj>] [options]", "Evaluate workpiece surface reach heatmap (ros-industrial/reach style)"},
+          {"base-placement [options]", "Compute RM4D-inspired Inverse Reachability Map (IRM) & optimal floor base pose"},
           {"export-urdf --arm <id>", "Print raw URDF XML to stdout for MoveIt 2 / Gazebo / Isaac Sim"}
       }},
       {"cliFlags", {
@@ -120,6 +123,7 @@ nlohmann::json buildAgentSchema() {
           {"--max-tilt <deg>", "Approach cone half-angle (default: 35)"},
           {"--tool-rz <deg>", "Required continuous Tool-Z axial spin ±deg"},
           {"--payload <kg>", "TCP payload mass in kg (enforced against rated max payload)"},
+          {"--min-clearance <m>", "Minimum signed Coal obstacle clearance margin (m)"},
           {"--single-branch", "Enable 6-connected Single-Branch BFS continuous solver"},
           {"--linear-speed <m/s>", "Guaranteed isotropic linear TCP speed"},
           {"--angular-speed <deg/s>", "Guaranteed isotropic rotational TCP speed"},
@@ -129,6 +133,16 @@ nlohmann::json buildAgentSchema() {
           {"--target-shape <name>", "none|box|surface|cylinder (default: none unless --center/--size set)"},
           {"--center <x,y,z>", "Target zone center (m)"},
           {"--size <sx,sy,sz>", "Target zone dimensions (m)"},
+          {"--preset <name>", "For reach-study: curved-panel|l-bracket|dome"},
+          {"--mesh <path>", "For reach-study: path to .stl (ASCII/Binary) or .obj mesh"},
+          {"--pos <x,y,z>", "For reach-study: workpiece world position (m)"},
+          {"--rpy <r,p,y>", "For reach-study: workpiece orientation RPY (rad)"},
+          {"--scale <factor>", "For reach-study: uniform mesh scale (default: 1.0)"},
+          {"--targets <n>", "For reach-study: sampled surface target count (default: 140)"},
+          {"--cell-size <m>", "For base-placement: floor grid cell spacing (m)"},
+          {"--export-pcd <path>", "Export reachability samples to PCL v0.7 ASCII .pcd"},
+          {"--export-csv <path>", "Export reachability samples & metrics to CSV"},
+          {"--export-ply <path>", "Export iso-surface or colored workpiece heatmap mesh to ASCII .ply"},
           {"--task <file.json>", "Load TaskConstraints from JSON file"},
           {"--mount-file <file.json>", "Load MountConfig from JSON file"},
           {"--brief", "Print concise plain-text Decision Brief instead of JSON"}
@@ -143,7 +157,10 @@ nlohmann::json buildAgentSchema() {
               "/magicreach/set_joint_state (magicreach_interfaces/srv/SetJointState)",
               "/magicreach/optimize_config (magicreach_interfaces/srv/OptimizeConfig)",
               "/magicreach/control_replay (magicreach_interfaces/srv/ControlReplay)",
-              "/magicreach/set_slice (magicreach_interfaces/srv/SetSlice)"
+              "/magicreach/set_slice (magicreach_interfaces/srv/SetSlice)",
+              "/magicreach/analyze_workpiece (magicreach_interfaces/srv/AnalyzeWorkpiece)",
+              "/magicreach/compute_base_placement (magicreach_interfaces/srv/ComputeBasePlacement)",
+              "/magicreach/export_map (magicreach_interfaces/srv/ExportMap)"
           })},
           {"topics", nlohmann::json::array({
               "/robot_description (std_msgs/msg/String, transient_local)",
@@ -155,7 +172,9 @@ nlohmann::json buildAgentSchema() {
               "/magicreach/workspace_markers (visualization_msgs/msg/MarkerArray, transient_local)",
               "/magicreach/live_gizmos (visualization_msgs/msg/MarkerArray, transient_local)",
               "/magicreach/workspace_cloud (sensor_msgs/msg/PointCloud2, transient_local)",
-              "/magicreach/replay_markers (visualization_msgs/msg/MarkerArray, transient_local)"
+              "/magicreach/replay_markers (visualization_msgs/msg/MarkerArray, transient_local)",
+              "/magicreach/workpiece_heatmap (visualization_msgs/msg/MarkerArray, transient_local)",
+              "/magicreach/base_placement_map (visualization_msgs/msg/MarkerArray, transient_local)"
           })}
       }},
       {"webPermalink", {
@@ -310,6 +329,7 @@ int main(int argc, char** argv) {
     }
     if (flags.contains("max-tilt")) task.approach.max_tilt_deg = std::stod(flags["max-tilt"]);
     if (flags.contains("payload")) task.payload_kg = std::stod(flags["payload"]);
+    if (flags.contains("min-clearance")) task.min_clearance_m = std::stod(flags["min-clearance"]);
     if (flags.contains("tool-rz")) task.required_tool_z_spin_deg = std::stod(flags["tool-rz"]);
     if (flags.contains("single-branch")) task.enforce_single_branch = true;
     if (flags.contains("linear-speed")) task.max_linear_speed_ms = std::stod(flags["linear-speed"]);
@@ -336,11 +356,62 @@ int main(int argc, char** argv) {
       magicreach::WorkspaceAnalyzeOptions opts;
       opts.sample_count = flags.contains("samples") ? std::stoi(flags["samples"]) : 1400;
       const auto res = svc.analyze(arm_id, mount, task, opts);
+      auto writeOut = [](const std::string& path, const std::string& data) {
+        std::ofstream out(path, std::ios::binary);
+        if (!out.is_open()) throw std::runtime_error("Failed to write file: " + path);
+        out << data;
+      };
+      if (flags.contains("export-pcd")) writeOut(flags["export-pcd"], magicreach::exportReachabilityPcd(res));
+      if (flags.contains("export-csv")) writeOut(flags["export-csv"], magicreach::exportReachabilityCsv(res));
+      if (flags.contains("export-ply")) writeOut(flags["export-ply"], magicreach::exportMeshPly(res.solved_volume.iso_surface));
       if (flags.contains("brief")) {
         std::cout << res.brief.plain_text << "\n";
       } else {
         std::cout << magicreach::toJson(res).dump(2) << "\n";
       }
+      return 0;
+    }
+
+    if (cmd == "reach-study") {
+      magicreach::WorkpieceReachSpec spec;
+      if (flags.contains("preset")) spec.preset_id = flags["preset"];
+      if (flags.contains("mesh")) {
+        std::ifstream in(flags["mesh"], std::ios::binary);
+        if (!in.is_open()) throw std::runtime_error("Failed to open mesh file: " + flags["mesh"]);
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        spec.custom_mesh_bytes = ss.str();
+        spec.filename = flags["mesh"];
+      }
+      if (flags.contains("pos")) spec.position = parseVec3(flags["pos"], spec.position);
+      if (flags.contains("rpy")) spec.rpy = parseVec3(flags["rpy"], spec.rpy);
+      if (flags.contains("scale")) spec.scale = std::stod(flags["scale"]);
+      if (flags.contains("targets")) spec.target_count = std::stoi(flags["targets"]);
+      const auto wp = svc.analyzeWorkpiece(arm_id, mount, task, spec);
+      if (flags.contains("export-ply")) {
+        magicreach::TriangleMesh tm;
+        tm.vertices = wp.transformed_mesh.vertices;
+        tm.triangles = wp.transformed_mesh.triangles;
+        std::ofstream out(flags["export-ply"], std::ios::binary);
+        if (!out.is_open()) throw std::runtime_error("Failed to write PLY: " + flags["export-ply"]);
+        out << magicreach::exportMeshPly(tm, wp.vertex_colors);
+      }
+      std::cout << magicreach::toJson(wp).dump(2) << "\n";
+      return 0;
+    }
+
+    if (cmd == "base-placement") {
+      if (flags.contains("target-center")) {
+        task.target_zone.shape = "box";
+        task.target_zone.center = parseVec3(flags["target-center"], task.target_zone.center);
+      }
+      if (flags.contains("target-size")) {
+        task.target_zone.shape = "box";
+        task.target_zone.size = parseVec3(flags["target-size"], task.target_zone.size);
+      }
+      const double cell_sz = flags.contains("cell-size") ? std::stod(flags["cell-size"]) : 0.0;
+      const auto bp = svc.computeBasePlacement(arm_id, mount, task, 0.0, cell_sz, nullptr);
+      std::cout << magicreach::toJson(bp).dump(2) << "\n";
       return 0;
     }
 

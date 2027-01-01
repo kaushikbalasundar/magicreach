@@ -9,9 +9,11 @@ Deterministic C++20 robotic workspace analyzer (Pinocchio 4.1 + TRAC-IK 2.2 + Co
 ## Key Capabilities
 - 12 built-in URDF arms (UR5e, UR10e, Franka Panda, ABB IRB 120, FANUC LR Mate 200iD, KUKA LBR Med 7/14, Seeed reBot B601, LeRobot SO-101, WidowX 250 6DOF, uFactory xArm 6, OpenManipulator-X) + custom `.urdf` / `.zip` uploads.
 - Multi-threaded 3D Task-Space IK Capability Map + 6-connected Single-Branch BFS continuous solver.
-- Enforced rated payload, Pinocchio static gravity torque, Coal self/obstacle collision, isotropic TCP linear/angular velocity polytope, 6-DOF SVD singularities, continuous Tool-Z spin (`Rz`).
+- Enforced rated payload, Pinocchio static gravity torque, signed `coal::distance` clearance margins, isotropic TCP velocity polytope, 6-DOF SVD singularities, continuous Tool-Z spin (`Rz`), and `reach_score`.
+- Workpiece Surface Reach Study (procedural presets + Binary/ASCII STL & OBJ upload) with surface-normal IK and colored vertex heatmap (`.ply` export).
+- RM4D-inspired Inverse Reachability Map (IRM) & Optimal Base Placement floor heatmap (`base-placement` CLI + 1-click `Move Base Here`).
 - Arbitrarily oriented SO(3) maximum-volume inscribed Sphere, Ellipsoid, Cylinder, and Cuboid with 2-stage rotational polish and strict replay containment.
-- Shareable permalinks (`?arm=...&pts=...&solve=1`), 1-click Markdown spec copy, and CAD PNG snapshot export.
+- Open-standard map exports (PCL v0.7 `.pcd`, `.csv`, `.ply`), shareable permalinks (`?arm=...&pts=...&solve=1`), 1-click Markdown spec copy, and CAD PNG snapshot export.
 
 ## Core Documentation
 - [README.md](./README.md): Overview, demo video, quick start, and documentation hub.
@@ -22,4 +24,5 @@ Deterministic C++20 robotic workspace analyzer (Pinocchio 4.1 + TRAC-IK 2.2 + Co
 - [docs/pixi-and-ros2.md](./docs/pixi-and-ros2.md): ROS 2 Lyrical topics, services, launch files, and RViz2 integration.
 - [docs/kinematics-math.md](./docs/kinematics-math.md): Formal kinematics, SO(3) inscribed volume, Jacobian, torque, and velocity polytope math.
 - [docs/robot-catalog-and-urdf.md](./docs/robot-catalog-and-urdf.md): 12-arm specification table and custom URDF/ZIP guide.
-- [docs/tutorials/README.md](./docs/tutorials/README.md): Three worked hands-on tutorials (Seeed reBot, KUKA LBR Med 7, Custom URDF & AI Agents).
+- [CONTRIBUTING.md](./CONTRIBUTING.md): Architecture invariants, local Pixi setup, contribution recipes, and PR test bar.
+- [docs/tutorials/README.md](./docs/tutorials/README.md): Four worked hands-on tutorials (Seeed reBot, KUKA LBR Med 7, Custom URDF & AI Agents, Workpiece Reach Study & Base Placement IRM).

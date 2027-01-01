@@ -20,7 +20,8 @@ class CoalCollisionChecker final : public ICollisionChecker {
   [[nodiscard]] CollisionResult checkAllCollisions(
       const ForwardKinematicsState& fk,
       std::span<const ObstacleBox> obstacles,
-      double link_radius = 0.025) const override;
+      double link_radius = 0.025,
+      double required_clearance_m = 0.0) const override;
 };
 
 }  // namespace magicreach

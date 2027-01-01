@@ -68,6 +68,7 @@ magicreach_interfaces::msg::TaskConstraints toMsg(const magicreach::TaskConstrai
   msg.min_manipulability = t.min_manipulability;
   msg.min_joint_margin = t.min_joint_margin;
   msg.torque_safety_factor = t.torque_safety_factor;
+  msg.min_clearance_m = t.min_clearance_m;
   msg.min_reachability_pct = t.min_reachability_pct;
   msg.bubble_shape = magicreach::toString(t.bubble_shape);
   msg.enforce_single_branch = t.enforce_single_branch;
@@ -131,6 +132,10 @@ magicreach_interfaces::msg::WorkspaceMetrics toMsg(
   msg.single_branch_continuous = m.single_branch_continuous;
   msg.blocked_by_velocity_count = m.blocked_by_velocity_count;
   msg.blocked_by_branch_flip_count = m.blocked_by_branch_flip_count;
+  msg.mean_clearance_m = m.mean_clearance_m;
+  msg.min_clearance_m = m.min_clearance_m;
+  msg.mean_scaled_manipulability = m.mean_scaled_manipulability;
+  msg.mean_reach_score = m.mean_reach_score;
   msg.compute_time_ms = compute_time_ms;
   msg.bottlenecks = m.bottlenecks;
   for (const auto& ju : m.joint_utilization) {
@@ -253,6 +258,7 @@ magicreach::TaskConstraints fromMsg(const magicreach_interfaces::msg::TaskConstr
   out.min_manipulability = t.min_manipulability > 0.0 ? t.min_manipulability : 0.12;
   out.min_joint_margin = t.min_joint_margin >= 0.0 ? t.min_joint_margin : 0.03;
   out.torque_safety_factor = t.torque_safety_factor >= 0.5 ? t.torque_safety_factor : 1.15;
+  out.min_clearance_m = std::max(0.0, t.min_clearance_m);
   out.min_reachability_pct = std::clamp(t.min_reachability_pct, 0.0, 100.0);
   out.bubble_shape = magicreach::bubbleShapeFromString(t.bubble_shape);
   out.enforce_single_branch = t.enforce_single_branch;

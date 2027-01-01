@@ -93,7 +93,7 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
   cloud.is_bigendian = false;
   cloud.is_dense = false;
 
-  // 9 float32 fields = 36 bytes per point (GPU-ready for zenoh-ros-web point-cloud colorBy!)
+  // 11 float32 fields = 44 bytes per point (GPU-ready for zenoh-ros-web point-cloud colorBy!)
   cloud.fields = {
       makeField("x", 0),
       makeField("y", 4),
@@ -104,8 +104,10 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
       makeField("torque", 24),
       makeField("speed", 28),
       makeField("spin", 32),
+      makeField("clearance_m", 36),
+      makeField("reach_score", 40),
   };
-  cloud.point_step = 36;
+  cloud.point_step = 44;
   cloud.row_step = cloud.point_step * cloud.width;
   cloud.data.resize(cloud.row_step);
 
@@ -118,7 +120,7 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
       r = 59; g = 130; b = 246;  // blue
     }
 
-    const float vals[9] = {
+    const float vals[11] = {
         static_cast<float>(s.position.x()),
         static_cast<float>(s.position.y()),
         static_cast<float>(s.position.z()),
@@ -128,13 +130,15 @@ sensor_msgs::msg::PointCloud2 buildWorkspaceCloudMsg(
         static_cast<float>(s.torque_ratio),
         static_cast<float>(s.max_linear_speed_ms),
         static_cast<float>(s.achievable_spin_deg),
+        static_cast<float>(s.min_clearance_m),
+        static_cast<float>(s.reach_score),
     };
-    std::memcpy(cloud.data.data() + out_i * 36, vals, sizeof(vals));
+    std::memcpy(cloud.data.data() + out_i * 44, vals, sizeof(vals));
   }
   const float nan_f = std::numeric_limits<float>::quiet_NaN();
-  const float pad_vals[9] = {nan_f, nan_f, nan_f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  const float pad_vals[11] = {nan_f, nan_f, nan_f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
   for (size_t out_i = indices.size(); out_i < kFixedCloudWidth; ++out_i) {
-    std::memcpy(cloud.data.data() + out_i * 36, pad_vals, sizeof(pad_vals));
+    std::memcpy(cloud.data.data() + out_i * 44, pad_vals, sizeof(pad_vals));
   }
   return cloud;
 }
@@ -838,6 +842,159 @@ visualization_msgs::msg::InteractiveMarker buildObstacleInteractiveMarker(
   addAxis("move_y", 0, 0, 1, 1);
   addAxis("move_z", 0, 1, 0, 1);
   return im;
+}
+
+visualization_msgs::msg::MarkerArray buildWorkpieceHeatmapMarkers(
+    const magicreach::WorkpieceReachResult& wp,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp) {
+  visualization_msgs::msg::MarkerArray arr;
+  visualization_msgs::msg::Marker del;
+  del.header.stamp = stamp;
+  del.header.frame_id = frame_id;
+  del.action = visualization_msgs::msg::Marker::DELETEALL;
+  arr.markers.push_back(del);
+
+  const auto& mesh = wp.transformed_mesh;
+  if (mesh.triangles.empty() || mesh.vertices.empty()) return arr;
+
+  visualization_msgs::msg::Marker surf;
+  surf.header.stamp = stamp;
+  surf.header.frame_id = frame_id;
+  surf.ns = "workpiece_mesh";
+  surf.id = 1;
+  surf.type = visualization_msgs::msg::Marker::TRIANGLE_LIST;
+  surf.action = visualization_msgs::msg::Marker::ADD;
+  surf.pose.orientation.w = 1.0;
+  surf.scale.x = 1.0;
+  surf.scale.y = 1.0;
+  surf.scale.z = 1.0;
+  surf.color = rgba(1.0f, 1.0f, 1.0f, 0.94f);
+  surf.points.reserve(mesh.triangles.size() * 3);
+  surf.colors.reserve(mesh.triangles.size() * 3);
+
+  const bool has_vc = wp.vertex_colors.size() == mesh.vertices.size();
+  for (const auto& tri : mesh.triangles) {
+    for (int k = 0; k < 3; ++k) {
+      const uint32_t vi = tri[static_cast<size_t>(k)];
+      if (vi >= mesh.vertices.size()) continue;
+      surf.points.push_back(toPt(mesh.vertices[vi]));
+      if (has_vc) {
+        const auto& c = wp.vertex_colors[vi];
+        surf.colors.push_back(rgba(c[0], c[1], c[2], 0.94f));
+      } else {
+        surf.colors.push_back(rgba(0.10f, 0.78f, 0.45f, 0.92f));
+      }
+    }
+  }
+  arr.markers.push_back(std::move(surf));
+
+  // Sampled surface normal lines (green=feasible, amber=reachable/blocked, red=unreachable)
+  visualization_msgs::msg::Marker norms;
+  norms.header.stamp = stamp;
+  norms.header.frame_id = frame_id;
+  norms.ns = "workpiece_normals";
+  norms.id = 2;
+  norms.type = visualization_msgs::msg::Marker::LINE_LIST;
+  norms.action = visualization_msgs::msg::Marker::ADD;
+  norms.pose.orientation.w = 1.0;
+  norms.scale.x = 0.004;
+  norms.color = rgba(1.0f, 1.0f, 1.0f, 0.85f);
+
+  const size_t stride = wp.targets.size() > 80 ? (wp.targets.size() / 80) : 1;
+  for (size_t i = 0; i < wp.targets.size(); i += stride) {
+    const auto& t = wp.targets[i];
+    const auto col = t.feasible
+                         ? rgba(0.10f, 0.88f, 0.50f, 0.92f)
+                         : (t.reachable ? rgba(0.98f, 0.65f, 0.12f, 0.92f)
+                                        : rgba(0.95f, 0.25f, 0.28f, 0.92f));
+    norms.points.push_back(toPt(t.position));
+    norms.points.push_back(toPt(t.position + t.normal * 0.045));
+    norms.colors.push_back(col);
+    norms.colors.push_back(col);
+  }
+  arr.markers.push_back(std::move(norms));
+  return arr;
+}
+
+visualization_msgs::msg::MarkerArray buildBasePlacementMarkers(
+    const magicreach::BasePlacementResult& bp,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp) {
+  visualization_msgs::msg::MarkerArray arr;
+  visualization_msgs::msg::Marker del;
+  del.header.stamp = stamp;
+  del.header.frame_id = frame_id;
+  del.action = visualization_msgs::msg::Marker::DELETEALL;
+  arr.markers.push_back(del);
+
+  if (bp.cells.empty()) return arr;
+
+  const double tile_sz = std::max(0.05, bp.cell_size_m * 0.88);
+  visualization_msgs::msg::Marker tiles;
+  tiles.header.stamp = stamp;
+  tiles.header.frame_id = frame_id;
+  tiles.ns = "base_heatmap";
+  tiles.id = 1;
+  tiles.type = visualization_msgs::msg::Marker::CUBE_LIST;
+  tiles.action = visualization_msgs::msg::Marker::ADD;
+  tiles.pose.orientation.w = 1.0;
+  tiles.scale.x = tile_sz;
+  tiles.scale.y = tile_sz;
+  tiles.scale.z = 0.014;
+  tiles.color = rgba(1.0f, 1.0f, 1.0f, 0.85f);
+
+  for (const auto& cell : bp.cells) {
+    if (!cell.valid || cell.coverage_pct <= 0.1) continue;
+    const double frac = std::clamp(cell.coverage_pct / 100.0, 0.0, 1.0);
+    const auto rgb = magicreach::reachScoreToRgb(frac * 0.78 + cell.mean_reach_score * 0.22, true);
+    geometry_msgs::msg::Point p;
+    p.x = cell.x;
+    p.y = cell.y;
+    p.z = cell.z + 0.008;
+    tiles.points.push_back(p);
+    tiles.colors.push_back(rgba(rgb[0], rgb[1], rgb[2], static_cast<float>(0.32 + 0.45 * frac)));
+  }
+  arr.markers.push_back(std::move(tiles));
+
+  // Optimal base ring marker (cyan) + label
+  visualization_msgs::msg::Marker ring;
+  ring.header.stamp = stamp;
+  ring.header.frame_id = frame_id;
+  ring.ns = "base_optimal";
+  ring.id = 2;
+  ring.type = visualization_msgs::msg::Marker::LINE_STRIP;
+  ring.action = visualization_msgs::msg::Marker::ADD;
+  ring.pose.orientation.w = 1.0;
+  ring.scale.x = 0.012;
+  ring.color = rgba(0.13f, 0.83f, 0.93f, 0.98f);
+  const double r_ring = std::max(0.08, tile_sz * 0.72);
+  constexpr int kSeg = 28;
+  for (int i = 0; i <= kSeg; ++i) {
+    const double a = (2.0 * magicreach::kPi * i) / kSeg;
+    ring.points.push_back(toPt(magicreach::Vec3(
+        bp.best_position.x() + r_ring * std::cos(a),
+        bp.best_position.y() + r_ring * std::sin(a),
+        bp.best_position.z() + 0.025)));
+  }
+  arr.markers.push_back(std::move(ring));
+
+  visualization_msgs::msg::Marker lbl;
+  lbl.header.stamp = stamp;
+  lbl.header.frame_id = frame_id;
+  lbl.ns = "base_optimal";
+  lbl.id = 3;
+  lbl.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+  lbl.action = visualization_msgs::msg::Marker::ADD;
+  lbl.pose.position = toPt(bp.best_position + magicreach::Vec3(0.0, 0.0, 0.14));
+  lbl.pose.orientation.w = 1.0;
+  lbl.scale.z = 0.055;
+  lbl.color = rgba(0.13f, 0.83f, 0.93f, 1.0f);
+  char buf[96];
+  std::snprintf(buf, sizeof(buf), "Optimal Base %.0f%%", bp.best_coverage_pct);
+  lbl.text = buf;
+  arr.markers.push_back(std::move(lbl));
+  return arr;
 }
 
 }  // namespace magicreach_ros

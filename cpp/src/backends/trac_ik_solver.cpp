@@ -251,7 +251,7 @@ IkSolution TracIkSolver::solve(const IkRequest& req) const {
 
         CollisionResult col;
         if (converged && collision_) {
-          col = collision_->checkAllCollisions(fk, req.obstacles);
+          col = collision_->checkAllCollisions(fk, req.obstacles, 0.025, req.min_clearance_m);
         }
 
         const double orient_pen =
@@ -282,7 +282,7 @@ done_search:
     best.fk = model_->computeForwardKinematics(best.joint_angles, req.mount);
   }
   if (collision_) {
-    best.collision = collision_->checkAllCollisions(best.fk, req.obstacles);
+    best.collision = collision_->checkAllCollisions(best.fk, req.obstacles, 0.025, req.min_clearance_m);
   }
   best.ellipsoid = model_->computeManipulability(best.fk);
   auto [taus, max_tau] = model_->computeStaticTorques(

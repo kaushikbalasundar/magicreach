@@ -34,6 +34,8 @@ export type VizMode =
   | "torque"
   | "velocity"
   | "roll"
+  | "clearance"
+  | "reach_score"
   | "voxels"
   | "target-grid";
 
@@ -323,6 +325,14 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
           topic: "/magicreach/replay_markers",
           qos: QoS.transientLocal,
         });
+        created.addDisplay("marker-array", {
+          topic: "/magicreach/workpiece_heatmap",
+          qos: QoS.transientLocal,
+        });
+        created.addDisplay("marker-array", {
+          topic: "/magicreach/base_placement_map",
+          qos: QoS.transientLocal,
+        });
 
         handlesRef.current = {
           envelope,
@@ -381,7 +391,9 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
       vizMode === "manipulability" ||
       vizMode === "torque" ||
       vizMode === "velocity" ||
-      vizMode === "roll";
+      vizMode === "roll" ||
+      vizMode === "clearance" ||
+      vizMode === "reach_score";
 
     if (!isCloud) {
       cloud.setOptions({ alpha: 0.0, size: 0.001 });
@@ -426,6 +438,26 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
         min: 0,
         max: 360,
         colormap: "viridis",
+      });
+    } else if (vizMode === "clearance") {
+      cloud.setOptions({
+        alpha: 0.85,
+        size: 0.02,
+        colorBy: "intensity",
+        field: "clearance_m",
+        min: 0,
+        max: 0.25,
+        colormap: "viridis",
+      });
+    } else if (vizMode === "reach_score") {
+      cloud.setOptions({
+        alpha: 0.85,
+        size: 0.02,
+        colorBy: "intensity",
+        field: "reach_score",
+        min: 0,
+        max: 1.0,
+        colormap: "turbo",
       });
     }
 

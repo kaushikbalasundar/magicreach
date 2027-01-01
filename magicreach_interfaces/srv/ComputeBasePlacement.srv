@@ -1,0 +1,17 @@
+float64 grid_extent_m
+float64 cell_size_m
+bool use_active_workpiece
+bool clear
+---
+bool success
+string message
+float64[3] best_position
+float64 best_yaw_rad
+float64 best_coverage_pct
+float64 best_score
+float64 current_coverage_pct
+float64 gain_pct
+float64 cell_size_m
+int32 valid_cells
+int32 total_cells
+int32 compute_time_ms

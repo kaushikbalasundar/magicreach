@@ -61,6 +61,7 @@ float64[3] target_size
 float64[3] target_rpy
 string target_shape
 magicreach_interfaces/ObstacleBox[] obstacles
+float64 min_clearance_m
 `,
   "magicreach_interfaces/msg/JointUtilization": `
 string name
@@ -113,6 +114,10 @@ int32 blocked_by_branch_flip_count
 int32 compute_time_ms
 string[] bottlenecks
 magicreach_interfaces/JointUtilization[] joint_utilization
+float64 mean_clearance_m
+float64 min_clearance_m
+float64 mean_scaled_manipulability
+float64 mean_reach_score
 `,
   "magicreach_interfaces/msg/ConfigCandidate": `
 string id
@@ -248,6 +253,58 @@ string axis
 float64 position
 ---
 bool ok
+`,
+  "magicreach_interfaces/srv/AnalyzeWorkpiece": `
+string preset_id
+string custom_mesh_bytes
+string filename
+float64[3] position
+float64[3] rpy
+float64 scale
+int32 target_count
+bool clear
+---
+bool success
+string message
+string name
+int32 vertex_count
+int32 triangle_count
+int32 target_count
+int32 reachable_count
+int32 feasible_count
+float64 coverage_pct
+float64 mean_reach_score
+float64 mean_clearance_m
+int32 compute_time_ms
+string note
+`,
+  "magicreach_interfaces/srv/ComputeBasePlacement": `
+float64 grid_extent_m
+float64 cell_size_m
+bool use_active_workpiece
+bool clear
+---
+bool success
+string message
+float64[3] best_position
+float64 best_yaw_rad
+float64 best_coverage_pct
+float64 best_score
+float64 current_coverage_pct
+float64 gain_pct
+float64 cell_size_m
+int32 valid_cells
+int32 total_cells
+int32 compute_time_ms
+`,
+  "magicreach_interfaces/srv/ExportMap": `
+string format
+---
+bool success
+string message
+string filename
+string mime_type
+string content
 `,
 };
 

@@ -18,10 +18,12 @@ import {
 import { getRobotCatalog } from "@/lib/robots/catalog";
 import {
   MagicReachRosClient,
+  type RosBasePlacementResult,
   type RosConnectionState,
   type RosReplayStatus,
   type RosSolveProgress,
   type RosVolumeTourInfo,
+  type RosWorkpieceResult,
 } from "@/lib/ros/client";
 import {
   rosCandidateToUi,
@@ -110,6 +112,10 @@ export function StudioApp() {
   const [candidates, setCandidates] = useState<ConfigCandidate[]>([]);
   const [isEnvisioning, setIsEnvisioning] = useState<boolean>(false);
   const [ghostCandidate, setGhostCandidate] = useState<ConfigCandidate | null>(null);
+  const [workpieceResult, setWorkpieceResult] = useState<RosWorkpieceResult | null>(null);
+  const [isAnalyzingWorkpiece, setIsAnalyzingWorkpiece] = useState<boolean>(false);
+  const [basePlacementResult, setBasePlacementResult] = useState<RosBasePlacementResult | null>(null);
+  const [isComputingBaseMap, setIsComputingBaseMap] = useState<boolean>(false);
 
   const [vizMode, setVizMode] = useState<VizMode>("bubbles");
   const [sliceAxis, setSliceAxis] = useState<SliceAxis>("none");
@@ -161,6 +167,70 @@ export function StudioApp() {
     if (solvedBannerTimerRef.current) clearTimeout(solvedBannerTimerRef.current);
     solvedBannerTimerRef.current = setTimeout(() => setShowSolvedBanner(false), 4500);
   }, []);
+
+  const handleAnalyzeWorkpiece = useCallback(
+    async (spec: {
+      preset_id?: string;
+      custom_mesh_bytes?: string;
+      filename?: string;
+      position?: [number, number, number];
+      rpy?: [number, number, number];
+      scale?: number;
+      target_count?: number;
+      clear?: boolean;
+    }) => {
+      if (!clientRef.current) return;
+      setIsAnalyzingWorkpiece(true);
+      try {
+        const res = await clientRef.current.analyzeWorkpiece(spec);
+        if (spec.clear) {
+          setWorkpieceResult(null);
+        } else if (res.success) {
+          setWorkpieceResult(res);
+        }
+      } finally {
+        setIsAnalyzingWorkpiece(false);
+      }
+    },
+    []
+  );
+
+  const handleComputeBasePlacement = useCallback(
+    async (clear = false) => {
+      if (!clientRef.current) return;
+      setIsComputingBaseMap(true);
+      try {
+        const res = await clientRef.current.computeBasePlacement({
+          use_active_workpiece: Boolean(workpieceResult),
+          clear,
+        });
+        if (clear) {
+          setBasePlacementResult(null);
+        } else if (res.success) {
+          setBasePlacementResult(res);
+        }
+      } finally {
+        setIsComputingBaseMap(false);
+      }
+    },
+    [workpieceResult]
+  );
+
+  const handleExportMap = useCallback(
+    async (format: "pcd" | "csv" | "ply" | "workpiece_ply") => {
+      if (!clientRef.current) return;
+      const res = await clientRef.current.exportMap(format);
+      if (!res.success || !res.content) return;
+      const blob = new Blob([res.content], { type: res.mime_type || "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.filename || `magicreach.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    []
+  );
 
   // Parse optional ?router=ws://... and shareable workspace permalink params once on mount
   useEffect(() => {
@@ -1059,6 +1129,28 @@ export function StudioApp() {
           selectedReplayVolume={selectedReplayVolume}
           onSelectReplayVolume={handleSelectReplayVolume}
           onToggleReplay={handleToggleReplay}
+          workpieceResult={workpieceResult}
+          isAnalyzingWorkpiece={isAnalyzingWorkpiece}
+          onAnalyzeWorkpiece={handleAnalyzeWorkpiece}
+          onExportWorkpiecePly={() => handleExportMap("workpiece_ply")}
+          basePlacementResult={basePlacementResult}
+          isComputingBaseMap={isComputingBaseMap}
+          onComputeBasePlacement={handleComputeBasePlacement}
+          onApplyOptimalBase={() => {
+            if (!basePlacementResult) return;
+            const nextMount: MountConfig = {
+              ...mount,
+              label: "IRM Optimal",
+              basePosition: [
+                Number(basePlacementResult.best_position[0]),
+                Number(basePlacementResult.best_position[1]),
+                Number(basePlacementResult.best_position[2]),
+              ],
+              baseRpy: [mount.baseRpy[0], mount.baseRpy[1], basePlacementResult.best_yaw_rad],
+            };
+            setMount(nextMount);
+            sendSolveWorkspace(nextMount, task, minReachabilityPct, bubbleShape);
+          }}
         />
 
         <main className="relative min-w-0 flex-1 bg-[#0e1014]">
@@ -1175,6 +1267,7 @@ export function StudioApp() {
         analysis={analysis}
         candidates={candidates}
         onApplyCandidate={handleApplyCandidate}
+        onExportMap={handleExportMap}
       />
     </div>
   );

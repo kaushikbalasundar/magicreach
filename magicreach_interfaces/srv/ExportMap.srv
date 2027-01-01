@@ -1,0 +1,7 @@
+string format
+---
+bool success
+string message
+string filename
+string mime_type
+string content

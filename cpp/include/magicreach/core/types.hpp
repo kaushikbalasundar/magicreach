@@ -51,6 +51,7 @@ struct RobotMetadata {
   std::string category{"industrial"};
   int dof{6};
   double max_reach_m{0.8};
+  double characteristic_length_m{0.8};
   double payload_kg{5.0};
   double weight_kg{20.0};
   double repeatability_mm{0.1};
@@ -109,6 +110,7 @@ struct TaskConstraints {
   double payload_kg{1.5};
   double min_manipulability{0.12};
   double min_joint_margin{0.03};
+  double min_clearance_m{0.0};
   double torque_safety_factor{1.15};
   double required_tool_z_spin_deg{0.0};
   double min_reachability_pct{80.0};
@@ -136,6 +138,7 @@ struct ManipulabilityEllipsoid {
 struct CollisionResult {
   bool collision_free{true};
   std::string colliding_object;
+  double min_clearance_m{1.0};
 };
 
 struct VelocityCapabilities {
@@ -162,6 +165,7 @@ struct IkRequest {
   std::optional<Eigen::VectorXd> seed;
   std::vector<ObstacleBox> obstacles;
   double payload_kg{0.0};
+  double min_clearance_m{0.0};
   double position_tolerance_m{0.012};
   double orientation_tolerance_rad{0.15};
   double timeout_sec{0.005};
@@ -204,6 +208,10 @@ struct WorkspaceSample {
   bool dexterous{true};
   bool useful{false};
   double task_reliability{0.0};  // Task-space capability score in [0, 1] for 0-100% iso-surface
+  double min_clearance_m{1.0};
+  double scaled_manipulability{0.0};
+  double joint_penalty{1.0};
+  double reach_score{0.0};
 };
 
 struct TargetGridPoint {
@@ -225,6 +233,10 @@ struct TargetGridPoint {
   double max_angular_speed_deg_s{0.0};
   Eigen::VectorXd joint_angles;
   std::string failure_reason;
+  double min_clearance_m{1.0};
+  double scaled_manipulability{0.0};
+  double joint_penalty{1.0};
+  double reach_score{0.0};
 };
 
 struct JointUtilizationStat {
@@ -306,6 +318,10 @@ struct WorkspaceMetrics {
   bool single_branch_continuous{false};
   int blocked_by_velocity_count{0};
   int blocked_by_branch_flip_count{0};
+  double mean_clearance_m{1.0};
+  double min_clearance_m{1.0};
+  double mean_scaled_manipulability{0.0};
+  double mean_reach_score{0.0};
   std::vector<JointUtilizationStat> joint_utilization;
   std::vector<std::string> bottlenecks;
 };

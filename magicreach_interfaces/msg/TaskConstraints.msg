@@ -16,3 +16,4 @@ float64[3] target_size
 float64[3] target_rpy
 string target_shape
 ObstacleBox[] obstacles
+float64 min_clearance_m

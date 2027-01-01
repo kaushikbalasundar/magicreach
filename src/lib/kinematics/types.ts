@@ -154,6 +154,8 @@ export interface TaskConstraintSpec {
   minManipulability: number;
   /** Minimum joint margin (0..0.4) away from hard stops. */
   minJointMargin: number;
+  /** Minimum signed Coal obstacle clearance margin (meters). 0 disables extra buffer. */
+  minClearanceM?: number;
   /** Torque safety factor (e.g. 1.2 means stay under 83% of rated joint torque). */
   torqueSafetyFactor: number;
   /**
@@ -319,6 +321,10 @@ export interface WorkspaceMetrics {
   singleBranchContinuous: boolean;
   blockedByVelocityCount?: number;
   blockedByBranchFlipCount?: number;
+  meanClearanceM?: number;
+  minClearanceM?: number;
+  meanScaledManipulability?: number;
+  meanReachScore?: number;
   jointUtilization: JointUtilizationStat[];
   manipulabilityHistogram: Array<{ bin: string; count: number }>;
   bottlenecks: string[];

@@ -23,6 +23,7 @@ nlohmann::json toJson(const RobotMetadata& r) {
       {"category", r.category},
       {"dof", r.dof},
       {"maxReachM", r.max_reach_m},
+      {"characteristicLengthM", r.characteristic_length_m},
       {"payloadKg", r.payload_kg},
       {"weightKg", r.weight_kg},
       {"repeatabilityMm", r.repeatability_mm},
@@ -48,6 +49,7 @@ nlohmann::json toJson(const TaskConstraints& t) {
       {"approachAxis", vec3Json(t.approach.axis)},
       {"maxTiltDeg", t.approach.max_tilt_deg},
       {"payloadKg", t.payload_kg},
+      {"minClearanceM", t.min_clearance_m},
       {"requiredToolZSpinDeg", t.required_tool_z_spin_deg},
       {"enforceSingleBranch", t.enforce_single_branch},
       {"maxLinearSpeedMs", t.max_linear_speed_ms},
@@ -89,6 +91,7 @@ nlohmann::json toJson(const IkSolution& sol) {
       {"orientationErrorDeg", sol.orientation_error_deg},
       {"collisionFree", sol.collision.collision_free},
       {"collidingObstacle", sol.collision.colliding_object},
+      {"minClearanceM", sol.collision.min_clearance_m},
       {"yoshikawaManipulability", sol.ellipsoid.yoshikawa},
       {"isotropy", sol.ellipsoid.isotropy},
       {"maxTorqueUtilizationPct", sol.max_torque_ratio * 100.0},
@@ -151,6 +154,10 @@ nlohmann::json toJson(const WorkspaceAnalysisResult& res) {
           {"singleBranchContinuous", m.single_branch_continuous},
           {"blockedByVelocityCount", m.blocked_by_velocity_count},
           {"blockedByBranchFlipCount", m.blocked_by_branch_flip_count},
+          {"meanClearanceM", m.mean_clearance_m},
+          {"minClearanceM", m.min_clearance_m},
+          {"meanScaledManipulability", m.mean_scaled_manipulability},
+          {"meanReachScore", m.mean_reach_score},
           {"bottlenecks", m.bottlenecks},
       }},
   };
@@ -167,6 +174,37 @@ nlohmann::json toJson(const ConfigCandidate& c) {
       {"score", c.score},
       {"verdict", c.verdict},
       {"mount", toJson(c.mount)},
+  };
+}
+
+nlohmann::json toJson(const WorkpieceReachResult& wp) {
+  return {
+      {"name", wp.transformed_mesh.name},
+      {"vertexCount", wp.transformed_mesh.vertices.size()},
+      {"triangleCount", wp.transformed_mesh.triangles.size()},
+      {"targetCount", wp.target_count},
+      {"reachableCount", wp.reachable_count},
+      {"feasibleCount", wp.feasible_count},
+      {"coveragePct", wp.coverage_pct},
+      {"meanReachScore", wp.mean_reach_score},
+      {"meanClearanceM", wp.mean_clearance_m},
+      {"computeTimeMs", wp.compute_time_ms},
+      {"note", wp.note},
+  };
+}
+
+nlohmann::json toJson(const BasePlacementResult& bp) {
+  return {
+      {"bestPosition", vec3Json(bp.best_position)},
+      {"bestYawRad", bp.best_yaw_rad},
+      {"bestCoveragePct", bp.best_coverage_pct},
+      {"bestScore", bp.best_score},
+      {"currentCoveragePct", bp.current_coverage_pct},
+      {"gainPct", bp.gain_pct},
+      {"cellSizeM", bp.cell_size_m},
+      {"validCells", bp.valid_cells},
+      {"totalCells", bp.total_cells},
+      {"computeTimeMs", bp.compute_time_ms},
   };
 }
 
@@ -187,6 +225,7 @@ TaskConstraints taskFromJson(const nlohmann::json& j) {
   t.approach.axis = vec3FromJson(j.value("approachAxis", nlohmann::json{}), t.approach.axis);
   t.approach.max_tilt_deg = j.value("maxTiltDeg", 35.0);
   t.payload_kg = j.value("payloadKg", 1.5);
+  t.min_clearance_m = j.value("minClearanceM", 0.0);
   t.required_tool_z_spin_deg = j.value("requiredToolZSpinDeg", 0.0);
   t.enforce_single_branch = j.value("enforceSingleBranch", false);
   t.max_linear_speed_ms = j.value("maxLinearSpeedMs", 0.0);

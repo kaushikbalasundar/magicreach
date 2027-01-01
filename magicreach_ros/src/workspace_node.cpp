@@ -1,3 +1,4 @@
+#include "magicreach/app/map_exporter.hpp"
 #include "magicreach/app/robot_catalog.hpp"
 #include "magicreach/app/workspace_service.hpp"
 #include "magicreach/backends/coal_collision.hpp"
@@ -8,8 +9,11 @@
 
 #include "magicreach_interfaces/msg/replay_status.hpp"
 #include "magicreach_interfaces/msg/solve_progress.hpp"
+#include "magicreach_interfaces/srv/analyze_workpiece.hpp"
 #include "magicreach_interfaces/srv/analyze_workspace.hpp"
+#include "magicreach_interfaces/srv/compute_base_placement.hpp"
 #include "magicreach_interfaces/srv/control_replay.hpp"
+#include "magicreach_interfaces/srv/export_map.hpp"
 #include "magicreach_interfaces/srv/list_robots.hpp"
 #include "magicreach_interfaces/srv/optimize_config.hpp"
 #include "magicreach_interfaces/srv/select_robot.hpp"
@@ -59,6 +63,7 @@ bool samplingTaskEqual(const magicreach::TaskConstraints& a,
   if (std::abs(a.payload_kg - b.payload_kg) > 1e-4) return false;
   if (std::abs(a.min_manipulability - b.min_manipulability) > 1e-4) return false;
   if (std::abs(a.min_joint_margin - b.min_joint_margin) > 1e-4) return false;
+  if (std::abs(a.min_clearance_m - b.min_clearance_m) > 1e-4) return false;
   if (std::abs(a.torque_safety_factor - b.torque_safety_factor) > 1e-4) return false;
   if (a.enforce_single_branch != b.enforce_single_branch) return false;
   if (std::abs(a.max_linear_speed_ms - b.max_linear_speed_ms) > 1e-4) return false;
@@ -103,6 +108,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
     pub_markers_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/magicreach/workspace_markers", latched_qos);
     pub_gizmos_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/magicreach/live_gizmos", latched_qos);
     pub_replay_markers_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/magicreach/replay_markers", latched_qos);
+    pub_workpiece_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/magicreach/workpiece_heatmap", latched_qos);
+    pub_base_map_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/magicreach/base_placement_map", latched_qos);
     pub_state_ = this->create_publisher<magicreach_interfaces::msg::WorkspaceState>("/magicreach/state", latched_qos);
     pub_progress_ = this->create_publisher<magicreach_interfaces::msg::SolveProgress>("/magicreach/solve_progress", 20);
     pub_replay_status_ = this->create_publisher<magicreach_interfaces::msg::ReplayStatus>("/magicreach/replay_status", latched_qos);
@@ -152,6 +159,10 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
             slice_ = SliceSpec{};
             current_q_ = active_robot_->model->homeAngles();
             last_published_robot_id_.clear();
+            has_workpiece_ = false;
+            has_base_placement_ = false;
+            pub_workpiece_->publish(buildClearMarkersMsg("world", this->now()));
+            pub_base_map_->publish(buildClearMarkersMsg("world", this->now()));
             publishPreviewLocked();
             logSessionEventLocked("select_robot", {{"robot_id", active_robot_->metadata.id}, {"custom", !req->urdf_xml.empty()}}, 0.0);
             res->ok = true;
@@ -343,6 +354,142 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
           }
           logSessionEventLocked("set_slice", {{"axis", slice_.axis}, {"position", slice_.position}}, 0.0);
           res->ok = true;
+        },
+        rclcpp::ServicesQoS(), cb_realtime_);
+
+    srv_workpiece_ = this->create_service<magicreach_interfaces::srv::AnalyzeWorkpiece>(
+        "/magicreach/analyze_workpiece",
+        [this](const std::shared_ptr<magicreach_interfaces::srv::AnalyzeWorkpiece::Request> req,
+               std::shared_ptr<magicreach_interfaces::srv::AnalyzeWorkpiece::Response> res) {
+          std::lock_guard<std::mutex> lk(state_mtx_);
+          try {
+            if (req->clear) {
+              has_workpiece_ = false;
+              last_workpiece_ = magicreach::WorkpieceReachResult{};
+              pub_workpiece_->publish(buildClearMarkersMsg("world", this->now()));
+              res->success = true;
+              res->message = "Cleared workpiece heatmap";
+              return;
+            }
+            magicreach::WorkpieceReachSpec spec;
+            spec.preset_id = req->preset_id.empty() ? "curved-panel" : req->preset_id;
+            spec.custom_mesh_bytes = req->custom_mesh_bytes;
+            spec.filename = req->filename;
+            spec.position = magicreach::Vec3(req->position[0], req->position[1], req->position[2]);
+            spec.rpy = magicreach::Vec3(req->rpy[0], req->rpy[1], req->rpy[2]);
+            spec.scale = req->scale > 0.05 ? req->scale : 1.0;
+            spec.target_count = req->target_count > 10 ? req->target_count : 140;
+
+            last_workpiece_ = service_->analyzeWorkpiece(
+                active_robot_->metadata.id, mount_, task_, spec);
+            has_workpiece_ = true;
+            pub_workpiece_->publish(buildWorkpieceHeatmapMarkers(last_workpiece_, "world", this->now()));
+
+            res->success = true;
+            res->message = "Workpiece reach study complete";
+            res->name = last_workpiece_.transformed_mesh.name;
+            res->vertex_count = static_cast<int32_t>(last_workpiece_.transformed_mesh.vertices.size());
+            res->triangle_count = static_cast<int32_t>(last_workpiece_.transformed_mesh.triangles.size());
+            res->target_count = last_workpiece_.target_count;
+            res->reachable_count = last_workpiece_.reachable_count;
+            res->feasible_count = last_workpiece_.feasible_count;
+            res->coverage_pct = last_workpiece_.coverage_pct;
+            res->mean_reach_score = last_workpiece_.mean_reach_score;
+            res->mean_clearance_m = last_workpiece_.mean_clearance_m;
+            res->compute_time_ms = last_workpiece_.compute_time_ms;
+            res->note = last_workpiece_.note;
+          } catch (const std::exception& e) {
+            res->success = false;
+            res->message = e.what();
+          }
+        },
+        rclcpp::ServicesQoS(), cb_opt_);
+
+    srv_base_map_ = this->create_service<magicreach_interfaces::srv::ComputeBasePlacement>(
+        "/magicreach/compute_base_placement",
+        [this](const std::shared_ptr<magicreach_interfaces::srv::ComputeBasePlacement::Request> req,
+               std::shared_ptr<magicreach_interfaces::srv::ComputeBasePlacement::Response> res) {
+          std::lock_guard<std::mutex> lk(state_mtx_);
+          try {
+            if (req->clear) {
+              has_base_placement_ = false;
+              last_base_placement_ = magicreach::BasePlacementResult{};
+              pub_base_map_->publish(buildClearMarkersMsg("world", this->now()));
+              res->success = true;
+              res->message = "Cleared base placement heatmap";
+              return;
+            }
+            const magicreach::WorkpieceReachResult* wp_ptr =
+                (req->use_active_workpiece && has_workpiece_) ? &last_workpiece_ : nullptr;
+            last_base_placement_ = service_->computeBasePlacement(
+                active_robot_->metadata.id, mount_, task_, req->grid_extent_m, req->cell_size_m, wp_ptr);
+            has_base_placement_ = true;
+            pub_base_map_->publish(buildBasePlacementMarkers(last_base_placement_, "world", this->now()));
+
+            res->success = true;
+            res->message = "Base placement heatmap complete";
+            res->best_position = {last_base_placement_.best_position.x(),
+                                  last_base_placement_.best_position.y(),
+                                  last_base_placement_.best_position.z()};
+            res->best_yaw_rad = last_base_placement_.best_yaw_rad;
+            res->best_coverage_pct = last_base_placement_.best_coverage_pct;
+            res->best_score = last_base_placement_.best_score;
+            res->current_coverage_pct = last_base_placement_.current_coverage_pct;
+            res->gain_pct = last_base_placement_.gain_pct;
+            res->cell_size_m = last_base_placement_.cell_size_m;
+            res->valid_cells = last_base_placement_.valid_cells;
+            res->total_cells = last_base_placement_.total_cells;
+            res->compute_time_ms = last_base_placement_.compute_time_ms;
+          } catch (const std::exception& e) {
+            res->success = false;
+            res->message = e.what();
+          }
+        },
+        rclcpp::ServicesQoS(), cb_opt_);
+
+    srv_export_ = this->create_service<magicreach_interfaces::srv::ExportMap>(
+        "/magicreach/export_map",
+        [this](const std::shared_ptr<magicreach_interfaces::srv::ExportMap::Request> req,
+               std::shared_ptr<magicreach_interfaces::srv::ExportMap::Response> res) {
+          std::lock_guard<std::mutex> lk(state_mtx_);
+          try {
+            const std::string fmt = req->format.empty() ? "pcd" : req->format;
+            const std::string slug = active_robot_->metadata.id;
+            if (fmt == "pcd") {
+              res->filename = "magicreach-" + slug + ".pcd";
+              res->mime_type = "text/plain";
+              res->content = magicreach::exportReachabilityPcd(last_analysis_);
+            } else if (fmt == "csv") {
+              res->filename = "magicreach-" + slug + ".csv";
+              res->mime_type = "text/csv";
+              res->content = magicreach::exportReachabilityCsv(last_analysis_);
+            } else if (fmt == "workpiece_ply") {
+              if (!has_workpiece_) {
+                res->success = false;
+                res->message = "Run a Workpiece Reach Study first";
+                return;
+              }
+              magicreach::TriangleMesh tm;
+              tm.vertices = last_workpiece_.transformed_mesh.vertices;
+              tm.triangles = last_workpiece_.transformed_mesh.triangles;
+              res->filename = "magicreach-workpiece-" + slug + ".ply";
+              res->mime_type = "text/plain";
+              res->content = magicreach::exportMeshPly(tm, last_workpiece_.vertex_colors);
+            } else if (fmt == "ply") {
+              res->filename = "magicreach-" + slug + ".ply";
+              res->mime_type = "text/plain";
+              res->content = magicreach::exportMeshPly(last_analysis_.solved_volume.iso_surface);
+            } else {
+              res->success = false;
+              res->message = "Unknown export format: " + fmt;
+              return;
+            }
+            res->success = true;
+            res->message = "Exported " + res->filename;
+          } catch (const std::exception& e) {
+            res->success = false;
+            res->message = e.what();
+          }
         },
         rclcpp::ServicesQoS(), cb_realtime_);
 
@@ -794,6 +941,10 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
   magicreach::TaskConstraints task_;
   Eigen::VectorXd current_q_;
   magicreach::WorkspaceAnalysisResult last_analysis_;
+  magicreach::WorkpieceReachResult last_workpiece_;
+  bool has_workpiece_{false};
+  magicreach::BasePlacementResult last_base_placement_;
+  bool has_base_placement_{false};
   magicreach_interfaces::msg::WorkspaceState last_state_msg_;
   bool workspace_solved_{false};
   int last_sample_count_{1400};
@@ -817,6 +968,8 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_markers_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_gizmos_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_replay_markers_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_workpiece_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_base_map_;
   std::string session_log_path_;
   std::string last_published_robot_id_;
   rclcpp::Publisher<magicreach_interfaces::msg::WorkspaceState>::SharedPtr pub_state_;
@@ -836,6 +989,9 @@ class MagicReachWorkspaceNode : public rclcpp::Node {
   rclcpp::Service<magicreach_interfaces::srv::SetJointState>::SharedPtr srv_joints_;
   rclcpp::Service<magicreach_interfaces::srv::ControlReplay>::SharedPtr srv_replay_;
   rclcpp::Service<magicreach_interfaces::srv::SetSlice>::SharedPtr srv_slice_;
+  rclcpp::Service<magicreach_interfaces::srv::AnalyzeWorkpiece>::SharedPtr srv_workpiece_;
+  rclcpp::Service<magicreach_interfaces::srv::ComputeBasePlacement>::SharedPtr srv_base_map_;
+  rclcpp::Service<magicreach_interfaces::srv::ExportMap>::SharedPtr srv_export_;
   rclcpp::Subscription<geometry_msgs::msg::PointStamped>::SharedPtr sub_clicked_;
   rclcpp::TimerBase::SharedPtr timer_;
 };

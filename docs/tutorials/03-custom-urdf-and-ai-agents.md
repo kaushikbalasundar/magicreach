@@ -62,3 +62,5 @@ http://localhost:3005/?arm=ur5e&mount=tilted&app=top-down&tilt=35&spin=90&pay=2.
 ```
 
 For full autonomous decision rules (when to change mounts, elevate a pedestal, or switch to a 7-DOF redundant arm), see **[`AGENTS.md`](../../AGENTS.md)**.
+
+Next: **[Tutorial 4: Workpiece Reach Study, Clearance & Base Placement (IRM)](./04-workpiece-reach-and-base-placement.md)** — covers STL/OBJ surface heatmaps, signed Coal clearance, RM4D base placement, and `.pcd`/`.csv`/`.ply` export.

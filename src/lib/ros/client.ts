@@ -60,6 +60,7 @@ export interface RosTaskConstraints {
   target_rpy: number[] | Float64Array;
   target_shape: string;
   obstacles: RosObstacleBox[];
+  min_clearance_m: number;
 }
 
 export interface RosSolvedBubble {
@@ -115,6 +116,10 @@ export interface RosWorkspaceMetrics {
   compute_time_ms: number;
   bottlenecks: string[];
   joint_utilization: RosJointUtilization[];
+  mean_clearance_m: number;
+  min_clearance_m: number;
+  mean_scaled_manipulability: number;
+  mean_reach_score: number;
 }
 
 export interface RosVolumeTourInfo {
@@ -144,6 +149,45 @@ export interface RosReplayStatus {
   volume_label: string;
   current_point: number;
   total_points: number;
+}
+
+export interface RosWorkpieceResult {
+  success: boolean;
+  message: string;
+  name: string;
+  vertex_count: number;
+  triangle_count: number;
+  target_count: number;
+  reachable_count: number;
+  feasible_count: number;
+  coverage_pct: number;
+  mean_reach_score: number;
+  mean_clearance_m: number;
+  compute_time_ms: number;
+  note: string;
+}
+
+export interface RosBasePlacementResult {
+  success: boolean;
+  message: string;
+  best_position: number[] | Float64Array;
+  best_yaw_rad: number;
+  best_coverage_pct: number;
+  best_score: number;
+  current_coverage_pct: number;
+  gain_pct: number;
+  cell_size_m: number;
+  valid_cells: number;
+  total_cells: number;
+  compute_time_ms: number;
+}
+
+export interface RosExportMapResult {
+  success: boolean;
+  message: string;
+  filename: string;
+  mime_type: string;
+  content: string;
 }
 
 export interface RosWorkspaceState {
@@ -360,6 +404,93 @@ export class MagicReachRosClient {
     try {
       await client.waitForService(5000);
       return await client.call({ axis, position }, { timeoutMs: 5000 });
+    } finally {
+      client.close();
+    }
+  }
+
+  async analyzeWorkpiece(params: {
+    preset_id?: string;
+    custom_mesh_bytes?: string;
+    filename?: string;
+    position?: [number, number, number];
+    rpy?: [number, number, number];
+    scale?: number;
+    target_count?: number;
+    clear?: boolean;
+  }): Promise<RosWorkpieceResult> {
+    const client = this.node.createClient<
+      {
+        preset_id: string;
+        custom_mesh_bytes: string;
+        filename: string;
+        position: [number, number, number];
+        rpy: [number, number, number];
+        scale: number;
+        target_count: number;
+        clear: boolean;
+      },
+      RosWorkpieceResult
+    >("/magicreach/analyze_workpiece", "magicreach_interfaces/srv/AnalyzeWorkpiece");
+    try {
+      await client.waitForService(5000);
+      return await client.call(
+        {
+          preset_id: params.preset_id ?? "curved-panel",
+          custom_mesh_bytes: params.custom_mesh_bytes ?? "",
+          filename: params.filename ?? "",
+          position: params.position ?? [0.48, 0.0, 0.26],
+          rpy: params.rpy ?? [0.0, 0.0, 0.0],
+          scale: params.scale ?? 1.0,
+          target_count: params.target_count ?? 140,
+          clear: params.clear ?? false,
+        },
+        { timeoutMs: 30000 }
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  async computeBasePlacement(params: {
+    grid_extent_m?: number;
+    cell_size_m?: number;
+    use_active_workpiece?: boolean;
+    clear?: boolean;
+  } = {}): Promise<RosBasePlacementResult> {
+    const client = this.node.createClient<
+      {
+        grid_extent_m: number;
+        cell_size_m: number;
+        use_active_workpiece: boolean;
+        clear: boolean;
+      },
+      RosBasePlacementResult
+    >("/magicreach/compute_base_placement", "magicreach_interfaces/srv/ComputeBasePlacement");
+    try {
+      await client.waitForService(5000);
+      return await client.call(
+        {
+          grid_extent_m: params.grid_extent_m ?? 0.0,
+          cell_size_m: params.cell_size_m ?? 0.0,
+          use_active_workpiece: params.use_active_workpiece ?? false,
+          clear: params.clear ?? false,
+        },
+        { timeoutMs: 30000 }
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  async exportMap(format: "pcd" | "csv" | "ply" | "workpiece_ply"): Promise<RosExportMapResult> {
+    const client = this.node.createClient<
+      { format: string },
+      RosExportMapResult
+    >("/magicreach/export_map", "magicreach_interfaces/srv/ExportMap");
+    try {
+      await client.waitForService(5000);
+      return await client.call({ format }, { timeoutMs: 15000 });
     } finally {
       client.close();
     }

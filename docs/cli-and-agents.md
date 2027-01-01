@@ -23,7 +23,9 @@ This prints strict JSON documenting `useWhen`, `notFor`, `conventions`, `decisio
 | `schema` | Print self-describing JSON manifest for AI agents | — |
 | `list-arms` | List all 12 curated arms with ID, DOF, reach, payload | — |
 | `validate-urdf` | Parse custom `.urdf`, run Pinocchio + Coal self-collision check at home | `--urdf <path>` |
-| `analyze` | Compute feasible workspace, arbitrary `SO(3)` shapes (with `axes`), metrics & Decision Brief | `--arm`, `--urdf`, `--mount`, `--base-pos`, `--base-rpy`, `--tcp-z`, `--approach`, `--max-tilt`, `--tool-rz`, `--payload`, `--single-branch`, `--linear-speed`, `--angular-speed`, `--threshold`, `--shape`, `--samples`, `--target-shape`, `--center`, `--size`, `--task`, `--mount-file`, `--brief` |
+| `analyze` | Compute feasible workspace, arbitrary `SO(3)` shapes (with `axes`), metrics & Decision Brief | `--arm`, `--urdf`, `--mount`, `--base-pos`, `--base-rpy`, `--tcp-z`, `--approach`, `--max-tilt`, `--tool-rz`, `--payload`, `--min-clearance`, `--single-branch`, `--linear-speed`, `--angular-speed`, `--threshold`, `--shape`, `--samples`, `--target-shape`, `--center`, `--size`, `--export-pcd`, `--export-csv`, `--export-ply`, `--task`, `--mount-file`, `--brief` |
+| `reach-study` | Evaluate workpiece surface reach heatmap (`ros-industrial/reach` style) | `--arm`, `--preset curved-panel\|l-bracket\|dome`, `--mesh <stl\|obj>`, `--pos x,y,z`, `--rpy r,p,y`, `--scale`, `--targets`, `--payload`, `--min-clearance`, `--export-ply` |
+| `base-placement` | Compute RM4D-inspired Inverse Reachability Map (IRM) & optimal floor base pose | `--arm`, `--target-center x,y,z`, `--target-size sx,sy,sz`, `--approach`, `--payload`, `--min-clearance`, `--cell-size` |
 | `check-pose` | Solve single-pose TRAC-IK + Coal collision + Pinocchio torque + velocity + Tool-Z spin | `--arm`, `--urdf`, `--target <x,y,z>`, `--approach`, `--payload`, `--mount` |
 | `optimize-config` | Rank mount presets and alternative arms for a task | Same as `analyze` + `--no-arm-compare` |
 | `compare-arms` | Benchmark all catalog arms (or one category) against a task | `--category all\|industrial\|medical\|hobbyist`, `--samples`, plus task flags |
@@ -93,6 +95,7 @@ Stats:  Useful=2843.9 L | v_max=0.61 m/s | w_max=126 deg/s | Torque=49.1%
   "approachAxis": [0, 0, -1],
   "maxTiltDeg": 30,
   "payloadKg": 2.5,
+  "minClearanceM": 0.05,
   "requiredToolZSpinDeg": 90,
   "enforceSingleBranch": true,
   "maxLinearSpeedMs": 0.25,

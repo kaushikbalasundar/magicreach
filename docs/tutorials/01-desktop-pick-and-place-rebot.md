@@ -22,7 +22,7 @@ Confirm the yellow-and-black **Seeed reBot Arm B601** STL model renders cleanly 
 
 Switch to **Step 2 (`Scene`)**:
 - Leave **Target Grid** `OFF` to measure the full usable desktop volume.
-- Optionally add **`+ Workbench`** (`0.25, 0, -0.025`) to carve out the table surface via Coal collision checking, or pick **`Pedestal`** to lift the shoulder clear of low fixtures.
+- Optionally add **`+ Workbench`** (`0.25, 0, -0.025`) to carve out the table surface via Coal collision checking, dial in a **`Clearance Margin`** (`0–150 mm` signed `coal::distance` buffer), or pick **`Pedestal`** to lift the shoulder clear of low fixtures.
 
 ---
 
@@ -44,7 +44,7 @@ Observed results:
 Run the same check programmatically for CI or documentation:
 
 ```bash
-pixi run cli analyze --arm seeed-rebot-b601 --approach top-down --max-tilt 35 --payload 0.8 --brief
+pixi run cli analyze --arm seeed-rebot-b601 --approach top-down --max-tilt 35 --payload 0.8 --min-clearance 0.04 --export-pcd rebot.pcd --export-csv rebot.csv --brief
 ```
 
 Want to inspect the arm's rated specs or use it in MoveIt 2? Click **`.URDF`** in the top bar or run:

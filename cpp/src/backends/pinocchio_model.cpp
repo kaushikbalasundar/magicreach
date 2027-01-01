@@ -216,6 +216,20 @@ PinocchioModel::PinocchioModel(RobotMetadata meta) : meta_(std::move(meta)) {
     chain_frame_ids_.push_back(tip_frame_id_);
   }
 
+  // Compute characteristic chain length (sum of link segment lengths at zero config, per reach_ros2)
+  {
+    const Eigen::VectorXd q_zero = pinocchio::neutral(model_);
+    pinocchio::forwardKinematics(model_, data_, q_zero);
+    pinocchio::updateFramePlacements(model_, data_);
+    double char_len = 0.0;
+    for (size_t i = 1; i < chain_frame_ids_.size(); ++i) {
+      char_len += (data_.oMf[chain_frame_ids_[i]].translation() -
+                   data_.oMf[chain_frame_ids_[i - 1]].translation())
+                      .norm();
+    }
+    meta_.characteristic_length_m = std::max(0.20, char_len > 0.05 ? char_len : meta_.max_reach_m);
+  }
+
   // Ensure home angles match active DOF and lie strictly inside joint limits
   if (static_cast<int>(meta_.home_angles_rad.size()) != meta_.dof) {
     meta_.home_angles_rad.assign(meta_.dof, 0.0);

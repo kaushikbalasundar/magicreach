@@ -1,7 +1,9 @@
 #pragma once
 
 #include "magicreach/backends/pinocchio_model.hpp"
+#include "magicreach/core/base_placement.hpp"
 #include "magicreach/core/ports.hpp"
+#include "magicreach/core/workpiece_reach.hpp"
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <rclcpp/time.hpp>
@@ -94,5 +96,15 @@ std::vector<geometry_msgs::msg::TransformStamped> buildAllLinkTransforms(
 visualization_msgs::msg::InteractiveMarker buildObstacleInteractiveMarker(
     const magicreach::ObstacleBox& obs,
     const std::string& frame_id);
+
+visualization_msgs::msg::MarkerArray buildWorkpieceHeatmapMarkers(
+    const magicreach::WorkpieceReachResult& wp,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp);
+
+visualization_msgs::msg::MarkerArray buildBasePlacementMarkers(
+    const magicreach::BasePlacementResult& bp,
+    const std::string& frame_id,
+    const rclcpp::Time& stamp);
 
 }  // namespace magicreach_ros

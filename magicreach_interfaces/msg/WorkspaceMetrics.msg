@@ -24,3 +24,7 @@ int32 blocked_by_branch_flip_count
 int32 compute_time_ms
 string[] bottlenecks
 JointUtilization[] joint_utilization
+float64 mean_clearance_m
+float64 min_clearance_m
+float64 mean_scaled_manipulability
+float64 mean_reach_score

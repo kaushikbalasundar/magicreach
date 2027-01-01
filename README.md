@@ -8,7 +8,7 @@
 
 **MagicReach** is a C++20 robotic workspace analyzer, ROS 2 Lyrical node, and interactive 3D studio backed by **Pinocchio 4.1**, **TRAC-IK 2.2**, and **Coal 3.0**. It answers one engineering question fast: *"Can this robot arm actually perform my task—and what mount, arm, or usable 3D volume maximizes performance?"*
 
-Use MagicReach to evaluate **12 built-in robot arms** (Industrial, Medical KUKA LBR Med, Hobbyist/Embodied-AI including Seeed reBot B601 & LeRobot SO-101) or custom `.urdf` / `.zip` bundles, enforce real-world constraints (approach cone, continuous Tool-Z spin, rated payload, gravity torque, isotropic TCP speeds, obstacle clearance, and single-branch continuity), and carve out the **largest arbitrarily oriented `SO(3)` Sphere, Ellipsoid, Cylinder, or Cuboid** strictly inside the feasible workspace.
+Use MagicReach to evaluate **12 built-in robot arms** (Industrial, Medical KUKA LBR Med, Hobbyist/Embodied-AI including Seeed reBot B601 & LeRobot SO-101) or custom `.urdf` / `.zip` bundles, enforce real-world constraints (approach cone, continuous Tool-Z spin, rated payload, gravity torque, isotropic TCP speeds, signed `coal::distance` clearance margins, and single-branch continuity), score **STL/OBJ workpiece surfaces**, compute **RM4D base-placement heatmaps (IRM)**, carve out the **largest arbitrarily oriented `SO(3)` Sphere, Ellipsoid, Cylinder, or Cuboid**, and export **`.pcd` / `.csv` / `.ply`**.
 
 ```text
 $ pixi run cli analyze --arm ur5e --approach top-down --payload 2.0 --brief
@@ -22,8 +22,8 @@ Stats:  Useful=2843.9 L | v_max=0.61 m/s | w_max=126 deg/s | Torque=49.1%
 ### How It Works in 3 Steps
 
 1. **Step 1 — Arm & SE(3) Motion:** Pick 1 of 12 arms (or upload `.urdf`/`.zip`), define the approach cone (`-Z`, `+Z`, `±X`, `±Y`, or `Custom`), continuous Tool-Z axial spin (`Δθz`), payload (auto-checked against rated max payload), tool length, TCP speed limits, and `1-Branch` continuity.
-2. **Step 2 — Scene & Mount:** Optionally enable a 3D Target Grid (`Box`, `Surface`, or `Cylinder` with RPY), add draggable 3D Coal collision obstacles (`Workbench`, `Rear Wall`, `Side Guard`, `Overhead Hood`), and pick a base mount (`Table`, `Pedestal`, `Ceiling`, `Wall`, or `35° Tilted`).
-3. **Step 3 — Solve, Slice & Share:** Solve the multi-threaded 3D Task-Space IK Capability Map at `Coarse`, `Standard`, `Fine`, or `Ultra` granularity; inspect the **Feasible Iso-Surface** + **Max Reach** envelope + **arbitrary `SO(3)` inscribed shapes** + **6-DOF SVD singularities**; run **Solution Replay** inside the active volume; relax constraints live via removable chips (`×`); and export **Shareable Permalinks**, **Markdown briefs**, **CAD PNG snapshots**, or **HTML/JSON reports**.
+2. **Step 2 — Scene, Workpiece & Clearance:** Optionally enable a 3D Target Grid (`Box`, `Surface`, or `Cylinder` with RPY), run a **Workpiece Reach Study** (`Curved Panel`, `L-Bracket`, `Scan Dome`, or custom `.stl`/`.obj` upload) with surface-normal IK & vertex heatmaps, add draggable 3D Coal obstacles with a signed **`Clearance Margin`** (`0–150 mm`), and pick a base mount (`Table`, `Pedestal`, `Ceiling`, `Wall`, or `35° Tilted`).
+3. **Step 3 — Solve, Base Heatmap (IRM) & Share:** Solve the multi-threaded 3D Task-Space IK Capability Map at `Coarse`, `Standard`, `Fine`, or `Ultra` granularity; inspect the **Feasible Iso-Surface**, **Max Reach**, **arbitrary `SO(3)` inscribed shapes**, **6-DOF SVD singularities**, **`Reach Score`/`Clearance` point clouds**, and **RM4D Base Placement Map (IRM)** (`Move Base Here`); run **Solution Replay**; relax constraints live via removable chips (`×`); and export **`.PCD`**, **`.CSV`**, **`.PLY`**, **Shareable Permalinks**, **Markdown briefs**, **CAD PNG snapshots**, or **HTML/JSON reports**.
 
 ---
 
@@ -97,11 +97,12 @@ pixi run cli check-pose --arm kuka-lbr-med-7 --target 0.45,0,0.35 --approach top
 | 2. Concepts | **[Robotics Fundamentals](./docs/robotics-fundamentals.md)** | DOF, useful workspace, FK/IK, Jacobians, singularities, ellipsoids & torque |
 | 3. Architecture | **[Architecture & Coordinate Frames](./docs/architecture.md)** | Hexagonal C++20 core, ROS 2 Lyrical (`rmw_zenoh_cpp`), `zenoh-ros-web` & frame math |
 | 4. Setup | **[Getting Started Guide](./docs/getting-started.md)** | Pixi setup, visual tour of Steps 1–3, SO(3) shapes, shortcuts, Share/PNG/MD exports |
-| 5. Tutorials | **[Step-by-Step Tutorials](./docs/tutorials/README.md)** | [01: Seeed reBot Pick-and-Place](./docs/tutorials/01-desktop-pick-and-place-rebot.md) · [02: KUKA LBR Med 7 + ROS 2](./docs/tutorials/02-medical-ultrasound-kuka-lbr-med.md) · [03: Custom URDFs & AI Agents](./docs/tutorials/03-custom-urdf-and-ai-agents.md) |
+| 5. Tutorials | **[Step-by-Step Tutorials](./docs/tutorials/README.md)** | [01: Seeed reBot](./docs/tutorials/01-desktop-pick-and-place-rebot.md) · [02: KUKA LBR Med 7](./docs/tutorials/02-medical-ultrasound-kuka-lbr-med.md) · [03: Custom URDFs & Agents](./docs/tutorials/03-custom-urdf-and-ai-agents.md) · [04: Workpiece Reach & IRM](./docs/tutorials/04-workpiece-reach-and-base-placement.md) |
 | 6. Reference | **[12-Arm Catalog & Custom URDFs](./docs/robot-catalog-and-urdf.md)** | Full specs for all 12 Industrial, Medical & Hobbyist arms + `.urdf`/`.zip` format |
 | 7. Math | **[Kinematics, SO(3) Volume & Math](./docs/kinematics-math.md)** | Pinocchio FK/gravity, TRAC-IK, SVD singularities, velocity polytope, Surface Nets & SO(3) fitting |
-| 8. Deploy | **[Pixi & ROS 2 Lyrical Guide](./docs/pixi-and-ros2.md)** | All 8 ROS 2 services, 10 topics, launch files, RViz2 & `colcon` workflow |
-| 9. Automate | **[CLI & AI Agent Guide](./docs/cli-and-agents.md)** | All 8 CLI commands, JSON schemas, CI/CD gating & permalink handoff |
+| 8. Deploy | **[Pixi & ROS 2 Lyrical Guide](./docs/pixi-and-ros2.md)** | All 11 ROS 2 services, 12 topics, launch files, RViz2 & `colcon` workflow |
+| 9. Automate | **[CLI & AI Agent Guide](./docs/cli-and-agents.md)** | All 10 CLI commands, JSON schemas, `.pcd`/`.csv`/`.ply` export & CI/CD gating |
+| 10. Contribute | **[Contributing Guide](./CONTRIBUTING.md)** | Architecture rules, adding arms/evaluators, ROS interface sync & PR test bar |
 
 ---
 
@@ -109,7 +110,7 @@ pixi run cli check-pose --arm kuka-lbr-med-7 --target 0.45,0,0.35 --approach top
 
 | Command | Suite |
 | --- | --- |
-| `pixi run test-cpp` | **19 C++20 GoogleTests** (Pinocchio/TRAC-IK/Coal, 12-arm nominal & payload limits, velocity polytope, `SO(3)` tilted-lobe shapes, sampling granularity) |
+| `pixi run test-cpp` | **24 C++20 GoogleTests** (Pinocchio/TRAC-IK/Coal `distance`, reach evaluators, workpiece reach study, RM4D IRM base placement, `.pcd`/`.csv`/`.ply` export, 12-arm & `SO(3)` suites) |
 | `pixi run test-ros` | **3 ROS 2 Lyrical tests** (`PointCloud2` fixed buffer, `MarkerArray` shapes/gizmos, infeasible zero-volume safety) |
 | `pixi run web-build` | Next.js 15 TypeScript check, lint & production bundle |
 | `pixi run test` | Run C++20, ROS 2, and Web suites together |

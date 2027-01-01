@@ -1,0 +1,22 @@
+string preset_id
+string custom_mesh_bytes
+string filename
+float64[3] position
+float64[3] rpy
+float64 scale
+int32 target_count
+bool clear
+---
+bool success
+string message
+string name
+int32 vertex_count
+int32 triangle_count
+int32 target_count
+int32 reachable_count
+int32 feasible_count
+float64 coverage_pct
+float64 mean_reach_score
+float64 mean_clearance_m
+int32 compute_time_ms
+string note

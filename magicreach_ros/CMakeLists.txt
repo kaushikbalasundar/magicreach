@@ -33,11 +33,14 @@ add_library(magicreach_core_ros STATIC
   ${MAGICREACH_CPP_DIR}/src/core/axial_spin.cpp
   ${MAGICREACH_CPP_DIR}/src/core/workspace_sampler.cpp
   ${MAGICREACH_CPP_DIR}/src/core/volume_solver.cpp
+  ${MAGICREACH_CPP_DIR}/src/core/workpiece_reach.cpp
+  ${MAGICREACH_CPP_DIR}/src/core/base_placement.cpp
   ${MAGICREACH_CPP_DIR}/src/app/robot_catalog.cpp
   ${MAGICREACH_CPP_DIR}/src/app/workspace_service.cpp
   ${MAGICREACH_CPP_DIR}/src/app/config_optimizer.cpp
   ${MAGICREACH_CPP_DIR}/src/app/decision_brief.cpp
   ${MAGICREACH_CPP_DIR}/src/app/json_codec.cpp
+  ${MAGICREACH_CPP_DIR}/src/app/map_exporter.cpp
 )
 target_include_directories(magicreach_core_ros PUBLIC "${MAGICREACH_CPP_DIR}/include")
 target_link_libraries(magicreach_core_ros

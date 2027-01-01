@@ -24,11 +24,14 @@ add_library(magicreach_core STATIC
   src/core/axial_spin.cpp
   src/core/workspace_sampler.cpp
   src/core/volume_solver.cpp
+  src/core/workpiece_reach.cpp
+  src/core/base_placement.cpp
   src/app/robot_catalog.cpp
   src/app/workspace_service.cpp
   src/app/config_optimizer.cpp
   src/app/decision_brief.cpp
   src/app/json_codec.cpp
+  src/app/map_exporter.cpp
 )
 
 target_include_directories(magicreach_core

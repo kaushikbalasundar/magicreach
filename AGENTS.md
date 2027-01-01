@@ -81,8 +81,22 @@ pixi run cli analyze \
 - **Optional Target Zone:** Pass `--center x,y,z --size sx,sy,sz` (or `--target-shape box|surface|cylinder`) to compute `targetCoveragePct`. When omitted (`target-shape=none`), `verdict` and `brief` evaluate freeform usable volume directly.
 - **Full JSON configs:** Use `--task ./task.json` and `--mount-file ./mount.json`.
 - **Single-Branch & Speed Limits:** Add `--single-branch --linear-speed 0.25 --angular-speed 60`.
+- **Signed Coal Clearance & Exports:** Add `--min-clearance 0.05 --export-pcd map.pcd --export-csv map.csv --export-ply env.ply`.
 
-### D. Check a Single 3D Target Pose
+### D. Workpiece Surface Reach Study (`reach-study`)
+```bash
+pixi run cli reach-study --arm ur5e --preset curved-panel --pos 0.48,0,0.26 --payload 1.5 --export-ply panel.ply
+pixi run cli reach-study --arm ur5e --mesh ./part.stl --scale 1.0 --targets 140 --min-clearance 0.03
+```
+Returns `coveragePct`, `meanReachScore`, `meanClearanceM`, `vertexCount`, `triangleCount`, and optional colored `.ply`.
+
+### E. Optimal Base Placement / IRM (`base-placement`)
+```bash
+pixi run cli base-placement --arm kuka-lbr-med-7 --target-center 0.55,0,0.30 --target-size 0.35,0.35,0.20 --payload 1.5
+```
+Uses an RM4D-inspired J1-symmetry `(r, dz)` slice lookup + exact top-6 verification to return `bestPosition`, `bestYawRad`, `bestCoveragePct`, `currentCoveragePct`, and `gainPct`.
+
+### F. Check a Single 3D Target Pose
 ```bash
 pixi run cli check-pose --arm kuka-lbr-med-7 --target 0.45,0,0.35 --approach top-down --payload 2.0
 ```
@@ -117,6 +131,7 @@ Inside `analyze` JSON output:
 - `metrics.usefulVolumeLiters`, `metrics.totalReachableVolumeLiters`
 - `metrics.targetCoveragePct` (when a target zone is specified)
 - `metrics.meanIsotropy`, `metrics.maxTorqueUtilizationPct`, `metrics.meanMaxLinearSpeedMs`, `metrics.meanMaxAngularSpeedDegS`
+- `metrics.meanClearanceM`, `metrics.minClearanceM`, `metrics.meanScaledManipulability`, `metrics.meanReachScore`
 - `metrics.bottlenecks`: Human-readable list of active constraints limiting volume or coverage.
 - `solvedVolume.shapes.<shape>`: `{ center, volumeLiters, dimensionsLabel, radius, height, radii, size, axes }`
   - `axes` is a right-handed 3×3 orthonormal basis `[col0, col1, col2]` describing the **arbitrary `SO(3)` orientation** of the inscribed `cuboid`, `cylinder` (`axes[2]` is the cylinder axis), or `ellipsoid`.

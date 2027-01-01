@@ -120,6 +120,7 @@ export function uiTaskToRos(
       center: [...o.center],
       size: [...o.size],
     })),
+    min_clearance_m: t.minClearanceM ?? 0,
   };
 }
 
@@ -171,6 +172,7 @@ export function rosStateToUiAnalysis(st: RosWorkspaceState): {
     payloadKg: st.task.payload_kg,
     minManipulability: st.task.min_manipulability,
     minJointMargin: st.task.min_joint_margin,
+    minClearanceM: st.task.min_clearance_m ?? 0,
     torqueSafetyFactor: st.task.torque_safety_factor,
     requiredEeRollDeg: st.task.required_tool_z_spin_deg,
     minReachabilityPct: st.task.min_reachability_pct,
@@ -258,6 +260,10 @@ export function rosStateToUiAnalysis(st: RosWorkspaceState): {
       velocityFeasiblePct: Number(m.velocity_feasible_pct.toFixed(1)),
       meanMaxLinearSpeedMs: Number(m.mean_max_linear_speed_ms.toFixed(2)),
       meanMaxAngularSpeedDegS: Math.round(m.mean_max_angular_speed_deg_s),
+      meanClearanceM: Number((m.mean_clearance_m ?? 0).toFixed(3)),
+      minClearanceM: Number((m.min_clearance_m ?? 0).toFixed(3)),
+      meanScaledManipulability: Number((m.mean_scaled_manipulability ?? 0).toFixed(4)),
+      meanReachScore: Number((m.mean_reach_score ?? 0).toFixed(3)),
       singleBranchContinuous: m.single_branch_continuous,
       blockedByVelocityCount: m.blocked_by_velocity_count,
       blockedByBranchFlipCount: m.blocked_by_branch_flip_count,

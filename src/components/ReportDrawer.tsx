@@ -28,6 +28,7 @@ interface ReportDrawerProps {
   analysis: WorkspaceAnalysisResult | null;
   candidates: ConfigCandidate[];
   onApplyCandidate: (candidate: ConfigCandidate) => void;
+  onExportMap?: (format: "pcd" | "csv" | "ply" | "workpiece_ply") => Promise<void>;
 }
 
 function downloadBlob(content: string, filename: string, mime: string) {
@@ -47,6 +48,7 @@ export function ReportDrawer({
   analysis,
   candidates,
   onApplyCandidate,
+  onExportMap,
 }: ReportDrawerProps) {
   if (!open || !analysis) return null;
 
@@ -160,6 +162,24 @@ export function ReportDrawer({
             >
               <FileJson className="h-3.5 w-3.5 text-zinc-400" /> JSON
             </button>
+            {onExportMap && (
+              <>
+                <button
+                  onClick={() => onExportMap("pcd")}
+                  title="Export reachability cloud as PCL v0.7 ASCII .pcd (compatible with Open3D & PCL)"
+                  className="flex items-center gap-1 rounded border border-[#2d323e] bg-[#1a1d24] px-2.5 py-1 text-[11px] text-cyan-300 hover:border-cyan-500/60"
+                >
+                  .PCD
+                </button>
+                <button
+                  onClick={() => onExportMap("csv")}
+                  title="Export all workspace samples and reachability metrics as CSV"
+                  className="flex items-center gap-1 rounded border border-[#2d323e] bg-[#1a1d24] px-2.5 py-1 text-[11px] text-emerald-300 hover:border-emerald-500/60"
+                >
+                  .CSV
+                </button>
+              </>
+            )}
             <button
               onClick={onClose}
               className="ml-1 rounded p-1 text-zinc-400 hover:bg-[#222630] hover:text-white"
@@ -246,6 +266,27 @@ export function ReportDrawer({
                   <div className="text-[10px] text-zinc-500">{chk.detail}</div>
                 </div>
               ))}
+            </div>
+
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <div className="rounded border border-[#252830] bg-[#101216] px-2.5 py-1.5 font-mono text-[10px]">
+                <div className="text-zinc-500">Mean Reach Score</div>
+                <div className="text-emerald-300 font-semibold tabular">
+                  {(m.meanReachScore ?? 0).toFixed(2)} / 1.00
+                </div>
+              </div>
+              <div className="rounded border border-[#252830] bg-[#101216] px-2.5 py-1.5 font-mono text-[10px]">
+                <div className="text-zinc-500">Scaled Manipulability</div>
+                <div className="text-sky-300 font-semibold tabular">
+                  {(m.meanScaledManipulability ?? 0).toFixed(4)}
+                </div>
+              </div>
+              <div className="rounded border border-[#252830] bg-[#101216] px-2.5 py-1.5 font-mono text-[10px]">
+                <div className="text-zinc-500">Min Obstacle Clearance</div>
+                <div className="text-cyan-300 font-semibold tabular">
+                  {Math.round((m.minClearanceM ?? 0) * 1000)} mm
+                </div>
+              </div>
             </div>
           </div>
 
