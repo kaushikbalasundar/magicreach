@@ -126,6 +126,10 @@ export function StudioApp() {
   const readyForCommandsRef = useRef<boolean>(false);
   const activeStepRef = useRef<SidebarStep>(activeStep);
   activeStepRef.current = activeStep;
+  const sliceAxisRef = useRef<SliceAxis>(sliceAxis);
+  sliceAxisRef.current = sliceAxis;
+  const slicePositionRef = useRef<number>(slicePosition);
+  slicePositionRef.current = slicePosition;
 
   const flashSolvedBanner = useCallback((elapsedMs: number) => {
     setLastSolveMs(elapsedMs);
@@ -227,6 +231,9 @@ export function StudioApp() {
           setJointAngles(lastJointArr);
         });
 
+        // Reset any stale ROS 2 slice plane once on initial page load so viewport matches Slice: 3D
+        client.setSlice("none", 0.0).catch(() => {});
+
         // Fetch authoritative robot catalog from C++20 ROS 2 service
         try {
           const rosRobots = await client.listRobots();
@@ -305,6 +312,8 @@ export function StudioApp() {
         feasible_volume_liters: 0,
       });
       const sampleCount = (t.requiredEeRollDeg ?? 0) > 0 ? 900 : 1400;
+      // Ensure ROS 2 node slice state matches UI's active Slice pill (prevents stale slice plane after page reload)
+      client.setSlice(sliceAxisRef.current, slicePositionRef.current).catch(() => {});
       client
         .analyzeWorkspace(uiMountToRos(m), uiTaskToRos(t, pct, shape), sampleCount, false)
         .then((res) => {

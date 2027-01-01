@@ -191,9 +191,9 @@ VoxelGridField buildVoxelDensityField(
     if (tw > peak_w) peak_w = tw;
   }
   // Uniform relative occupancy cutoff across all thresholds [0%..100%]: guarantees exact
-  // monotonicity Vol(0%) >= Vol(20%) >= ... >= Vol(100%) and hugs the true physical boundary!
+  // monotonicity Vol(t1) >= Vol(t2) for every t1 < t2 (including 90% -> 95% -> 100%) while
+  // letting 100%-feasible interior cores pass cleanly at Guaranteed (100%).
   const float min_occ = std::max(0.22f, 0.36f * peak_w);
-  const double prior_w = (iso > 0.01) ? 0.03 * static_cast<double>(peak_w) : 0.0;
   g.field.assign(total, -1.0f);
   g.rho_val.assign(total, 0.0f);
 
@@ -218,15 +218,13 @@ VoxelGridField buildVoxelDensityField(
           continue;
         }
         const double rho_raw = static_cast<double>(use_w[k]) / static_cast<double>(tot_w[k]);
-        const double rho = static_cast<double>(use_w[k]) / (static_cast<double>(tot_w[k]) + prior_w);
         g.rho_val[k] = static_cast<float>(rho_raw);
         if (iso <= 0.001) {
           g.field[k] = (use_w[k] > 0.04f) ? (tot_w[k] - min_occ) : -0.5f;
-        } else if (iso >= 0.999) {
-          g.field[k] =
-              (tot_w[k] >= 0.35f && rho_raw >= 0.94) ? static_cast<float>(rho_raw - 0.94) : -0.5f;
         } else {
-          g.field[k] = static_cast<float>(rho - iso);
+          // Smooth strictly monotonic threshold up to 100% (eff_iso = 0.992 at 100%)
+          const double eff_iso = iso * 0.992;
+          g.field[k] = static_cast<float>(rho_raw - eff_iso);
         }
         if (g.field[k] >= 0.0f) g.inside_voxels++;
       }

@@ -107,7 +107,7 @@ TEST_F(WorkspaceTest, ApproachConesAndToolZSpinProduceCompleteVolumesFast) {
   EXPECT_GT(r_custom.solved_volume.shapes[static_cast<size_t>(BubbleShape::Cuboid)].volume_liters, 30.0)
       << "Custom ±35° + Rz±90° inscribed Cuboid too small — possible checkerboard holes";
 
-  // Volume curve must be monotonically non-increasing from 0% -> 100%
+  // Volume curve must be monotonically non-increasing across EVERY step (including 90% -> 95% -> 100%)
   const auto& curve = r_down.solved_volume.volume_curve;
   ASSERT_EQ(curve.size(), 7u);
   for (size_t i = 1; i < curve.size(); ++i) {
@@ -115,6 +115,11 @@ TEST_F(WorkspaceTest, ApproachConesAndToolZSpinProduceCompleteVolumesFast) {
         << "Volume curve not monotonic between " << curve[i - 1].first
         << "% and " << curve[i].first << "%";
   }
+  const auto v95 = buildFreeformIsoSurface(r_down.samples, 95.0).volume_liters;
+  const auto v100 = buildFreeformIsoSurface(r_down.samples, 100.0).volume_liters;
+  EXPECT_GE(v95 + 1e-3, v100) << "100% threshold must NEVER exceed 95% threshold";
+  const auto nom_v100 = buildFreeformIsoSurface(r_any.samples, 100.0).volume_liters;
+  EXPECT_GT(nom_v100, 300.0) << "Nominal KUKA Guaranteed (100%) interior core must remain non-empty";
   EXPECT_GE(r_any.metrics.total_reachable_volume_liters,
             r_any.solved_volume.shapes[0].volume_liters - 1e-3);
 }
