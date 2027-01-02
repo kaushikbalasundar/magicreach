@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "C++20 robotic workspace analyzer, ROS 2 Lyrical node (Pinocchio + TRAC-IK + Coal), and 3D reachability studio for industrial, medical, and hobbyist arms.",
   "private": false,
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

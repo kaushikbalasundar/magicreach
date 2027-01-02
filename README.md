@@ -1,5 +1,14 @@
 # MagicReach
 
+<p>
+  <a href="https://github.com/kaushikbalasundar/magicreach/actions/workflows/ci.yml"><img src="https://github.com/kaushikbalasundar/magicreach/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/C%2B%2B-20-00599C" alt="C++20">
+  <img src="https://img.shields.io/badge/ROS%202-Lyrical%20%7C%20rmw__zenoh-22314E" alt="ROS 2 Lyrical rmw_zenoh">
+  <img src="https://img.shields.io/badge/Pixi-linux--64%20%7C%20osx--arm64-EAB308" alt="Pixi">
+  <a href="AGENTS.md"><img src="https://img.shields.io/badge/agent--ready-8A2BE2" alt="Agent-ready"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
+</p>
+
 ![MagicReach 3D Robotic Workspace Studio Walkthrough](./docs/assets/magicreach-demo.gif)
 
 *[Download full 1280×720 live interactive Web Studio + RViz2 demo video (.mp4)](./docs/assets/magicreach-demo.mp4)*
@@ -114,3 +123,15 @@ pixi run cli check-pose --arm kuka-lbr-med-7 --target 0.45,0,0.35 --approach top
 | `pixi run test-ros` | **3 ROS 2 Lyrical tests** (`PointCloud2` fixed buffer, `MarkerArray` shapes/gizmos, infeasible zero-volume safety) |
 | `pixi run web-build` | Next.js 15 TypeScript check, lint & production bundle |
 | `pixi run test` | Run C++20, ROS 2, and Web suites together |
+
+---
+
+## License & Acknowledgements
+
+MagicReach is released under the **[Apache License 2.0](./LICENSE)**.
+
+Built on open-source robotics libraries:
+- **[`zenoh-ros-web`](https://github.com/Yadunund/zenoh-ros-web)** by Yadunund Vijay (streams ROS 2 topics, TF, URDF meshes, `PointCloud2`, and interactive markers to the browser over `rmw_zenoh_cpp` without a separate bridge)
+- **[Pinocchio](https://github.com/stack-of-tasks/pinocchio)** for rigid-body kinematics, Jacobians, and static gravity torques
+- **[TRAC-IK](https://bitbucket.org/traclabs/trac_ik)** for constrained 6-DOF inverse kinematics
+- **[Coal](https://github.com/coal-library/coal)** for self/obstacle collision detection and signed surface clearance queries
