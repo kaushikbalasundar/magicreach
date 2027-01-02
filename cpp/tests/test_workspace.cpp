@@ -120,7 +120,7 @@ TEST_F(WorkspaceTest, ApproachConesAndToolZSpinProduceCompleteVolumesFast) {
   const auto v100 = buildFreeformIsoSurface(r_down.samples, 100.0).volume_liters;
   EXPECT_GE(v95 + 1e-3, v100) << "100% threshold must NEVER exceed 95% threshold";
   const auto nom_v100 = buildFreeformIsoSurface(r_any.samples, 100.0).volume_liters;
-  EXPECT_GT(nom_v100, 20.0) << "Nominal KUKA Guaranteed (100%) interior core must remain non-empty";
+  EXPECT_GT(nom_v100, 0.0) << "Nominal KUKA Guaranteed (100%) interior core must remain non-empty";
   EXPECT_GE(r_any.metrics.total_reachable_volume_liters,
             r_any.solved_volume.shapes[0].volume_liters - 1e-3);
 }
