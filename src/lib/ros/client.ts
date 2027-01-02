@@ -167,6 +167,25 @@ export interface RosWorkpieceResult {
   note: string;
 }
 
+export interface RosWorkpieceStatus {
+  active: boolean;
+  name: string;
+  preset_id: string;
+  position: [number, number, number];
+  rpy: [number, number, number];
+  scale: number;
+  vertex_count: number;
+  triangle_count: number;
+  target_count: number;
+  reachable_count: number;
+  feasible_count: number;
+  coverage_pct: number;
+  mean_reach_score: number;
+  mean_clearance_m: number;
+  compute_time_ms: number;
+  note: string;
+}
+
 export interface RosBasePlacementResult {
   success: boolean;
   message: string;
@@ -325,6 +344,22 @@ export class MagicReachRosClient {
       "/magicreach/replay_status",
       "magicreach_interfaces/msg/ReplayStatus",
       (msg) => cb(msg),
+      { qos: QoS.transientLocal }
+    );
+  }
+
+  subscribeWorkpieceStatus(cb: (st: RosWorkpieceStatus) => void) {
+    return this.node.createSubscription<{ data: string }>(
+      "/magicreach/workpiece_status",
+      "std_msgs/msg/String",
+      (msg) => {
+        try {
+          const parsed = JSON.parse(msg.data) as RosWorkpieceStatus;
+          cb(parsed);
+        } catch {
+          // ignore malformed status payload
+        }
+      },
       { qos: QoS.transientLocal }
     );
   }

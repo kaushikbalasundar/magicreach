@@ -844,6 +844,116 @@ visualization_msgs::msg::InteractiveMarker buildObstacleInteractiveMarker(
   return im;
 }
 
+visualization_msgs::msg::InteractiveMarker buildWorkpieceInteractiveMarker(
+    const std::string& label,
+    const magicreach::Vec3& position,
+    const magicreach::Vec3& rpy,
+    const std::string& frame_id) {
+  visualization_msgs::msg::InteractiveMarker im;
+  im.header.frame_id = frame_id;
+  im.name = "workpiece";
+  im.description = label;
+  im.scale = 0.22f;
+  im.pose.position = toPt(position);
+  const Eigen::Quaterniond q(
+      Eigen::AngleAxisd(rpy.z(), magicreach::Vec3::UnitZ()) *
+      Eigen::AngleAxisd(rpy.y(), magicreach::Vec3::UnitY()) *
+      Eigen::AngleAxisd(rpy.x(), magicreach::Vec3::UnitX()));
+  im.pose.orientation.x = q.x();
+  im.pose.orientation.y = q.y();
+  im.pose.orientation.z = q.z();
+  im.pose.orientation.w = q.w();
+
+  visualization_msgs::msg::Marker grab;
+  grab.type = visualization_msgs::msg::Marker::SPHERE;
+  grab.scale.x = 0.052;
+  grab.scale.y = 0.052;
+  grab.scale.z = 0.052;
+  grab.color = rgba(0.13f, 0.83f, 0.93f, 0.72f);
+
+  visualization_msgs::msg::InteractiveMarkerControl move3d_ctrl;
+  move3d_ctrl.name = "move_3d";
+  move3d_ctrl.always_visible = true;
+  move3d_ctrl.interaction_mode = visualization_msgs::msg::InteractiveMarkerControl::MOVE_3D;
+  move3d_ctrl.markers.push_back(std::move(grab));
+  im.controls.push_back(std::move(move3d_ctrl));
+
+  // Sleek custom arrow markers along local +X and -X (prevents chunky autocomplete geometry)
+  auto addMoveAxis = [&](const std::string& name, double ox, double oy, double oz, double ow,
+                         float r, float g, float b) {
+    visualization_msgs::msg::InteractiveMarkerControl c;
+    c.name = name;
+    c.always_visible = true;
+    c.orientation.x = ox;
+    c.orientation.y = oy;
+    c.orientation.z = oz;
+    c.orientation.w = ow;
+    c.interaction_mode = visualization_msgs::msg::InteractiveMarkerControl::MOVE_AXIS;
+
+    for (double sign : {1.0, -1.0}) {
+      visualization_msgs::msg::Marker arrow;
+      arrow.type = visualization_msgs::msg::Marker::ARROW;
+      arrow.scale.x = 0.012;
+      arrow.scale.y = 0.028;
+      arrow.scale.z = 0.042;
+      arrow.color = rgba(r, g, b, 0.92f);
+      geometry_msgs::msg::Point p0, p1;
+      p0.x = sign * 0.04;
+      p1.x = sign * 0.22;
+      arrow.points.push_back(p0);
+      arrow.points.push_back(p1);
+      c.markers.push_back(std::move(arrow));
+    }
+    im.controls.push_back(std::move(c));
+  };
+
+  // Slim pickable flat triangle-ring in local Y-Z plane (replaces giant striped bands)
+  auto addRotateAxis = [&](const std::string& name, double ox, double oy, double oz, double ow,
+                           float r, float g, float b) {
+    visualization_msgs::msg::InteractiveMarkerControl c;
+    c.name = name;
+    c.always_visible = true;
+    c.orientation.x = ox;
+    c.orientation.y = oy;
+    c.orientation.z = oz;
+    c.orientation.w = ow;
+    c.interaction_mode = visualization_msgs::msg::InteractiveMarkerControl::ROTATE_AXIS;
+
+    visualization_msgs::msg::Marker ring;
+    ring.type = visualization_msgs::msg::Marker::TRIANGLE_LIST;
+    ring.scale.x = 1.0;
+    ring.scale.y = 1.0;
+    ring.scale.z = 1.0;
+    ring.color = rgba(r, g, b, 0.72f);
+    constexpr int kSeg = 40;
+    constexpr double r_in = 0.165;
+    constexpr double r_out = 0.178;
+    for (int i = 0; i < kSeg; ++i) {
+      const double a0 = (2.0 * magicreach::kPi * i) / kSeg;
+      const double a1 = (2.0 * magicreach::kPi * (i + 1)) / kSeg;
+      geometry_msgs::msg::Point p00, p01, p10, p11;
+      p00.y = r_in * std::cos(a0);  p00.z = r_in * std::sin(a0);
+      p01.y = r_out * std::cos(a0); p01.z = r_out * std::sin(a0);
+      p10.y = r_in * std::cos(a1);  p10.z = r_in * std::sin(a1);
+      p11.y = r_out * std::cos(a1); p11.z = r_out * std::sin(a1);
+      ring.points.push_back(p00); ring.points.push_back(p01); ring.points.push_back(p11);
+      ring.points.push_back(p00); ring.points.push_back(p11); ring.points.push_back(p10);
+      ring.points.push_back(p00); ring.points.push_back(p11); ring.points.push_back(p01);
+      ring.points.push_back(p00); ring.points.push_back(p10); ring.points.push_back(p11);
+    }
+    c.markers.push_back(std::move(ring));
+    im.controls.push_back(std::move(c));
+  };
+
+  addMoveAxis("move_x", 1, 0, 0, 1, 0.94f, 0.30f, 0.30f);
+  addMoveAxis("move_y", 0, 0, 1, 1, 0.20f, 0.85f, 0.45f);
+  addMoveAxis("move_z", 0, 1, 0, 1, 0.25f, 0.58f, 0.98f);
+  addRotateAxis("rotate_x", 1, 0, 0, 1, 0.94f, 0.30f, 0.30f);
+  addRotateAxis("rotate_y", 0, 0, 1, 1, 0.20f, 0.85f, 0.45f);
+  addRotateAxis("rotate_z", 0, 1, 0, 1, 0.25f, 0.58f, 0.98f);
+  return im;
+}
+
 visualization_msgs::msg::MarkerArray buildWorkpieceHeatmapMarkers(
     const magicreach::WorkpieceReachResult& wp,
     const std::string& frame_id,

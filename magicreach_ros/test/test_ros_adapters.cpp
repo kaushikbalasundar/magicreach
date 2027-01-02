@@ -57,6 +57,26 @@ TEST(RosAdaptersTest, BuildsValidPointCloud2MarkerArrayJointStateAndTfMessages) 
   const auto wp_markers = buildWorkpieceHeatmapMarkers(wp, "world", stamp);
   EXPECT_GE(wp_markers.markers.size(), 3u);
 
+  // Interactive 3D Workpiece drag/rotate marker
+  const auto wp_im = buildWorkpieceInteractiveMarker(
+      "Curved Panel", magicreach::Vec3(0.48, 0.0, 0.26), magicreach::Vec3(0.0, 0.2, 0.5), "world");
+  EXPECT_EQ(wp_im.name, "workpiece");
+  const double qnorm = std::sqrt(
+      wp_im.pose.orientation.x * wp_im.pose.orientation.x +
+      wp_im.pose.orientation.y * wp_im.pose.orientation.y +
+      wp_im.pose.orientation.z * wp_im.pose.orientation.z +
+      wp_im.pose.orientation.w * wp_im.pose.orientation.w);
+  EXPECT_NEAR(qnorm, 1.0, 1e-6);
+  int move3d_cnt = 0, move_axis_cnt = 0, rot_axis_cnt = 0;
+  for (const auto& c : wp_im.controls) {
+    if (c.interaction_mode == visualization_msgs::msg::InteractiveMarkerControl::MOVE_3D) move3d_cnt++;
+    if (c.interaction_mode == visualization_msgs::msg::InteractiveMarkerControl::MOVE_AXIS) move_axis_cnt++;
+    if (c.interaction_mode == visualization_msgs::msg::InteractiveMarkerControl::ROTATE_AXIS) rot_axis_cnt++;
+  }
+  EXPECT_EQ(move3d_cnt, 1);
+  EXPECT_EQ(move_axis_cnt, 3);
+  EXPECT_EQ(rot_axis_cnt, 3);
+
   const auto bp = svc.computeBasePlacement("ur5e", mount, task, 0.0, 0.0, &wp);
   const auto bp_markers = buildBasePlacementMarkers(bp, "world", stamp);
   EXPECT_GE(bp_markers.markers.size(), 3u);

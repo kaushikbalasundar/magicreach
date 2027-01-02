@@ -3,18 +3,19 @@
 import React, { useState } from "react";
 import {
   AlertTriangle,
+  Box,
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   Crosshair,
-  Eye,
-  EyeOff,
+  Grid3x3,
   Keyboard,
   Layers,
-  MapPin,
   Orbit,
   Play,
   RotateCcw,
+  ScatterChart,
   Sliders,
   Square,
   X,
@@ -29,15 +30,40 @@ import {
   type SolvedWorkspaceVolume,
   type WorkspaceAnalysisResult,
 } from "@/lib/kinematics";
-import type { CameraPreset, InteractionMode, SliceAxis, VizMode } from "./ZenohViewport";
+import type { CameraPreset, InteractionMode, PointColorMode, SliceAxis } from "./ZenohViewport";
 
 interface ViewportOverlayProps {
   robot: RobotModel;
   jointAngles: number[];
   onJointChange: (index: number, valueRad: number) => void;
   onResetPose: () => void;
-  vizMode: VizMode;
-  onVizModeChange: (m: VizMode) => void;
+  showIsoSurface: boolean;
+  onToggleIsoSurface: () => void;
+  showReachEnvelope: boolean;
+  onToggleReachEnvelope: () => void;
+  showPoints: boolean;
+  onTogglePoints: () => void;
+  pointColorMode: PointColorMode;
+  onPointColorModeChange: (m: PointColorMode) => void;
+  showFloorGrid: boolean;
+  onToggleFloorGrid: () => void;
+  showTargetGrid: boolean;
+  onToggleTargetGrid: () => void;
+  hasTargetGrid: boolean;
+  showBaseGrid: boolean;
+  onToggleBaseGrid: () => void;
+  hasBaseGrid: boolean;
+  showWorkpiece: boolean;
+  onToggleWorkpiece: () => void;
+  hasWorkpiece: boolean;
+  showGizmos: boolean;
+  onToggleGizmos: () => void;
+  showSingularities: boolean;
+  onToggleSingularities: () => void;
+  showObstacles: boolean;
+  onToggleObstacles: () => void;
+  onShowAllLayers: () => void;
+  onRobotOnlyLayers: () => void;
   bubbleShape: BubbleShape;
   onBubbleShapeChange: (s: BubbleShape) => void;
   solvedVolume: SolvedWorkspaceVolume | null;
@@ -45,14 +71,6 @@ interface ViewportOverlayProps {
   onSliceAxisChange: (a: SliceAxis) => void;
   slicePosition: number;
   onSlicePositionChange: (v: number) => void;
-  showReachEnvelope: boolean;
-  onToggleReachEnvelope: () => void;
-  showEllipsoid: boolean;
-  onToggleEllipsoid: () => void;
-  showSingularities: boolean;
-  onToggleSingularities: () => void;
-  showObstacles: boolean;
-  onToggleObstacles: () => void;
   clickToIkEnabled: boolean;
   onToggleClickToIk: () => void;
   interactionMode: InteractionMode;
@@ -76,7 +94,7 @@ interface ViewportOverlayProps {
   onToggleShortcuts: () => void;
 }
 
-const POINT_COLOR_MODES: Array<{ id: VizMode; label: string }> = [
+const POINT_COLOR_MODES: Array<{ id: PointColorMode; label: string }> = [
   { id: "useful", label: "Feasible" },
   { id: "reach_score", label: "Reach Score" },
   { id: "clearance", label: "Clearance" },
@@ -85,39 +103,46 @@ const POINT_COLOR_MODES: Array<{ id: VizMode; label: string }> = [
   { id: "velocity", label: "Speed" },
 ];
 
-const BUBBLE_SHAPES: Array<{ id: BubbleShape; label: string }> = [
-  { id: "organic", label: "Iso-Surface" },
-  { id: "sphere", label: "Sphere" },
-  { id: "ellipsoid", label: "Ellipsoid" },
-  { id: "cylinder", label: "Cylinder" },
-  { id: "cuboid", label: "Cuboid" },
-];
-
 export function ViewportOverlay({
   robot,
   jointAngles,
   onJointChange,
   onResetPose,
-  vizMode,
-  onVizModeChange,
+  showIsoSurface,
+  onToggleIsoSurface,
+  showReachEnvelope,
+  onToggleReachEnvelope,
+  showPoints,
+  onTogglePoints,
+  pointColorMode,
+  onPointColorModeChange,
+  showFloorGrid,
+  onToggleFloorGrid,
+  showTargetGrid,
+  onToggleTargetGrid,
+  hasTargetGrid,
+  showBaseGrid,
+  onToggleBaseGrid,
+  hasBaseGrid,
+  showWorkpiece,
+  onToggleWorkpiece,
+  hasWorkpiece,
+  showGizmos,
+  onToggleGizmos,
+  showSingularities,
+  onToggleSingularities,
+  showObstacles,
+  onToggleObstacles,
+  onShowAllLayers,
+  onRobotOnlyLayers,
   bubbleShape,
-  onBubbleShapeChange,
   solvedVolume,
   sliceAxis,
   onSliceAxisChange,
   slicePosition,
   onSlicePositionChange,
-  showReachEnvelope,
-  onToggleReachEnvelope,
-  showEllipsoid,
-  onToggleEllipsoid,
-  showSingularities,
-  onToggleSingularities,
-  showObstacles,
-  onToggleObstacles,
   clickToIkEnabled,
   onToggleClickToIk,
-  interactionMode,
   onInteractionModeChange,
   lastIk,
   liveCollisionLabel,
@@ -138,59 +163,58 @@ export function ViewportOverlay({
   onToggleShortcuts,
 }: ViewportOverlayProps) {
   const [showJoints, setShowJoints] = useState(false);
-  const [lastPointMode, setLastPointMode] = useState<VizMode>("useful");
+  const [showLayersMenu, setShowLayersMenu] = useState(false);
   const [savedSnap, setSavedSnap] = useState(false);
 
-  const isPointCloud =
-    vizMode === "useful" ||
-    vizMode === "manipulability" ||
-    vizMode === "torque" ||
-    vizMode === "velocity" ||
-    vizMode === "roll" ||
-    vizMode === "clearance" ||
-    vizMode === "reach_score";
   const hasSpinConstraint = (analysis?.task.requiredEeRollDeg ?? 0) > 0;
   const activePointColorModes = hasSpinConstraint
-    ? [...POINT_COLOR_MODES, { id: "roll" as VizMode, label: "Spin Δθz" }]
+    ? [...POINT_COLOR_MODES, { id: "roll" as PointColorMode, label: "Spin Δθz" }]
     : POINT_COLOR_MODES;
+
+  const layerItems: Array<{
+    key: string;
+    label: string;
+    checked: boolean;
+    onToggle: () => void;
+    dotColor: string;
+  }> = [
+    { key: "iso", label: "Iso-Surface", checked: showIsoSurface, onToggle: onToggleIsoSurface, dotColor: "bg-emerald-500" },
+    { key: "reach", label: "Max Reach Shell", checked: showReachEnvelope, onToggle: onToggleReachEnvelope, dotColor: "bg-amber-400" },
+    { key: "points", label: "Sampled Points", checked: showPoints, onToggle: onTogglePoints, dotColor: "bg-sky-400" },
+    { key: "sing", label: "Singularities (Red/Orange Dots)", checked: showSingularities, onToggle: onToggleSingularities, dotColor: "bg-rose-500" },
+    { key: "floor", label: "Floor Grid", checked: showFloorGrid, onToggle: onToggleFloorGrid, dotColor: "bg-zinc-400" },
+    { key: "target", label: "Target Grid", checked: showTargetGrid, onToggle: onToggleTargetGrid, dotColor: "bg-blue-400" },
+    { key: "irm", label: "Base Heatmap Grid (IRM)", checked: showBaseGrid, onToggle: onToggleBaseGrid, dotColor: "bg-teal-400" },
+    { key: "wp", label: "Workpiece Reach Study", checked: showWorkpiece, onToggle: onToggleWorkpiece, dotColor: "bg-cyan-400" },
+    { key: "gizmos", label: "Tool Gizmos", checked: showGizmos, onToggle: onToggleGizmos, dotColor: "bg-yellow-400" },
+    { key: "obs", label: "Obstacles", checked: showObstacles, onToggle: onToggleObstacles, dotColor: "bg-orange-400" },
+  ];
 
   return (
     <>
-      {/* Top viewport CAD controls */}
+      {/* Top viewport independent layer controls */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-1">
-          <div className="flex items-center rounded border border-[#272b34] bg-[#13151a]/95 p-0.5">
-            <button
-              onClick={() => onVizModeChange("bubbles")}
-              className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
-                vizMode === "bubbles"
-                  ? "bg-[#252a35] text-white"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              Envelope
-            </button>
-            {analysis?.task.targetZone.shape && analysis.task.targetZone.shape !== "none" && (
-              <button
-                onClick={() => onVizModeChange("target-grid")}
-                className={`rounded-sm px-2.5 py-1 text-[11px] font-medium transition ${
-                  vizMode === "target-grid"
-                    ? "bg-[#252a35] text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Target Grid
-              </button>
-            )}
-          </div>
+        <div className="pointer-events-auto relative flex flex-wrap items-center gap-1">
+          <button
+            onClick={onToggleIsoSurface}
+            title="Show/hide feasible workspace iso-surface & inscribed shape"
+            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+              showIsoSurface
+                ? "border-emerald-500/70 bg-emerald-500/15 text-emerald-200"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-200"
+            }`}
+          >
+            <Box className="h-3.5 w-3.5" />
+            Iso-Surface
+          </button>
 
           <button
             onClick={onToggleReachEnvelope}
-            title="Show continuous outer maximum-reach surface around the feasible workspace"
+            title="Show/hide continuous outer maximum-reach shell (M)"
             className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
-              showReachEnvelope && vizMode === "bubbles"
+              showReachEnvelope
                 ? "border-amber-500/70 bg-amber-500/15 text-amber-200"
-                : "border-[#272b34] bg-[#13151a]/95 text-zinc-400 hover:text-zinc-200"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-200"
             }`}
           >
             <Orbit className="h-3.5 w-3.5" />
@@ -198,25 +222,135 @@ export function ViewportOverlay({
           </button>
 
           <button
-            onClick={() => {
-              if (isPointCloud) {
-                onVizModeChange("bubbles");
-              } else {
-                const target =
-                  lastPointMode === "roll" && !hasSpinConstraint ? "useful" : lastPointMode;
-                onVizModeChange(target);
-              }
-            }}
-            title="Toggle raw sampled point cloud view (optional)"
+            onClick={onTogglePoints}
+            title="Show/hide raw sampled point cloud"
             className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
-              isPointCloud
+              showPoints
                 ? "border-sky-500/70 bg-sky-500/15 text-sky-200"
-                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-300"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-200"
             }`}
           >
-            {isPointCloud ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            Samples
+            <ScatterChart className="h-3.5 w-3.5" />
+            Points
           </button>
+
+          <button
+            onClick={onToggleFloorGrid}
+            title="Show/hide floor reference grid"
+            className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+              showFloorGrid
+                ? "border-zinc-500/70 bg-[#252a35] text-zinc-100"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-200"
+            }`}
+          >
+            <Grid3x3 className="h-3.5 w-3.5" />
+            Grid
+          </button>
+
+          {hasTargetGrid && (
+            <button
+              onClick={onToggleTargetGrid}
+              title="Show/hide Step 2 Target Grid zone"
+              className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition ${
+                showTargetGrid
+                  ? "border-blue-500/70 bg-blue-500/15 text-blue-200"
+                  : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-200"
+              }`}
+            >
+              Target Grid
+            </button>
+          )}
+
+          {hasBaseGrid && (
+            <button
+              onClick={onToggleBaseGrid}
+              title="Show/hide RM4D base placement floor heatmap"
+              className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition ${
+                showBaseGrid
+                  ? "border-teal-500/70 bg-teal-500/15 text-teal-200"
+                  : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-200"
+              }`}
+            >
+              IRM Grid
+            </button>
+          )}
+
+          {hasWorkpiece && (
+            <button
+              onClick={onToggleWorkpiece}
+              title="Show/hide workpiece heatmap and 3D drag gizmo"
+              className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition ${
+                showWorkpiece
+                  ? "border-cyan-500/70 bg-cyan-500/15 text-cyan-200"
+                  : "border-[#272b34] bg-[#13151a]/95 text-zinc-500 hover:text-zinc-200"
+              }`}
+            >
+              Workpiece
+            </button>
+          )}
+
+          <button
+            onClick={() => setShowLayersMenu((v) => !v)}
+            title="Toggle any 3D viewport layer independently"
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition ${
+              showLayersMenu
+                ? "border-blue-500/70 bg-blue-500/15 text-blue-200"
+                : "border-[#272b34] bg-[#13151a]/95 text-zinc-300 hover:text-white"
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            Layers
+            <ChevronDown className="h-3 w-3" />
+          </button>
+
+          {showLayersMenu && (
+            <div className="absolute top-full left-0 mt-1.5 w-64 rounded border border-[#2d3340] bg-[#13151a]/98 p-2 shadow-2xl">
+              <div className="mb-1.5 flex items-center justify-between border-b border-[#222630] px-1 pb-1.5 text-[10px]">
+                <span className="font-semibold text-zinc-300">Viewport Layers</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onShowAllLayers}
+                    className="text-sky-400 hover:text-sky-300"
+                  >
+                    Show All
+                  </button>
+                  <span className="text-zinc-600">·</span>
+                  <button
+                    type="button"
+                    onClick={onRobotOnlyLayers}
+                    className="text-zinc-400 hover:text-zinc-200"
+                  >
+                    Robot Only
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-0.5">
+                {layerItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={item.onToggle}
+                    className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] transition hover:bg-[#1e222b]"
+                  >
+                    <span className="flex items-center gap-2 text-zinc-200">
+                      <span className={`h-2 w-2 rounded-full ${item.checked ? item.dotColor : "bg-zinc-700"}`} />
+                      <span className={item.checked ? "text-zinc-100" : "text-zinc-500"}>{item.label}</span>
+                    </span>
+                    <span
+                      className={`flex h-3.5 w-3.5 items-center justify-center rounded border ${
+                        item.checked
+                          ? "border-blue-500 bg-blue-500/20 text-blue-300"
+                          : "border-[#323846] text-transparent"
+                      }`}
+                    >
+                      <Check className="h-2.5 w-2.5" />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="pointer-events-auto flex items-center gap-1">
@@ -439,38 +573,33 @@ export function ViewportOverlay({
         </div>
 
         <div className="mt-1.5 flex flex-wrap items-center gap-3 border-t border-[#222630] pt-1.5 text-[10px] text-zinc-400">
-          {vizMode === "bubbles" && (
-            <>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                {solvedVolume && workspaceSolved
-                  ? `${solvedVolume.shapes[bubbleShape].label}: ${solvedVolume.shapes[bubbleShape].volumeLiters} L`
-                  : "Feasible envelope"}
-              </span>
-              {showReachEnvelope && analysis && analysis.metrics.totalReachableVolumeLiters > 0 && (
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-amber-400" />
-                  Max Reach: {analysis.metrics.totalReachableVolumeLiters} L
-                </span>
-              )}
-              {showSingularities && (
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-rose-500" /> Singularities
-                </span>
-              )}
-            </>
+          {showIsoSurface && (
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              {solvedVolume && workspaceSolved
+                ? `${solvedVolume.shapes[bubbleShape].label}: ${solvedVolume.shapes[bubbleShape].volumeLiters} L`
+                : "Feasible envelope"}
+            </span>
           )}
-          {isPointCloud && (
+          {showReachEnvelope && analysis && analysis.metrics.totalReachableVolumeLiters > 0 && (
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              Max Reach: {analysis.metrics.totalReachableVolumeLiters} L
+            </span>
+          )}
+          {showSingularities && (
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-rose-500" /> Singularities
+            </span>
+          )}
+          {showPoints && (
             <div className="flex items-center gap-0.5 rounded bg-[#0e1014] p-0.5">
               {activePointColorModes.map((pm) => (
                 <button
                   key={pm.id}
-                  onClick={() => {
-                    setLastPointMode(pm.id);
-                    onVizModeChange(pm.id);
-                  }}
+                  onClick={() => onPointColorModeChange(pm.id)}
                   className={`rounded-sm px-1.5 py-0.5 text-[10px] transition ${
-                    vizMode === pm.id
+                    pointColorMode === pm.id
                       ? "bg-[#252a35] font-semibold text-white"
                       : "text-zinc-500 hover:text-zinc-200"
                   }`}
@@ -480,7 +609,7 @@ export function ViewportOverlay({
               ))}
             </div>
           )}
-          {vizMode === "useful" && (
+          {showPoints && pointColorMode === "useful" && (
             <>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" /> Feasible
@@ -489,11 +618,11 @@ export function ViewportOverlay({
                 <span className="h-2 w-2 rounded-full bg-blue-500" /> Reach only
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-zinc-600" /> Collision / torque fail
+                <span className="h-2 w-2 rounded-full bg-zinc-600" /> Fail
               </span>
             </>
           )}
-          {vizMode === "roll" && (
+          {showPoints && pointColorMode === "roll" && (
             <>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -507,35 +636,35 @@ export function ViewportOverlay({
               </span>
             </>
           )}
-          {vizMode === "velocity" && (
+          {showPoints && pointColorMode === "velocity" && (
             <div className="flex items-center gap-2">
-              <span>Slow / blocked</span>
+              <span>Slow</span>
               <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-blue-500 via-emerald-400 to-yellow-300" />
               <span>Fast v_max</span>
             </div>
           )}
-          {vizMode === "manipulability" && (
+          {showPoints && pointColorMode === "manipulability" && (
             <div className="flex items-center gap-2">
-              <span>Singular (w→0)</span>
+              <span>Singular</span>
               <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-blue-500 via-emerald-400 to-yellow-300" />
-              <span>Isotropic (w→w_max)</span>
+              <span>Isotropic</span>
             </div>
           )}
-          {vizMode === "reach_score" && (
+          {showPoints && pointColorMode === "reach_score" && (
             <div className="flex items-center gap-2">
               <span>Low (0.0)</span>
               <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-red-500 via-amber-400 to-emerald-400" />
               <span>Optimal (1.0)</span>
             </div>
           )}
-          {vizMode === "clearance" && (
+          {showPoints && pointColorMode === "clearance" && (
             <div className="flex items-center gap-2">
               <span>0 mm</span>
               <div className="h-1.5 w-20 rounded-sm bg-gradient-to-r from-blue-600 via-emerald-400 to-yellow-300" />
               <span>≥250 mm</span>
             </div>
           )}
-          {vizMode === "torque" && (
+          {showPoints && pointColorMode === "torque" && (
             <>
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" /> &lt;65%
@@ -548,18 +677,10 @@ export function ViewportOverlay({
               </span>
             </>
           )}
-          {vizMode === "target-grid" && (
-            <>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Pass
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-amber-500" /> Constraint fail
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-red-500" /> Out of reach
-              </span>
-            </>
+          {hasTargetGrid && showTargetGrid && (
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-blue-400" /> Target Grid
+            </span>
           )}
           <span className="ml-auto font-mono text-[10px] text-zinc-500">ROS Z-up (m)</span>
         </div>

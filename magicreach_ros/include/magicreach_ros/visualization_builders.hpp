@@ -97,6 +97,12 @@ visualization_msgs::msg::InteractiveMarker buildObstacleInteractiveMarker(
     const magicreach::ObstacleBox& obs,
     const std::string& frame_id);
 
+visualization_msgs::msg::InteractiveMarker buildWorkpieceInteractiveMarker(
+    const std::string& label,
+    const magicreach::Vec3& position,
+    const magicreach::Vec3& rpy,
+    const std::string& frame_id);
+
 visualization_msgs::msg::MarkerArray buildWorkpieceHeatmapMarkers(
     const magicreach::WorkpieceReachResult& wp,
     const std::string& frame_id,

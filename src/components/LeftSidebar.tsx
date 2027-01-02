@@ -98,6 +98,7 @@ interface LeftSidebarProps {
   onSelectReplayVolume: (idx: number) => void;
   onToggleReplay: () => void;
   workpieceResult: RosWorkpieceResult | null;
+  workpiecePose: { position: Vec3; rpy: Vec3; scale: number; presetId: string };
   isAnalyzingWorkpiece: boolean;
   onAnalyzeWorkpiece: (spec: {
     preset_id?: string;
@@ -215,6 +216,7 @@ export function LeftSidebar({
   onSelectReplayVolume,
   onToggleReplay,
   workpieceResult,
+  workpiecePose,
   isAnalyzingWorkpiece,
   onAnalyzeWorkpiece,
   onExportWorkpiecePly,
@@ -232,8 +234,7 @@ export function LeftSidebar({
   const [envisionFilter, setEnvisionFilter] = useState<"all" | "current-arm" | "other-arms">("all");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const workpieceFileRef = useRef<HTMLInputElement | null>(null);
-  const [wpPreset, setWpPreset] = useState<"curved-panel" | "l-bracket" | "dome">("curved-panel");
-  const [wpPos, setWpPos] = useState<Vec3>([0.48, 0.0, 0.26]);
+  const [wpPreset, setWpPreset] = useState<"curved-panel" | "l-bracket" | "dome" | "custom">("curved-panel");
   const [wpScale, setWpScale] = useState<number>(1.0);
 
   const requiredRzDeg = task.requiredEeRollDeg ?? 0;
@@ -1242,7 +1243,16 @@ export function LeftSidebar({
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => setWpPreset(p.id)}
+                  onClick={() => {
+                    setWpPreset(p.id);
+                    void onAnalyzeWorkpiece({
+                      preset_id: p.id,
+                      position: [0.48, 0.0, 0.26],
+                      rpy: [0, 0, 0],
+                      scale: wpScale,
+                      target_count: 140,
+                    });
+                  }}
                   className={`rounded border py-1 text-[10px] font-medium transition ${
                     wpPreset === p.id
                       ? "border-cyan-500 bg-cyan-500/15 text-cyan-200"
@@ -1254,28 +1264,34 @@ export function LeftSidebar({
               ))}
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {(["X", "Y", "Z"] as const).map((ax, idx) => (
-                <label key={ax} className="space-y-0.5">
-                  <div className="flex justify-between font-mono text-[9px] text-zinc-400">
-                    <span>Pos {ax}</span>
-                    <span className="text-zinc-200 tabular">{wpPos[idx].toFixed(2)}m</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={idx === 2 ? 0.0 : -0.6}
-                    max={idx === 2 ? 0.85 : 0.85}
-                    step={0.02}
-                    value={wpPos[idx]}
-                    onChange={(e) => {
-                      const next: Vec3 = [...wpPos];
-                      next[idx] = Number(e.target.value);
-                      setWpPos(next);
-                    }}
-                    className="w-full"
-                  />
-                </label>
-              ))}
+            <div className="flex items-start justify-between gap-2 rounded border border-cyan-500/25 bg-[#101216] px-2.5 py-2 text-[10px]">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 font-medium text-cyan-200">
+                  <Move className="h-3 w-3 shrink-0" />
+                  <span>Drag 3D arrows or rings to place</span>
+                </div>
+                <div className="font-mono text-[9px] text-zinc-400 tabular">
+                  XYZ ({workpiecePose.position[0].toFixed(2)}, {workpiecePose.position[1].toFixed(2)},{" "}
+                  {workpiecePose.position[2].toFixed(2)}) m
+                </div>
+              </div>
+              {workpieceResult && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAnalyzeWorkpiece({
+                      preset_id: workpiecePose.presetId || wpPreset,
+                      position: [0.48, 0.0, 0.26],
+                      rpy: [0, 0, 0],
+                      scale: wpScale,
+                      target_count: 140,
+                    })
+                  }
+                  className="shrink-0 rounded border border-[#2d323e] bg-[#181b22] px-1.5 py-0.5 text-[9px] text-zinc-300 hover:border-cyan-500/60 hover:text-white"
+                >
+                  Reset Pose
+                </button>
+              )}
             </div>
 
             <label className="block space-y-0.5">
@@ -1290,6 +1306,17 @@ export function LeftSidebar({
                 step={0.05}
                 value={wpScale}
                 onChange={(e) => setWpScale(Number(e.target.value))}
+                onMouseUp={() => {
+                  if (workpieceResult) {
+                    void onAnalyzeWorkpiece({
+                      preset_id: workpiecePose.presetId || wpPreset,
+                      position: workpiecePose.position,
+                      rpy: workpiecePose.rpy,
+                      scale: wpScale,
+                      target_count: 140,
+                    });
+                  }
+                }}
                 className="w-full"
               />
             </label>
@@ -1304,10 +1331,13 @@ export function LeftSidebar({
                 if (!file) return;
                 const buf = await file.arrayBuffer();
                 const bytes = new TextDecoder("latin1").decode(buf);
+                setWpPreset("custom");
                 await onAnalyzeWorkpiece({
+                  preset_id: "custom",
                   custom_mesh_bytes: bytes,
                   filename: file.name,
-                  position: wpPos,
+                  position: workpiecePose.position,
+                  rpy: workpiecePose.rpy,
                   scale: wpScale,
                   target_count: 140,
                 });
@@ -1321,8 +1351,9 @@ export function LeftSidebar({
                 disabled={isAnalyzingWorkpiece}
                 onClick={() =>
                   onAnalyzeWorkpiece({
-                    preset_id: wpPreset,
-                    position: wpPos,
+                    preset_id: workpieceResult ? workpiecePose.presetId || wpPreset : wpPreset,
+                    position: workpiecePose.position,
+                    rpy: workpiecePose.rpy,
                     scale: wpScale,
                     target_count: 140,
                   })
@@ -1330,7 +1361,11 @@ export function LeftSidebar({
                 className="flex items-center justify-center gap-1 rounded bg-cyan-600 py-1.5 text-[10px] font-medium text-white transition hover:bg-cyan-500 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${isAnalyzingWorkpiece ? "animate-spin" : ""}`} />
-                {isAnalyzingWorkpiece ? "Studying..." : "Run Reach Study"}
+                {isAnalyzingWorkpiece
+                  ? "Studying..."
+                  : workpieceResult
+                  ? "Re-run Study"
+                  : "Run Reach Study"}
               </button>
               <button
                 type="button"
@@ -2065,61 +2100,76 @@ export function LeftSidebar({
           </div>
 
           {/* Inverse Reachability Map (RM4D-inspired Base Placement Heatmap) */}
-          <div className="p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-semibold text-zinc-200">
-                  Base Placement Map (IRM)
-                </div>
-                <div className="text-[10px] text-zinc-500">
-                  Find optimal floor mount via RM4D symmetry
-                </div>
-              </div>
-              {basePlacementResult && (
-                <button
-                  type="button"
-                  onClick={() => onComputeBasePlacement(true)}
-                  className="text-[10px] text-zinc-500 hover:text-red-400"
-                >
-                  Hide
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              disabled={isComputingBaseMap}
-              onClick={() => onComputeBasePlacement(false)}
-              className="flex w-full items-center justify-center gap-1.5 rounded border border-cyan-500/50 bg-cyan-500/15 py-1.5 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-50"
-            >
-              <MapPin className={`h-3.5 w-3.5 ${isComputingBaseMap ? "animate-pulse" : ""}`} />
-              <span>{isComputingBaseMap ? "Computing IRM..." : "Compute Base Heatmap"}</span>
-            </button>
-
-            {basePlacementResult && (
-              <div className="space-y-1.5 rounded border border-cyan-500/35 bg-[#101216] p-2 font-mono text-[10px]">
+          {(() => {
+            const targetLabel = workpieceResult
+              ? workpieceResult.name
+              : task.targetZone.shape !== "none"
+              ? "Target Grid"
+              : "default front work zone";
+            return (
+              <div className="p-3 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-zinc-300">
-                    Best ({Number(basePlacementResult.best_position[0]).toFixed(2)},{" "}
-                    {Number(basePlacementResult.best_position[1]).toFixed(2)}) m
-                  </span>
-                  <span className="text-emerald-400 tabular">
-                    {basePlacementResult.best_coverage_pct.toFixed(0)}%
-                    {basePlacementResult.gain_pct > 0.5
-                      ? ` (+${basePlacementResult.gain_pct.toFixed(0)}%)`
-                      : ""}
-                  </span>
+                  <div>
+                    <div className="text-[11px] font-semibold text-zinc-200">
+                      Base Placement Map (IRM)
+                    </div>
+                    <div className="text-[10px] text-zinc-500">
+                      Finds the best floor (X, Y) spot to mount the robot base for{" "}
+                      <span className="text-zinc-300">{targetLabel}</span>.
+                    </div>
+                  </div>
+                  {basePlacementResult && (
+                    <button
+                      type="button"
+                      onClick={() => onComputeBasePlacement(true)}
+                      className="text-[10px] text-zinc-500 hover:text-red-400"
+                    >
+                      Hide
+                    </button>
+                  )}
                 </div>
+
                 <button
                   type="button"
-                  onClick={onApplyOptimalBase}
-                  className="w-full rounded bg-cyan-600 py-1 font-sans text-[10px] font-medium text-white transition hover:bg-cyan-500"
+                  disabled={isComputingBaseMap}
+                  onClick={() => onComputeBasePlacement(false)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded border border-cyan-500/50 bg-cyan-500/15 py-1.5 text-[11px] font-medium text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-50"
                 >
-                  Move Base Here
+                  <MapPin className={`h-3.5 w-3.5 ${isComputingBaseMap ? "animate-pulse" : ""}`} />
+                  <span>{isComputingBaseMap ? "Computing IRM..." : "Compute Base Heatmap"}</span>
                 </button>
+
+                {basePlacementResult && (
+                  <div className="space-y-1.5 rounded border border-cyan-500/35 bg-[#101216] p-2.5 text-[10px]">
+                    <div className="flex items-center justify-between font-mono">
+                      <span className="font-semibold text-cyan-200">
+                        Optimal Robot Base: ({Number(basePlacementResult.best_position[0]).toFixed(2)},{" "}
+                        {Number(basePlacementResult.best_position[1]).toFixed(2)}) m
+                      </span>
+                      <span className="text-emerald-400 tabular">
+                        {basePlacementResult.best_coverage_pct.toFixed(0)}%
+                        {basePlacementResult.gain_pct > 0.5
+                          ? ` (+${basePlacementResult.gain_pct.toFixed(0)}%)`
+                          : ""}
+                      </span>
+                    </div>
+                    <p className="text-[10px] leading-snug text-zinc-400">
+                      {basePlacementResult.gain_pct > 0.5
+                        ? `Improves reach over ${targetLabel} from ${basePlacementResult.current_coverage_pct.toFixed(0)}% → ${basePlacementResult.best_coverage_pct.toFixed(0)}% (quality ${basePlacementResult.best_score.toFixed(0)}/100).`
+                        : `Reaches ${basePlacementResult.best_coverage_pct.toFixed(0)}% of ${targetLabel} with higher dexterity/torque margin (quality ${basePlacementResult.best_score.toFixed(0)}/100; current base: ${basePlacementResult.current_coverage_pct.toFixed(0)}%).`}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onApplyOptimalBase}
+                      className="w-full rounded bg-cyan-600 py-1 font-sans text-[10px] font-medium text-white transition hover:bg-cyan-500"
+                    >
+                      Move Robot Base Here
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()}
 
           {/* Collapsible Mount & Arm Optimizer */}
           <div className="p-3 space-y-2">

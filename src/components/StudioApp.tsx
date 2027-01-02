@@ -46,10 +46,9 @@ import {
   type CameraPreset,
   type InteractionMode,
   type PinnedWaypoint,
+  type PointColorMode,
   type SliceAxis,
-  type VizMode,
   type ZenohViewportHandle,
-  type ZenohVizMode,
 } from "./ZenohViewport";
 import { ViewportOverlay } from "./ViewportOverlay";
 import { ReportDrawer } from "./ReportDrawer";
@@ -113,17 +112,34 @@ export function StudioApp() {
   const [isEnvisioning, setIsEnvisioning] = useState<boolean>(false);
   const [ghostCandidate, setGhostCandidate] = useState<ConfigCandidate | null>(null);
   const [workpieceResult, setWorkpieceResult] = useState<RosWorkpieceResult | null>(null);
+  const [workpiecePose, setWorkpiecePose] = useState<{
+    position: Vec3;
+    rpy: Vec3;
+    scale: number;
+    presetId: string;
+  }>({
+    position: [0.48, 0.0, 0.26],
+    rpy: [0, 0, 0],
+    scale: 1.0,
+    presetId: "curved-panel",
+  });
   const [isAnalyzingWorkpiece, setIsAnalyzingWorkpiece] = useState<boolean>(false);
   const [basePlacementResult, setBasePlacementResult] = useState<RosBasePlacementResult | null>(null);
   const [isComputingBaseMap, setIsComputingBaseMap] = useState<boolean>(false);
 
-  const [vizMode, setVizMode] = useState<VizMode>("bubbles");
+  const [showIsoSurface, setShowIsoSurface] = useState<boolean>(true);
+  const [showReachEnvelope, setShowReachEnvelope] = useState<boolean>(true);
+  const [showPoints, setShowPoints] = useState<boolean>(false);
+  const [pointColorMode, setPointColorMode] = useState<PointColorMode>("useful");
+  const [showSingularities, setShowSingularities] = useState<boolean>(false);
+  const [showFloorGrid, setShowFloorGrid] = useState<boolean>(true);
+  const [showTargetGrid, setShowTargetGrid] = useState<boolean>(true);
+  const [showBaseGrid, setShowBaseGrid] = useState<boolean>(true);
+  const [showWorkpiece, setShowWorkpiece] = useState<boolean>(true);
+  const [showGizmos, setShowGizmos] = useState<boolean>(true);
+  const [showObstacles, setShowObstacles] = useState<boolean>(true);
   const [sliceAxis, setSliceAxis] = useState<SliceAxis>("none");
   const [slicePosition, setSlicePosition] = useState<number>(0.0);
-  const [showReachEnvelope, setShowReachEnvelope] = useState<boolean>(true);
-  const [showEllipsoid, setShowEllipsoid] = useState<boolean>(true);
-  const [showSingularities, setShowSingularities] = useState<boolean>(true);
-  const [showObstacles, setShowObstacles] = useState<boolean>(true);
   const [clickToIkEnabled, setClickToIkEnabled] = useState<boolean>(false);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>("ik");
   const [lastIk, setLastIk] = useState<IKSolution | null>(null);
@@ -187,6 +203,15 @@ export function StudioApp() {
           setWorkpieceResult(null);
         } else if (res.success) {
           setWorkpieceResult(res);
+          setWorkpiecePose((prev) => ({
+            position: spec.position ?? prev.position,
+            rpy: spec.rpy ?? prev.rpy,
+            scale: spec.scale ?? prev.scale,
+            presetId: spec.preset_id ?? prev.presetId,
+          }));
+          setShowWorkpiece(true);
+          setClickToIkEnabled(false);
+          setWaypoints([]);
         }
       } finally {
         setIsAnalyzingWorkpiece(false);
@@ -208,6 +233,7 @@ export function StudioApp() {
           setBasePlacementResult(null);
         } else if (res.success) {
           setBasePlacementResult(res);
+          setShowBaseGrid(true);
         }
       } finally {
         setIsComputingBaseMap(false);
@@ -333,6 +359,36 @@ export function StudioApp() {
         client.subscribeReplayStatus((st) => {
           if (cancelled) return;
           setReplayStatus(st);
+        });
+
+        // Subscribe to live /magicreach/workpiece_status so 3D drags sync sidebar coordinates & score
+        client.subscribeWorkpieceStatus((st) => {
+          if (cancelled) return;
+          if (!st.active) {
+            setWorkpieceResult(null);
+            return;
+          }
+          setWorkpiecePose({
+            position: [st.position[0], st.position[1], st.position[2]],
+            rpy: [st.rpy[0], st.rpy[1], st.rpy[2]],
+            scale: st.scale,
+            presetId: st.preset_id || "curved-panel",
+          });
+          setWorkpieceResult({
+            success: true,
+            message: "Workpiece updated",
+            name: st.name,
+            vertex_count: st.vertex_count,
+            triangle_count: st.triangle_count,
+            target_count: st.target_count,
+            reachable_count: st.reachable_count,
+            feasible_count: st.feasible_count,
+            coverage_pct: st.coverage_pct,
+            mean_reach_score: st.mean_reach_score,
+            mean_clearance_m: st.mean_clearance_m,
+            compute_time_ms: st.compute_time_ms,
+            note: st.note,
+          });
         });
 
         // Subscribe to live /joint_states — throttled & diff-checked so idle 2 Hz heartbeat NEVER re-renders React!
@@ -545,8 +601,8 @@ export function StudioApp() {
     (nextTask: TaskConstraintSpec) => {
       setTask(nextTask);
       setCandidates([]);
-      if (nextTask.targetZone.shape === "none") {
-        setVizMode((prev) => (prev === "target-grid" ? "bubbles" : prev));
+      if (nextTask.targetZone.shape !== "none" && taskRef.current.targetZone.shape === "none") {
+        setShowTargetGrid(true);
       }
       if (activeStepRef.current === "workspace") {
         scheduleStage3Solve(mount, nextTask, minReachabilityPct, bubbleShape);
@@ -1044,8 +1100,6 @@ export function StudioApp() {
   ]);
 
   const bestCandidate = candidates[0] ?? null;
-  const zenohVizMode: ZenohVizMode =
-    vizMode === "voxels" ? "bubbles" : (vizMode as ZenohVizMode);
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0e1014]">
@@ -1091,7 +1145,14 @@ export function StudioApp() {
               : (solvedVolume?.shapes.organic.sampleCount ?? 0)
           }
           onSampleCountChange={handleSampleCountChange}
-          onSelectPresetViz={(v) => setVizMode(v)}
+          onSelectPresetViz={(v) => {
+            if (v === "bubbles") {
+              setShowIsoSurface(true);
+            } else if (v === "useful" || v === "roll") {
+              setShowPoints(true);
+              setPointColorMode(v);
+            }
+          }}
           interactionMode={interactionMode}
           onInteractionModeChange={(m) => {
             setInteractionMode(m);
@@ -1130,6 +1191,7 @@ export function StudioApp() {
           onSelectReplayVolume={handleSelectReplayVolume}
           onToggleReplay={handleToggleReplay}
           workpieceResult={workpieceResult}
+          workpiecePose={workpiecePose}
           isAnalyzingWorkpiece={isAnalyzingWorkpiece}
           onAnalyzeWorkpiece={handleAnalyzeWorkpiece}
           onExportWorkpiecePly={() => handleExportMap("workpiece_ply")}
@@ -1157,12 +1219,17 @@ export function StudioApp() {
           <ZenohViewport
             ref={viewportRef}
             wsUrl={wsUrl}
-            vizMode={zenohVizMode}
+            showIsoSurface={showIsoSurface}
             showReachEnvelope={showReachEnvelope}
-            showEllipsoid={showEllipsoid}
+            showPoints={showPoints}
+            pointColorMode={pointColorMode}
             showSingularities={showSingularities}
+            showFloorGrid={showFloorGrid}
+            showTargetGrid={showTargetGrid}
+            showBaseGrid={showBaseGrid}
+            showWorkpiece={showWorkpiece}
+            showGizmos={showGizmos}
             showObstacles={showObstacles}
-            showTargetZoneBox={activeStep === "scene" || vizMode === "target-grid"}
             publishPointActive={clickToIkEnabled}
             pinGroundZ={mount.basePosition[2] + 0.25}
             onPointClicked={handlePointClicked}
@@ -1218,8 +1285,55 @@ export function StudioApp() {
             jointAngles={jointAngles}
             onJointChange={handleJointChange}
             onResetPose={handleResetPose}
-            vizMode={vizMode}
-            onVizModeChange={setVizMode}
+            showIsoSurface={showIsoSurface}
+            onToggleIsoSurface={() => setShowIsoSurface((v) => !v)}
+            showReachEnvelope={showReachEnvelope}
+            onToggleReachEnvelope={() => setShowReachEnvelope((v) => !v)}
+            showPoints={showPoints}
+            onTogglePoints={() => setShowPoints((v) => !v)}
+            pointColorMode={pointColorMode}
+            onPointColorModeChange={setPointColorMode}
+            showFloorGrid={showFloorGrid}
+            onToggleFloorGrid={() => setShowFloorGrid((v) => !v)}
+            showTargetGrid={showTargetGrid}
+            onToggleTargetGrid={() => setShowTargetGrid((v) => !v)}
+            hasTargetGrid={task.targetZone.shape !== "none"}
+            showBaseGrid={showBaseGrid}
+            onToggleBaseGrid={() => setShowBaseGrid((v) => !v)}
+            hasBaseGrid={Boolean(basePlacementResult)}
+            showWorkpiece={showWorkpiece}
+            onToggleWorkpiece={() => setShowWorkpiece((v) => !v)}
+            hasWorkpiece={Boolean(workpieceResult)}
+            showGizmos={showGizmos}
+            onToggleGizmos={() => setShowGizmos((v) => !v)}
+            showSingularities={showSingularities}
+            onToggleSingularities={() => setShowSingularities((v) => !v)}
+            showObstacles={showObstacles}
+            onToggleObstacles={() => setShowObstacles((v) => !v)}
+            onShowAllLayers={() => {
+              setShowIsoSurface(true);
+              setShowReachEnvelope(true);
+              setShowPoints(true);
+              setShowSingularities(true);
+              setShowFloorGrid(true);
+              setShowTargetGrid(true);
+              setShowBaseGrid(true);
+              setShowWorkpiece(true);
+              setShowGizmos(true);
+              setShowObstacles(true);
+            }}
+            onRobotOnlyLayers={() => {
+              setShowIsoSurface(false);
+              setShowReachEnvelope(false);
+              setShowPoints(false);
+              setShowSingularities(false);
+              setShowFloorGrid(false);
+              setShowTargetGrid(false);
+              setShowBaseGrid(false);
+              setShowWorkpiece(false);
+              setShowGizmos(false);
+              setShowObstacles(false);
+            }}
             bubbleShape={bubbleShape}
             onBubbleShapeChange={handleBubbleShapeChange}
             solvedVolume={solvedVolume}
@@ -1227,14 +1341,6 @@ export function StudioApp() {
             onSliceAxisChange={handleSliceAxisChange}
             slicePosition={slicePosition}
             onSlicePositionChange={handleSlicePositionChange}
-            showReachEnvelope={showReachEnvelope}
-            onToggleReachEnvelope={() => setShowReachEnvelope((v) => !v)}
-            showEllipsoid={showEllipsoid}
-            onToggleEllipsoid={() => setShowEllipsoid((v) => !v)}
-            showSingularities={showSingularities}
-            onToggleSingularities={() => setShowSingularities((v) => !v)}
-            showObstacles={showObstacles}
-            onToggleObstacles={() => setShowObstacles((v) => !v)}
             clickToIkEnabled={clickToIkEnabled}
             onToggleClickToIk={() => setClickToIkEnabled((v) => !v)}
             interactionMode={interactionMode}
