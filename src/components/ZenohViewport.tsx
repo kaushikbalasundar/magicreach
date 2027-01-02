@@ -148,7 +148,6 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
 
   const applyLayerVisibility = (viewer: CreatedViewer | null) => {
     const {
-      floorGrid,
       envelope,
       reachEnvelope,
       singularities,
@@ -166,29 +165,20 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
     if (!envelope || !cloud) return;
     const p = layerPropsRef.current;
 
-    // GridDisplay's LineBasicMaterial writes to the depth buffer even at opacity 0 (punching dark
-    // grid lines through translucent shells) and FramePlacer resets Object3D.visible each frame.
-    // Toggle material.visible & depthWrite directly so turning Grid OFF skips drawing completely.
-    floorGrid?.setOptions({ alpha: p.showFloorGrid ? 0.99 : 0.0 });
-    const host = (viewer as unknown as {
-      host?: {
-        display: (id: number) => {
-          pickRoot?: {
-            visible: boolean;
-            userData: Record<string, unknown>;
-            material?: { visible: boolean; depthWrite: boolean; transparent: boolean; needsUpdate: boolean };
-          };
-        } | undefined;
-      };
-    } | null)?.host;
-    if (floorGrid && host) {
-      const floorObj = host.display(floorGrid.id)?.pickRoot;
-      if (floorObj?.material) {
-        floorObj.material.visible = p.showFloorGrid;
-        floorObj.material.depthWrite = false;
-        floorObj.material.transparent = true;
-        floorObj.material.needsUpdate = true;
-      }
+    // Toggle floor grid via pure public DisplayHandle lifecycle (avoids GridDisplay's opaque
+    // depth-buffer write when alpha is 0 and avoids touching any internal Three.js material).
+    if (p.showFloorGrid && !handlesRef.current.floorGrid && viewer) {
+      const added = viewer.addDisplay("grid", {
+        cells: 24,
+        cellSize: 0.25,
+        color: 0x262b36,
+      });
+      const root = viewer.local?.host.display(added.id)?.pickRoot;
+      if (root) root.userData["pickable"] = false;
+      handlesRef.current.floorGrid = added;
+    } else if (!p.showFloorGrid && handlesRef.current.floorGrid) {
+      handlesRef.current.floorGrid.remove();
+      handlesRef.current.floorGrid = undefined;
     }
 
     envelope.setOptions({ alpha: p.showIsoSurface ? 1.0 : 0.0 });
@@ -386,14 +376,15 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
         viewerRef.current = created;
 
         const init = layerPropsRef.current;
-        const floorGrid = created.addDisplay("grid", {
-          cells: 24,
-          cellSize: 0.25,
-          color: 0x262b36,
-          alpha: init.showFloorGrid ? 0.99 : 0.0,
-        });
-        // Retry-resilient mesh fetcher + self-healing MeshLoader cache so transient failures
-        // (e.g. during server restarts) never permanently poison a robot's STL/DAE meshes.
+        const floorGrid = init.showFloorGrid
+          ? created.addDisplay("grid", {
+              cells: 24,
+              cellSize: 0.25,
+              color: 0x262b36,
+            })
+          : undefined;
+        // Retry-resilient mesh fetcher so transient failures (e.g. during server restarts)
+        // never permanently fail a robot's STL/DAE meshes.
         const resilientMeshFetch = async (url: string): Promise<Response> => {
           const backoffs = [250, 500, 1000, 1500];
           let lastErr: unknown;
@@ -412,15 +403,6 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
           throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
         };
         const meshLoader = new MeshLoader(resilientMeshFetch);
-        const rawLoad = meshLoader.load.bind(meshLoader);
-        meshLoader.load = (url: string, nameForFormat?: string) => {
-          const promise = rawLoad(url, nameForFormat);
-          promise.catch(() => {
-            const templates = (meshLoader as unknown as { templates?: Map<string, Promise<unknown>> }).templates;
-            templates?.delete(url);
-          });
-          return promise;
-        };
         const robotModel = created.addDisplay("robot-model", {
           topic: "/robot_description",
           mode: "tf",
@@ -518,9 +500,9 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
           alpha: init.showBaseGrid ? 1.0 : 0.0,
         });
 
-        // Mark non-interactive translucent overlays & robot meshes unpickable so raycasts pass straight
-        // through the surrounding workspace shells to grab the 3D Workpiece & Obstacle drag gizmos!
-        const host = (created as unknown as { host?: { display: (id: number) => { pickRoot?: { userData: Record<string, unknown> } } | undefined } }).host;
+        // Mark non-interactive translucent overlays & robot meshes unpickable via the public
+        // viewer.local.host API so raycasts pass straight through to the 3D drag gizmos.
+        const host = created.local?.host;
         if (host) {
           for (const h of [
             floorGrid,
@@ -539,6 +521,7 @@ export const ZenohViewport = forwardRef<ZenohViewportHandle, ZenohViewportProps>
             workpieceHeatmap,
             basePlacementMap,
           ]) {
+            if (!h) continue;
             const root = host.display(h.id)?.pickRoot;
             if (root) root.userData["pickable"] = false;
           }

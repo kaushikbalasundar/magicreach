@@ -376,7 +376,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
         req.obstacles = task.obstacles;
         req.payload_kg = task.payload_kg;
         req.position_tolerance_m = pos_tol_bfs;
-        req.timeout_sec = 0.002;
+        req.timeout_sec = 0.006;
         req.multi_start = false;
         req.strategy = IkSolveStrategy::Distance;
 
