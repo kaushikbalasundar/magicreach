@@ -557,7 +557,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
           req.payload_kg = task.payload_kg;
           req.min_clearance_m = task.min_clearance_m;
           req.position_tolerance_m = pos_tol_map;
-          req.timeout_sec = 0.0012;
+          req.timeout_sec = 0.0018;
           req.multi_start = false;
           req.strategy = IkSolveStrategy::Speed;
 
@@ -603,7 +603,7 @@ WorkspaceAnalysisResult analyzeWorkspace(
             }
             req.seed = alt_seed;
             req.multi_start = false;
-            req.timeout_sec = 0.0016;
+            req.timeout_sec = 0.0022;
             req.strategy = IkSolveStrategy::Manipulability;
             const auto alt = local_ik->solve(req);
             if (alt.position_error_m <= pos_tol_map * 1.45 &&

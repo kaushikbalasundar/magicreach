@@ -229,7 +229,7 @@ IkSolution TracIkSolver::solve(const IkRequest& req) const {
     for (const auto& kdl_var : target_variants) {
       for (const auto& seed : seeds) {
         Eigen::VectorXd q_cand;
-        solveSingleSeed(solver, seed, kdl_var, bounds, req.strategy, q_cand);
+        static_cast<void>(solveSingleSeed(solver, seed, kdl_var, bounds, req.strategy, q_cand));
         q_cand = model_->clampToLimits(q_cand);
 
         const auto fk = model_->computeForwardKinematics(q_cand, req.mount);
